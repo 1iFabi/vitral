@@ -3,6 +3,7 @@
 pub struct Pill { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub top: f32, pub bottom: f32 }
 
 /// The pills inside the widget's window: menu below; above it music and clock, or a wide clock when nothing plays.
+/// A secondary screen has only the clock.
 pub fn stack(x: f32, y: f32, w: f32, h: f32, playing: bool) -> Vec<Pill> {
     let (x, y, w, h) = (x + 14., y + 14., w - 28., h - 28.); // room for the shadow
     let pill = |x, y, w| Pill { x, y, w, h: 40., top: 99., bottom: 99. };
@@ -10,6 +11,11 @@ pub fn stack(x: f32, y: f32, w: f32, h: f32, playing: bool) -> Vec<Pill> {
     if h < 80. { return v }
     if playing { v.push(pill(x + w - 118., y, 118.)); v.push(pill(x, y, w - 126.)) } else { v.push(pill(x, y, w)) }
     v
+}
+
+/// The pills of the strip beside the dock, as the widget tells them ("x,width;x,width"). `y`: the window's top.
+pub fn row(told: &str, y: f32) -> Vec<Pill> {
+    told.split(';').filter_map(|p| { let (x, w) = p.split_once(',')?; Some(Pill { x: x.parse().ok()?, y: y + 14., w: w.parse().ok().filter(|w| *w >= 40.)?, h: 40., top: 99., bottom: 99. }) }).collect()
 }
 
 /// A shape found in the picture of a Seelen window, in px of it. `clear`: its background lets the glass be seen.
@@ -43,6 +49,10 @@ fn stacks() {
     assert_eq!((v[1].x, v[1].y, v[1].w), (250., 14., 118.));
     assert_eq!((v[2].x, v[2].w), (14., 228.));
     assert_eq!(stack(0., 0., 382., 116., false)[1].w, 354.);
+    let at = |v: Vec<Pill>| v.iter().map(|p| (p.x, p.w)).collect::<Vec<_>>();
+    assert_eq!(at(row("18,228;2062.5,118", 1378.)), [(18., 228.), (2062.5, 118.)]);
+    assert!(row("", 0.).is_empty() && row("1,2;x", 0.).is_empty());
+    assert_eq!(at(stack(0., 0., 146., 68., true)), [(14., 118.)]); // a secondary screen
 }
 #[test]
 fn finds_a_dock_with_one_app() { // 56 px high at the bottom of a much taller window

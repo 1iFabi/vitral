@@ -32,8 +32,8 @@ try {
     s.activeThemes = ["@default/theme", "@ifabi/vitral"];
     s.dateFormat = "h:mm A | ddd D";
     Object.assign((s.byWidget["@seelen/fancy-toolbar"] ??= {}), { enabled: true, position: "Top", itemSize: 20, padding: 8, margin: 10, hideMode: "OnOverlap", delayToHide: 2147483647 });
-    Object.assign((s.byWidget["@seelen/weg"] ??= {}), { enabled: true, position: "Bottom", margin: 0, showEndTask: true, pinnedItemsVisibility: "Always", temporalItemsVisibility: "OnMonitor", hideMode: "OnOverlap", delayToHide: 2147483647 });
-    // ^ "Never" reserves a strip of the screen; this floats over maximised windows and waits 24 days before hiding
+    Object.assign((s.byWidget["@seelen/weg"] ??= {}), { enabled: true, position: "Bottom", margin: 0, showEndTask: true, pinnedItemsVisibility: "Always", temporalItemsVisibility: "All", hideMode: "Never" });
+    // ^ the bar floats over maximised windows and waits 24 days before hiding; "Never" reserves a strip of the screen for the dock
     s.byWidget["@seelen/apps-menu"] = { ...s.byWidget["@seelen/apps-menu"], enabled: false }; // vitral-search takes its place; it indexes the whole Desktop at every start
     if (!s.unstableOptimizations) { // one process for every widget: far less memory
       const web = (n) => join(process.env.LOCALAPPDATA, "com.seelen.seelen-ui", n, "EBWebView/Default/Local Storage");

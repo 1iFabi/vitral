@@ -57,12 +57,12 @@ fn has(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.
 
 /// What is known of a Seelen window: its live picture (while needed), the size it had and the shapes in it.
 #[derive(Default)]
-struct Look { tap: Option<Tap>, seen: u64, size: (i32, i32), found: Vec<Island> }
+struct Look { tap: Option<Tap>, seen: u64, size: (i32, i32), since: Option<Instant>, found: Vec<Island> }
 
 /// A pill or panel to draw now: its place in screen px, the Seelen window it belongs under and what is behind it.
 struct Want { key: (usize, usize), r: RECT, top: f32, bottom: f32, k: f32, over: HWND, screen: RECT, behind: Vec<HWND> }
 
-fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, looks: &HashMap<isize, Look>) -> Vec<Want> {
+fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, told: &str, looks: &HashMap<isize, Look>) -> Vec<Want> {
     let ours = |w: &Win| own.get(&w.pid).copied().unwrap_or(false);
     let mut out = Vec::new();
     for (i, (m, k)) in monitors().into_iter().enumerate() {
@@ -98,11 +98,20 @@ fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, looks: &HashMap<i
         };
         if let Some(w) = menu {
             let f = |v: i32, o: i32| (v - o) as f32 / k;
-            let pills = stack(f(w.r.left, m.left), f(w.r.top, m.top), f(w.r.right, w.r.left), f(w.r.bottom, w.r.top), playing);
+            let (left, top, wide, high) = (f(w.r.left, m.left), f(w.r.top, m.top), f(w.r.right, w.r.left), f(w.r.bottom, w.r.top));
+            let pills = if wide > 600. { row(told, top) } else { stack(left, top, wide, high, playing) };
             for (n, p) in pills.into_iter().enumerate() { add(3 + n, p, w.h) }
         }
     }
     out
+}
+
+/// Where the dock of the main screen begins and ends, in px, for the pills beside it.
+fn dock_sides(wins: &[Win], own: &HashMap<u32, bool>, looks: &HashMap<isize, Look>) -> Option<(i32, i32)> {
+    let (m, _) = monitors().into_iter().find(|(m, _)| m.left == 0 && m.top == 0)?;
+    let w = wins.iter().find(|w| own.get(&w.pid) == Some(&true) && w.title != "Vitral Helper" && w.r.left == 0 && w.r.right == m.right && w.r.bottom == m.bottom && w.r.bottom - w.r.top > 100)?;
+    let shapes = &looks.get(&(w.h.0 as isize))?.found;
+    Some((shapes.iter().map(|p| p.left).min()?, shapes.iter().map(|p| p.right).max()?))
 }
 
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { DefWindowProcW(h, m, w, l) }
@@ -117,7 +126,7 @@ fn run() -> Result<()> {
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: w!("VitralGlass"), ..Default::default() });
         let data = std::path::Path::new(&std::env::var("APPDATA").unwrap_or_default()).join("com.seelen.seelen-ui/data");
-        let (sign, mut signed) = (data.join("ifabi-vitral-ontop/glass"), 0);
+        let (sign, place, mut signed, mut dock) = (data.join("ifabi-vitral-ontop/glass"), data.join("ifabi-vitral-ontop/pills"), 0, (0, 0));
         let sessions = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get().ok();
         let gpu = Gpu::new()?;
         let (mut pills, mut taps): (HashMap<(usize, usize), Surface>, HashMap<isize, Tap>) = Default::default();
@@ -137,21 +146,25 @@ fn run() -> Result<()> {
                 for w in wins.iter().filter(|w| own[&w.pid] && w.title != "Vitral Helper") {
                     let (look, size) = (looks.entry(w.h.0 as isize).or_default(), (w.r.right - w.r.left, w.r.bottom - w.r.top));
                     let bar = size.0 > 3 * size.1; // the bar's pills change with no change of size: keep watching
-                    if !bar && look.size == size && look.found.iter().any(|p| p.clear) { look.tap = None; continue }
-                    if look.size != size { (look.size, look.tap) = (size, None) }
+                    // a panel that grows is painted at its new size a moment later: a picture from before has the old shape
+                    let settled = look.since.is_some_and(|t| t.elapsed() > Duration::from_millis(800));
+                    if !bar && settled && look.size == size && look.found.iter().any(|p| p.clear) { look.tap = None; continue }
+                    if look.size != size { (look.size, look.tap, look.since) = (size, None, Some(Instant::now())) }
                     let tap = look.tap.get_or_insert_with(|| { look.seen = 1; Tap::new(&gpu, w.h) });
                     tap.next(&gpu);
                     if tap.serial != look.seen { // the dock's window is much taller than the dock, 56 px at its bottom
                     let row = if bar && size.1 * 12 > size.0 { size.1 - 28 * GetDpiForWindow(w.h) as i32 / 96 } else { size.1 / 2 };
                     if let Some(v) = tap.islands(&gpu, row) { (look.seen, look.found) = (tap.serial, v) } }
                 }
-                wants = plan(&wins, &own, playing, &looks);
+                let told = std::fs::read_to_string(&place).unwrap_or_default();
+                wants = plan(&wins, &own, playing, &told, &looks);
+                dock = dock_sides(&wins, &own, &looks).unwrap_or(dock);
                 pills.retain(|key, _| wants.iter().any(|w| w.key == *key));
                 taps.retain(|h, _| wants.iter().any(|w| w.behind.iter().any(|b| b.0 as isize == *h)));
                 for h in wants.iter().flat_map(|w| &w.behind) { taps.entry(h.0 as isize).or_insert_with(|| Tap::new(&gpu, *h)); }
             }
             let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            if now > signed + 1 { signed = now; let _ = std::fs::write(&sign, now.to_string()); } // the widget's pills go clear while this is fresh
+            if now > signed + 1 { signed = now; let _ = std::fs::write(&sign, format!("{now} {} {}", dock.0, dock.1)); } // the widget's pills go clear while this is fresh
             let mut cur = POINT::default();
             let _ = GetCursorPos(&mut cur);
             for t in taps.values_mut() { t.next(&gpu); }

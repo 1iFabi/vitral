@@ -29,8 +29,10 @@ img { width: 18px; height: 18px; border-radius: 5px; display: block; }
 .second .music, .second .menu { display: none; }
 #root.second { grid-template-columns: 118px; }
 .second .clock { grid-column: 1; }
-.tab { display: none; }
-#root.mini { right: 0; display: block; }
-.mini .pill { display: none; }
-.mini .tab { display: grid; width: 22px; min-width: 22px; height: 48px; padding: 0; border-radius: 14px 0 0 14px; background: var(--lc-accent); color: var(--lc-on-accent); box-shadow: var(--lc-glass-edge, none); }
-.mini .tab:hover { background: oklch(from var(--lc-accent) calc(l + 0.08) c h); }
+#root.row { display: block; left: 0; right: 0; width: auto; height: 40px; } /* beside the dock, under the maximised window */
+.row > * { position: absolute; top: 0; }
+.row .pill { box-sizing: border-box; touch-action: none; }
+.row .menu { width: max-content; }
+.row .drag, .live .row .drag { z-index: 1; background: var(--lc-glass, var(--fill)); box-shadow: var(--lc-glass-edge, none); }
+.row .music { width: 228px; min-width: 0; }
+.row .clock { width: 118px; }

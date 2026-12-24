@@ -63,11 +63,11 @@ pub fn install(dir: &Path, cache: &Path, backup: &Path, glass: bool) -> Done {
     }
     s.insert("suspendOnGameMode".into(), json!(false)); // it unloads the whole UI, and loads it again, around every full screen app
     let w = sub(&mut s, "byWidget");
-    // hideMode "Never" reserves a strip of the screen; this floats over maximised windows and waits 24 days before hiding
+    // the bar floats over maximised windows and waits 24 days before hiding; "Never" reserves a strip of the screen for the dock
     let set = |m: &mut Map<String, Value>, v: Value| m.extend(v.as_object().unwrap().clone());
     if first {
         set(sub(w, TOUCHED[0]), json!({ "enabled": true, "position": "Top", "itemSize": 20, "padding": 8, "margin": 10, "hideMode": "OnOverlap", "delayToHide": 2147483647 }));
-        set(sub(w, TOUCHED[1]), json!({ "enabled": true, "position": "Bottom", "margin": 0, "showEndTask": true, "pinnedItemsVisibility": "Always", "temporalItemsVisibility": "OnMonitor", "hideMode": "OnOverlap", "delayToHide": 2147483647 }));
+        set(sub(w, TOUCHED[1]), json!({ "enabled": true, "position": "Bottom", "margin": 0, "showEndTask": true, "pinnedItemsVisibility": "Always", "temporalItemsVisibility": "All", "hideMode": "Never" }));
     }
     sub(w, TOUCHED[2]).insert("enabled".into(), json!(false)); // vitral-search takes its place; it indexes the whole Desktop at every start
     for f in folders() { if let Some(n) = f.strip_prefix("widgets/") { w.entry(format!("@ifabi/{n}")).or_insert_with(|| json!({ "enabled": !OFF_AT_FIRST.contains(&n) })); } }

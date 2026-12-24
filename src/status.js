@@ -5,6 +5,7 @@ import { invoke, SeelenCommand, SeelenEvent, subscribe, Widget } from "@seelen-u
 import { core } from "@seelen-ui/lib/tauri";
 import { ICONS } from "./generated.js";
 import { covered, currentPlayer, esc, maximisedOn } from "./status-logic.js";
+import { arrange, EDGE, restore, settle, START } from "./strip-logic.js";
 
 const RIGHT = 18, BOTTOM = 48, BESIDE_DOCK = 8, SHADOW = 14; // CSS px; SHADOW is the room around the pills, as in ontop.css
 const NATIVE_ICONS = ["7820ae73", "7820ae74", "7820ae75"].map((x) => x + "-23e3-4229-82c1-e41cb67d5b9c"); // volume, network, battery
@@ -14,18 +15,81 @@ const button = (attrs, name, body) => `<button ${attrs} title="${esc(name)}" ari
 
 export async function startStatus() {
   const widget = Widget.self, root = document.getElementById("root"), data = {};
-  root.innerHTML = '<div class="pill music" hidden></div><div class="pill clock"></div><div class="pill menu"></div><button class="tab" data-mini></button>';
-  const [music, clock, menu, tab] = root.children, shown = new Map();
+  root.innerHTML = '<div class="pill music" hidden></div><div class="pill clock"></div><div class="pill menu"></div>';
+  const [music, clock, menu] = root.children, shown = new Map();
   let monitor = null, app = null, output = null, player = null, rect = "", visible = false;
 
-  let small = localStorage.getItem("vitral-hidden") === "1"; // hidden over every app until the user opens the tab
-  tab.innerHTML = icon("chevron_left", 16);
-  tab.title = tab.ariaLabel = t("Mostrar", "Show");
-  const bottomGap = () => (app ? BOTTOM : BESIDE_DOCK);
+  const strip = () => screen.availHeight < screen.height; // maximised windows end above the dock
+  const bottomGap = () => (app && !strip() ? BOTTOM : BESIDE_DOCK);
+
+  // In the strip the pills lie along its whole length, each where the user left it. The window then covers the dock
+  // too, so it lets the mouse through except over a pill.
+  const PILLS = { music, clock, menu };
+  let pillsAt = restore(localStorage.getItem("vitral-pills")), dock = null, drag = null, dragged = false, solid = null, told = null, telling = Promise.resolve(), left = 0;
+  const across = () => monitor.rect.right / monitor.scaleFactor - monitor.rect.left / monitor.scaleFactor;
+  const inRow = () => root.classList.contains("row");
+  const dockAt = () => dock ?? [across() / 2 - 240, across() / 2 + 240];
+  const widths = () => ({ music: music.hidden ? 0 : 228, clock: 118, menu: menu.offsetWidth });
   function resize() {
+    const w = widths(), xs = monitor.isPrimary && app && strip() && w.menu ? arrange(pillsAt, w, across(), dockAt()) : null;
     root.classList.toggle("second", !monitor.isPrimary);
-    root.classList.toggle("mini", monitor.isPrimary && !!app && small);
+    root.classList.toggle("row", !!xs);
+    if (!xs) {
+      for (const p of root.children) p.style.left = "";
+      return through(false);
+    }
+    if (drag?.moving) return;
+    for (const [id, p] of Object.entries(PILLS)) p.style.left = `${xs[id] ?? 0}px`;
+    tell(xs, w);
   }
+  function tell(xs, w) { // Vitral Glass draws there
+    const text = Object.keys(xs).map((id) => `${xs[id]},${w[id]}`).join(";");
+    if (text === told) return;
+    told = text;
+    telling = telling.then(() => invoke(SeelenCommand.WriteFile, { filename: "pills", content: text })).catch(console.error); // one at a time: the last one must win
+  }
+  function through(yes) {
+    if (solid !== !yes) { solid = !yes; widget.window.setIgnoreCursorEvents(yes); }
+  }
+  function overPill(x, y) {
+    const k = monitor.scaleFactor, at = [(x - left) / k, y / k - (monitor.rect.bottom / k - BESIDE_DOCK - 40)];
+    return [...root.children].some((p) => p.offsetWidth && at[0] >= p.offsetLeft && at[0] < p.offsetLeft + p.offsetWidth && at[1] >= 0 && at[1] < 40);
+  }
+  root.addEventListener("pointerdown", (e) => {
+    const pill = e.target.closest(".pill");
+    dragged = false;
+    if (e.button === 0 && pill && inRow()) drag = { pill, from: e.clientX, x: pill.offsetLeft, moving: false };
+  });
+  root.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    if (!drag.moving) {
+      if (Math.abs(e.clientX - drag.from) < 6) return;
+      drag.moving = dragged = true;
+      drag.pill.setPointerCapture(e.pointerId);
+      drag.pill.classList.add("drag"); // it wears its own glass meanwhile
+      const xs = here();
+      delete xs[drag.pill.classList[1]];
+      tell(xs, widths());
+    }
+    drag.pill.style.left = `${Math.min(across() - EDGE - drag.pill.offsetWidth, Math.max(EDGE, drag.x + e.clientX - drag.from))}px`;
+  });
+  const here = () => Object.fromEntries(Object.entries(PILLS).filter(([, p]) => p.offsetWidth).map(([id, p]) => [id, p.offsetLeft]));
+  function drop(e) {
+    if (!drag) return;
+    const { pill, moving } = drag, w = widths();
+    drag = null;
+    if (!moving) return;
+    pill.classList.remove("drag");
+    const next = settle(pillsAt, here(), w, across(), dockAt());
+    if (e.type === "pointerup" && arrange(next, w, across(), dockAt())) { // else that side has no room for it: back it goes
+      pillsAt = next;
+      localStorage.setItem("vitral-pills", JSON.stringify(next));
+    }
+    resize();
+  }
+  root.addEventListener("pointerup", drop);
+  root.addEventListener("pointercancel", drop);
+  addEventListener("dragstart", (e) => e.preventDefault());
 
   function show(pill, parts) {
     if (pill.matches(":active")) return; // replacing a pressed button would lose its click
@@ -72,15 +136,15 @@ export async function startStatus() {
       output ? button('class="vol" data-open="media-popup"', t("Volumen", "Volume"), icon(output.muted ? "volume_off" : "volume_up") + `<span>${Math.round(output.volume * 100)}</span>`) : "",
       level === null ? "" : button("data-power", t("Batería", "Battery"), `<div class="battery${level <= 20 ? " low" : ""}">${level}</div>`),
       button('data-open="quick-settings"', t("Ajustes rápidos", "Quick settings"), icon("tune")),
-      button("data-mini", t("Ocultar", "Hide"), icon("chevron_right")),
     ].filter(Boolean));
   }
 
   async function place() {
     if (!monitor) return;
     const k = monitor.scaleFactor, { right, bottom } = monitor.rect;
-    const w = Math.ceil((root.offsetWidth + (root.classList.contains("mini") ? 1 : 2) * SHADOW) * k), h = Math.ceil((root.offsetHeight + 2 * SHADOW) * k);
-    const x = right - (root.classList.contains("mini") ? 0 : Math.round((RIGHT - SHADOW) * k)), y = bottom - Math.round((bottomGap() - SHADOW) * k);
+    const w = inRow() ? right - monitor.rect.left : Math.ceil((root.offsetWidth + 2 * SHADOW) * k), h = Math.ceil((root.offsetHeight + 2 * SHADOW) * k);
+    const x = right - (inRow() ? 0 : Math.round((RIGHT - SHADOW) * k)), y = bottom - Math.round((bottomGap() - SHADOW) * k);
+    left = x - w;
     if (rect === (rect = [x, y, w, h].join())) return;
     fits();
     const mine = rect, set = () => widget.setPosition({ left: x - w, top: y - h, right: x, bottom: y });
@@ -92,9 +156,10 @@ export async function startStatus() {
     }, 400);
   }
   // Out of sight while the window is still too narrow for the pills
-  function fits() { root.style.visibility = innerWidth + 1 < root.offsetWidth + SHADOW ? "hidden" : ""; }
+  function fits() { root.style.visibility = !inRow() && innerWidth + 1 < root.offsetWidth + SHADOW ? "hidden" : ""; }
   addEventListener("resize", fits);
-  new ResizeObserver(place).observe(root);
+  const grown = new ResizeObserver(() => { if (monitor) { resize(); place(); } }); // the menu's width follows the tray's icons
+  for (const el of [root, music, menu]) grown.observe(el);
 
   function tint() {
     const c = data.colors?.[app];
@@ -103,9 +168,14 @@ export async function startStatus() {
     document.documentElement.style.setProperty("--window-gradient", `linear-gradient(rgb(${r} ${g} ${b}) 0 0)`);
   }
 
-  // Vitral Glass (glass/) stamps this file while it draws the real glass under the pills
+  // Vitral Glass (glass/) stamps this file while it draws the real glass under the pills: when, and the dock's sides
   async function live() {
-    const at = visible ? await invoke(SeelenCommand.ReadFile, { filename: "glass" }).catch(() => 0) : 0;
+    const [at, l, r] = visible ? String(await invoke(SeelenCommand.ReadFile, { filename: "glass" }).catch(() => 0)).split(" ").map(Number) : [0];
+    if (r > l && monitor?.isPrimary && dock?.join() !== [l, r].map((v) => v / monitor.scaleFactor).join()) {
+      dock = [l, r].map((v) => v / monitor.scaleFactor);
+      resize();
+      place();
+    }
     document.documentElement.classList.toggle("live", Date.now() / 1000 - at < 5);
   }
   setInterval(live, 700);
@@ -124,20 +194,16 @@ export async function startStatus() {
   addEventListener("pointerup", () => setTimeout(() => { draw(); drawMusic(); drawClock(); }));
   root.addEventListener("click", (e) => {
     const b = e.target.closest("button");
-    if (!b || !monitor) return;
+    if (!b || !monitor || dragged) return;
     if (b.dataset.tray) return invoke(SeelenCommand.SendSystemTrayIconAction, { id: b.dataset.tray, action: "LeftClick" });
-    if ("mini" in b.dataset) {
-      small = !small;
-      localStorage.setItem("vitral-hidden", small ? "1" : "0");
-      resize();
-      return place();
-    }
     if ("play" in b.dataset) return invoke(SeelenCommand.MediaTogglePlayPause, { id: player.umid });
     if ("power" in b.dataset) return invoke(SeelenCommand.OpenFile, { path: "ms-settings:powersleep" });
-    const k = monitor.scaleFactor;
+    // over its button; the ones by the edge keep the pills' margin (half a panel is some 150 px)
+    const k = monitor.scaleFactor, r = b.getBoundingClientRect(), at = left + (r.left + r.width / 2) * k, room = (RIGHT + 150) * k;
+    const [alignX, x] = monitor.rect.right - at < room ? ["End", monitor.rect.right - RIGHT * k] : at - monitor.rect.left < room ? ["Start", monitor.rect.left + RIGHT * k] : ["Center", at];
     invoke(SeelenCommand.TriggerWidget, { payload: {
-      id: (b.dataset.open === "media-popup" ? "@ifabi/vitral-" : "@seelen/") + b.dataset.open, alignX: "End", alignY: "End",
-      desiredPosition: { x: Math.round(monitor.rect.right - RIGHT * k), y: Math.round(monitor.rect.bottom - (bottomGap() + root.offsetHeight + 8) * k) },
+      id: (b.dataset.open === "media-popup" ? "@ifabi/vitral-" : "@seelen/") + b.dataset.open, alignX, alignY: "End",
+      desiredPosition: { x: Math.round(x), y: Math.round(monitor.rect.bottom - (bottomGap() + root.offsetHeight + 8) * k) },
     } });
   });
   const tray = (action) => (e) => {
@@ -146,13 +212,23 @@ export async function startStatus() {
   };
   root.addEventListener("dblclick", tray("LeftDoubleClick"));
   root.addEventListener("auxclick", (e) => e.button === 1 && tray("MiddleClick")(e));
-  addEventListener("contextmenu", (e) => { e.preventDefault(); tray("RightClick")(e); });
+  const HOME = "vitral-pills-home";
+  await widget.webview.listen(HOME, () => { localStorage.removeItem("vitral-pills"); pillsAt = START; resize(); });
+  addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (e.target.closest("[data-tray]") || !inRow() || pillsAt === START) return tray("RightClick")(e);
+    invoke(SeelenCommand.TriggerContextMenu, { forwardTo: null, menu: { identifier: crypto.randomUUID(), items: [
+      { type: "Item", key: "home", label: t("Volver a su lugar", "Put the pills back"), icon: "IoReturnUpBack", callbackEvent: HOME },
+    ] } });
+  });
   root.addEventListener("wheel", (e) => {
     if (!output || !e.target.closest(".vol")) return;
     output.volume = Math.min(1, Math.max(0, output.volume - Math.sign(e.deltaY) * 0.02));
     invoke(SeelenCommand.SetVolumeLevel, { deviceId: output.id, level: output.volume, sessionId: null });
     draw();
   }, { passive: true });
+
+  await subscribe(SeelenEvent.GlobalMouseMove, ({ payload: [x, y] }) => { if (visible && inRow() && !drag) through(!overPill(x, y)); });
 
   const C = SeelenCommand, E = SeelenEvent;
   const follow = async (key, command, event, then) => {
