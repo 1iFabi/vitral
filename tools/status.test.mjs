@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import { covered, maximisedOn as f, playerWindow } from "../src/status-logic.js";
+const w = (id, monitor, at, o) => ({ id, monitor, lastForegroundAt: at, isZoomed: false, isIconic: false, isFullscreen: false, ...o });
+const max = { isZoomed: true };
+assert.equal(f("main", []), null);
+assert.equal(f("main", [w(1, "main", 1)]), null);
+assert.equal(f("main", [w(1, "main", 1, { isZoomed: true, isIconic: true })]), null);
+assert.equal(f("main", [w(1, "main", 1), w(2, "laptop", 2, max)]), null);
+assert.equal(f("laptop", [w(1, "main", 1), w(2, "laptop", 2, max)]), 2);
+assert.equal(f("main", [w(1, "main", 1, max), w(2, "main", 3)]), 1); // a small window in front
+assert.equal(f("main", [w(1, "main", 1, max), w(2, "main", 3, max)]), 2);
+assert.equal(f("main", [w(1, "main", 1, max), w(2, "main", 3, { isFullscreen: true })]), null);
+const v = (id, umid, title, at, path = "C:\\x\\app.exe") => ({ id, umid, title, lastForegroundAt: at, process: { path } });
+const open = [v(1, "Brave", "Song - YouTube - Brave", 1), v(2, "Brave", "Mail - Brave", 5), v(3, "Spotify!Spotify", "Spotify", 9), v(4, null, "VLC", 2, "C:\\VLC\\vlc.exe"), v(5, "Braveheart", "Song", 10)];
+const pw = (umid, title) => playerWindow({ umid, title }, open)?.id;
+assert.equal(pw("Brave", "Song"), 1);
+assert.equal(pw("Brave", "Other tab"), 2);
+assert.equal(pw("Brave", ""), 2);
+assert.equal(pw("Spotify!Spotify", "Song"), 3);
+assert.equal(pw("vlc.exe", "x"), 4);
+assert.equal(pw("Gone", "Song"), undefined);
+assert.equal(covered("main", []), false);
+assert.equal(covered("main", [w(1, "main", 1, max), w(2, "main", 3, { isFullscreen: true })]), true);
+assert.equal(covered("main", [w(1, "main", 4), w(2, "main", 3, { isFullscreen: true }), w(3, "laptop", 9, { isFullscreen: true })]), false);
+console.log("status ok");

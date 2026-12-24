@@ -1,0 +1,18 @@
+[package]
+name = "vitral-setup"
+version = "1.0.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dependencies.windows]
+version = "0.61"
+features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Registry", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

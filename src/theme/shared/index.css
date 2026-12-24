@@ -1,0 +1,47 @@
+/* Vitral for Seelen UI. Design by Sn3akyy1 (github.com/Sn3akyy1/lucid, MIT). Font: Google Sans Flex (OFL 1.1). */
+@font-face { font-family: "Google Sans Flex"; src: url("__FONT__") format("woff2"); font-weight: 1 1000; }
+@property --lc-accent { syntax: "<color>"; inherits: true; initial-value: #a7bd46; }
+@property --system-accent-color { syntax: "<color>"; inherits: true; initial-value: #a7bd46; }
+:root {
+  color-scheme: dark;
+  --lc-accent: oklch(from var(--vitral-seed) 0.765 min(c, 0.16) h);
+  --lc-on-accent: oklch(from var(--vitral-seed) 0.29 min(c, 0.06) h);
+  --lc-surface: oklch(from var(--vitral-seed) 0.283 min(c, 0.018) calc(h + 20));
+  --lc-low: oklch(from var(--vitral-seed) 0.245 min(c, 0.016) calc(h + 20));
+  --lc-high: oklch(from var(--vitral-seed) 0.335 min(c, 0.026) calc(h + 20));
+  --lc-ink: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), oklch(from var(--vitral-seed) 0.88 min(c, 0.014) calc(h + 20)));
+  --lc-label: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), var(--lc-accent));
+
+  /* glass over a maximised window. Nothing can blur another app from here, so the base is the colour Seelen samples
+     from that window's edge (--window-gradient); on top go the palette's tint and the light */
+  --lc-glass:
+    linear-gradient(oklch(from var(--lc-surface) l c h / var(--lc-glass-tint, var(--vitral-glass-opacity))) 0 0),
+    var(--window-gradient, linear-gradient(var(--lc-surface) 0 0)) fixed;
+  /* shadow and both light borders of liquid-glass-react (MIT, Max Rovensky). It blends the borders with screen and
+     overlay; a widget has no app behind it to blend with, so here they are one plain layer of the same light */
+  --lc-glass-edge: 0 4px 14px oklch(0 0 0 / 0.25);
+  --lc-rim: linear-gradient(135deg, oklch(1 0 0 / 0.06), oklch(1 0 0 / 0.36) 33%, oklch(1 0 0 / 0.68) 66%, oklch(1 0 0 / 0.06));
+  --lc-rim-glow: inset 0 0 0 0.5px oklch(1 0 0 / 0.5), inset 0 1px 3px oklch(1 0 0 / 0.25);
+  --lc-glass-text: 0 1px 2px oklch(0 0 0 / 0.45);
+
+  --slu-std-bg-dark-color: var(--lc-low);
+  --slu-std-bg-color: var(--lc-surface);
+  --slu-std-bg-light-color: var(--lc-high);
+  --slu-std-fg-color: var(--lc-ink);
+  --slu-std-fg-secondary-color: oklch(from var(--lc-ink) 0.78 c h);
+  --slu-std-fg-muted-color: oklch(from var(--lc-ink) 0.64 c h);
+  --slu-std-ui-color: var(--lc-accent);
+  --slu-std-ui-fg-color: var(--lc-on-accent);
+  --slu-std-ui-hover-color: oklch(from var(--lc-accent) calc(l + 0.06) c h);
+  --slu-std-ui-hover-overlay: oklch(from var(--lc-accent) l c h / 0.16);
+  --slu-std-ui-pressed-overlay: oklch(from var(--lc-accent) l c h / 0.28);
+  --slu-std-ui-selected-overlay: oklch(from var(--lc-accent) l c h / 0.12);
+}
+body { --system-accent-color: var(--lc-accent); font-family: "Google Sans Flex", "Segoe UI Variable", "Segoe UI", sans-serif; }
+.slu-std-popover { border-radius: 28px; padding: 14px; }
+/* with Vitral Glass open the real glass lies under these panels; the rest (tooltips, dialogs) stay solid */
+@container style(--vitral-live-glass: 1) {
+  :root:is([data-widget-id="@seelen/calendar-popup"], [data-widget-id="@seelen/media-popup"], [data-widget-id="@ifabi/vitral-media-popup"], [data-widget-id="@seelen/quick-settings"], [data-widget-id="@seelen/user-menu"], [data-widget-id="@ifabi/vitral-user-menu"], [data-widget-id="@seelen/notifications"], [data-widget-id="@seelen/network-popup"], [data-widget-id="@seelen/bluetooth-popup"], [data-widget-id="@seelen/system-tray"]) .slu-std-popover {
+    background: oklch(from var(--lc-surface) l c h / 0.45) !important; box-shadow: none !important; backdrop-filter: none !important;
+  }
+}

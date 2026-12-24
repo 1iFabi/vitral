@@ -1,0 +1,20 @@
+#root { display: flex; align-items: center; gap: 12px; padding: 0 14px; }
+.sky { position: relative; flex: none; width: 60px; height: 60px; }
+.sky > svg { position: absolute; inset: 0; }
+.sky .shape { fill: oklch(from var(--ink) l c h / 0.1); }
+.sky .ico { inset: 8px; width: 44px; height: 44px; overflow: visible; fill: var(--lc-accent); }
+.cloud, .mist { fill: var(--ink); }
+.txt { min-width: 0; line-height: 1.15; }
+.temp { font-size: 25px; font-weight: 620; }
+.desc { font-size: 12px; font-weight: 450; line-height: 1.1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; }
+.ico path { transform-origin: 12px 12px; }
+.spin path { animation: spin 30s linear infinite; }
+.rock path { animation: rock 6s ease-in-out infinite; }
+.drop { animation: fall 1.2s linear infinite; }
+.flake { animation: fall 3s linear infinite; }
+.bolt { animation: bolt 2.4s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes rock { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes fall { 0% { transform: translateY(-1.5px); opacity: 0; } 25%, 75% { opacity: 1; } 100% { transform: translateY(1.5px); opacity: 0; } }
+@keyframes bolt { 0%, 4% { opacity: 0.25; } 5%, 9% { opacity: 1; } 10%, 14% { opacity: 0.35; } 15%, 100% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ico path { animation: none !important; } }

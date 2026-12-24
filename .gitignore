@@ -1,0 +1,11 @@
+node_modules/
+target/
+target-pub/
+dist/
+ref/
+backup/
+/upstream/
+*.exe
+export/
+wallpaper/
+make_wallpaper.py

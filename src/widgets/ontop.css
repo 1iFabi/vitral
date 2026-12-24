@@ -1,0 +1,36 @@
+#root { position: absolute; right: 14px; bottom: 14px; width: max-content; /* its real size, however narrow the window is now */ display: grid; grid-template-columns: minmax(0, 1fr) 118px; gap: 8px; border-radius: 0; overflow: visible; background: none; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pill { position: relative; display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 8px; border-radius: 999px; background: var(--lc-glass, var(--fill)); box-shadow: var(--lc-glass-edge, none); text-shadow: var(--lc-glass-text, none); }
+.menu { grid-column: 1 / -1; }
+.music, .clock { padding: 0 6px; }
+.music { width: 0; min-width: 100%; } /* the menu sets the width, whatever the song is called */
+.music[hidden] + .clock { grid-column: 1 / -1; }
+button { position: relative; height: 30px; min-width: 30px; padding: 0 5px; border-radius: 999px; transition: background 0.15s, transform 0.15s; }
+button:hover { background: oklch(1 0 0 / 0.16); }
+button:active { transform: scale(0.92); }
+img { width: 18px; height: 18px; border-radius: 5px; display: block; }
+.mask { width: 18px; height: 18px; background: currentColor; mask: var(--i) center / contain no-repeat; }
+.vol { display: flex; align-items: center; gap: 4px; }
+.vol svg { flex: none; }
+.vol span { min-width: 3ch; }
+.badge { position: absolute; top: 0; right: -1px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--lc-accent); color: var(--lc-on-accent); font-size: 10px; line-height: 15px; font-weight: 800; text-shadow: none; }
+.battery { display: grid; place-items: center; height: 19px; padding: 0 8px; border-radius: 7px; background: var(--lc-accent); color: var(--lc-on-accent); font-size: 12px; font-weight: 800; text-shadow: none; }
+.battery.low { background: #ff8a80; }
+.pill::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none; background: var(--lc-rim); box-shadow: var(--lc-rim-glow); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.clock button { flex: 1; display: flex; justify-content: center; gap: 7px; padding: 0; }
+.day { opacity: 0.9; }
+.song { flex: 1; min-width: 0; height: 28px; display: flex; justify-content: flex-start; gap: 8px; padding: 0 6px 0 0; }
+.song img { flex: none; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+.song svg { flex: none; margin-left: 4px; }
+.song span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.play { flex: none; width: 28px; min-width: 28px; height: 28px; background: var(--lc-accent); color: var(--lc-on-accent); }
+.play:hover { background: oklch(from var(--lc-accent) calc(l + 0.06) c h); }
+.live .pill { background: none; box-shadow: none; }
+.live .pill::before { display: none; }
+.second .music, .second .menu { display: none; }
+#root.second { grid-template-columns: 118px; }
+.second .clock { grid-column: 1; }
+.tab { display: none; }
+#root.mini { right: 0; display: block; }
+.mini .pill { display: none; }
+.mini .tab { display: grid; width: 22px; min-width: 22px; height: 48px; padding: 0; border-radius: 14px 0 0 14px; background: var(--lc-accent); color: var(--lc-on-accent); box-shadow: var(--lc-glass-edge, none); }
+.mini .tab:hover { background: oklch(from var(--lc-accent) calc(l + 0.08) c h); }
