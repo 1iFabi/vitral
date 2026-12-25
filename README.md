@@ -24,10 +24,10 @@ The wallpaper is not included. The lock screen pictures use sample data.
 |---|---|
 | ![App search with lock, sleep, restart and shut down below the list](docs/search.jpg) | ![Question over the whole screen](docs/power.jpg) |
 
-- **New:** lock, sleep, restart and shut down, below the list or by typing them. All but the lock ask first, over the whole screen, and Cancel is the marked button.
-- **New:** right click on an app to run it as administrator, open its folder or pin it to the dock.
+- **New in 1.3:** lock, sleep, restart and shut down, below the list or by typing them. All but the lock ask first, over the whole screen, and Cancel is the marked button.
+- **New in 1.3:** right click on an app to run it as administrator, open its folder or pin it to the dock.
 
-### Lock screen (new)
+### Lock screen (optional, by hand)
 | Locked | Opened |
 |---|---|
 | ![Padlock over the wallpaper](docs/lock.jpg) | ![Panel with weather, week, music, clock, photo, lyrics and notifications](docs/lock-panel.jpg) |
@@ -43,7 +43,7 @@ The wallpaper is not included. The lock screen pictures use sample data.
 
 The file is not signed, so Windows may warn about an unknown publisher. Everything in it can be built from this repository.
 
-**What is marked as new above is not in version 1.2.** Until the next release, [build it](#build).
+The installer has everything above except the lock screen and its padlock, which are [added by hand](#lock-screen-by-hand).
 
 Run it again and choose **Uninstall** to go back: your Seelen UI settings are backed up before the first install.
 
@@ -55,7 +55,7 @@ Run it again and choose **Uninstall** to go back: your Seelen UI settings are ba
 - Lyrics are looked up in lrclib.net (it receives the song and the artist). The weather uses open-meteo.com: the lock screen sends it the coordinates of your city; the desktop widget is off until you turn it on.
 
 ## Build
-Needs Node.js and Rust. This makes `setup/target/release/vitral-setup.exe`, with the new app search and power buttons:
+Needs Node.js and Rust. This makes `setup/target/release/vitral-setup.exe`:
 ```
 npm install
 node build.mjs
@@ -64,7 +64,7 @@ cd ../setup && cargo build --release
 ```
 
 ### Lock screen, by hand
-For people who are used to building things: it has only been tried on one PC with Windows 11, and its texts are only in Spanish. It needs [Windhawk](https://windhawk.net), Python and Git Bash, and Vitral installed from the build above.
+For people who are used to building things: it has only been tried on one PC with Windows 11, and its texts are only in Spanish. It needs [Windhawk](https://windhawk.net), Python and Git Bash, this repository on your PC, and Vitral 1.3 or newer installed.
 
 1. Prepare the fonts, wallpaper, photo and city. In PowerShell:
    ```
