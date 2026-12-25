@@ -91,6 +91,18 @@ impl Tap {
 impl Tap {
     /// The shapes in a picture of a Seelen window.
     pub unsafe fn islands(&self, g: &Gpu, mid: i32) -> Option<Vec<crate::layout::Island>> {
+        self.read(g, |p, pitch, w, h| crate::layout::islands(w, h, mid.min(h - 1), |x, y| *p.add(y as usize * pitch + x as usize * 4 + 3)))
+    }
+    /// The window as it is now, once its first picture has come.
+    pub unsafe fn photo(&self, g: &Gpu) -> Option<crate::curtain::Photo> {
+        self.read(g, |p, pitch, w, h| {
+            let px = (0..h as usize).flat_map(|y| std::slice::from_raw_parts(p.add(y * pitch), w as usize * 4)).copied().collect();
+            (POINT { x: self.origin.0, y: self.origin.1 }, SIZE { cx: w, cy: h }, px)
+        })
+    }
+    /// The picture in 12 x 12 averages: tells a cover that came from a line that moves.
+    pub unsafe fn coarse(&self, g: &Gpu) -> Option<Vec<[u8; 4]>> { self.photo(g).map(|(_, s, px)| crate::curtain::coarse(&px, s.cx as usize, s.cy as usize)) }
+    unsafe fn read<T>(&self, g: &Gpu, with: impl FnOnce(*const u8, usize, i32, i32) -> T) -> Option<T> {
         let (_, t) = self.frame.as_ref()?;
         let mut d = D3D11_TEXTURE2D_DESC::default();
         t.GetDesc(&mut d);
@@ -100,8 +112,7 @@ impl Tap {
         g.ctx.CopyResource(&copy, t);
         let mut m = D3D11_MAPPED_SUBRESOURCE::default();
         g.ctx.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut m)).ok()?;
-        let (w, h) = (self.size.Width.min(d.Width as i32), self.size.Height.min(d.Height as i32));
-        let v = crate::layout::islands(w, h, mid.min(h - 1), |x, y| *(m.pData as *const u8).add(y as usize * m.RowPitch as usize + x as usize * 4 + 3));
+        let v = with(m.pData as _, m.RowPitch as usize, self.size.Width.min(d.Width as i32), self.size.Height.min(d.Height as i32));
         g.ctx.Unmap(&copy, 0);
         Some(v)
     }

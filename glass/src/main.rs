@@ -1,8 +1,11 @@
 //! Vitral Glass: draws liquid-glass-react's effect, live, under the pills of the Vitral theme for Seelen UI.
 //! Each pill gets a click-through window just below Seelen's own, filled with what the wallpaper and the apps behind show there.
 #![windows_subsystem = "windows"]
+mod curtain;
 mod gpu;
 mod layout;
+mod lock;
+mod wall;
 use gpu::*;
 use layout::*;
 use std::{collections::HashMap, time::{Duration, Instant, SystemTime}};
@@ -123,6 +126,9 @@ fn run() -> Result<()> {
         CreateMutexW(None, true, w!("VitralGlass"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS { return Ok(()); }
         RoInitialize(RO_INIT_MULTITHREADED)?;
+        curtain::watch(std::env::args().any(|a| a == "--logon"));
+        lock::watch();
+        wall::watch();
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: w!("VitralGlass"), ..Default::default() });
         let data = std::path::Path::new(&std::env::var("APPDATA").unwrap_or_default()).join("com.seelen.seelen-ui/data");
@@ -132,6 +138,8 @@ fn run() -> Result<()> {
         let (mut pills, mut taps): (HashMap<(usize, usize), Surface>, HashMap<isize, Tap>) = Default::default();
         let (mut own, mut wants): (HashMap<u32, bool>, Vec<Want>) = Default::default();
         let mut looks: HashMap<isize, Look> = Default::default();
+        let mut launcher: Option<(RECT, Instant)> = None; // where it was, and when it was last seen there
+        let mut ghosts = curtain::Ghosts::new(inst)?;
         let mut looked = Instant::now() - Duration::from_secs(9);
         let begun = Instant::now();
         let mut moves = BOOL(1); // Windows' own switch for animations
@@ -141,21 +149,33 @@ fn run() -> Result<()> {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { if msg.message == WM_QUIT { return Ok(()); } DispatchMessageW(&msg); }
             if looked.elapsed() > Duration::from_millis(if wants.is_empty() { 300 } else { 60 }) {
                 looked = Instant::now();
-                let wins = windows();
+                let mut wins = windows();
                 own.retain(|p, _| wins.iter().any(|w| w.pid == *p));
                 for w in &wins { own.entry(w.pid).or_insert_with(|| seelen(w.pid)); }
+                // the launcher's question covers the screens with its own picture: its glass stays while that fades in, then goes
+                let screens = monitors();
+                let mut asking = None;
+                wins.retain_mut(|w| {
+                    if !own[&w.pid] || w.title != "Vitral Search" { return true }
+                    if !screens.iter().any(|(m, _)| w.r.left <= m.left && w.r.top <= m.top && w.r.right >= m.right && w.r.bottom >= m.bottom) { launcher = Some((w.r, Instant::now())); return true }
+                    asking = Some(w.h);
+                    if let Some(l) = looks.get_mut(&(w.h.0 as isize)) { (l.tap, l.size) = (None, (0, 0)) } // its picture is the question now: measure the launcher again when it is back
+                    let Some((r, seen)) = launcher else { return false };
+                    (w.r, w.full) = (r, false);
+                    seen.elapsed() < Duration::from_millis(600)
+                });
                 // microsoft-ui-xaml#9990: a new WinUI 3 window drops the always-on-top windows below the normal ones, although they keep the flag
                 for n in sunk(&wins.iter().map(|w| (own[&w.pid] && w.top, w.usable && !own[&w.pid] && !w.top)).collect::<Vec<_>>()) {
                     let _ = SetWindowPos(wins[n].h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
                 }
                 let playing = sessions.as_ref().is_some_and(|s| s.GetCurrentSession().is_ok());
                 looks.retain(|h, _| IsWindow(Some(HWND(*h as _))).as_bool()); // a hidden popup keeps its shape for the next time
-                for w in wins.iter().filter(|w| own[&w.pid] && w.title != "Vitral Helper") {
+                for w in wins.iter().filter(|w| own[&w.pid] && w.title != "Vitral Helper" && asking != Some(w.h)) {
                     let (look, size) = (looks.entry(w.h.0 as isize).or_default(), (w.r.right - w.r.left, w.r.bottom - w.r.top));
                     let bar = size.0 > 3 * size.1; // the bar's pills change with no change of size: keep watching
                     // a panel that grows is painted at its new size a moment later: a picture from before has the old shape
                     let settled = look.since.is_some_and(|t| t.elapsed() > Duration::from_millis(800));
-                    if !bar && settled && look.size == size && look.found.iter().any(|p| p.clear) { look.tap = None; continue }
+                    if !bar && settled && look.seen > 1 && look.size == size && look.found.iter().any(|p| p.clear) { look.tap = None; continue }
                     if look.size != size { (look.size, look.tap, look.since) = (size, None, Some(Instant::now())) }
                     let tap = look.tap.get_or_insert_with(|| { look.seen = 1; Tap::new(&gpu, w.h) });
                     tap.next(&gpu);
@@ -164,12 +184,22 @@ fn run() -> Result<()> {
                     let row = if dock { size.1 - 28 * GetDpiForWindow(w.h) as i32 / 96 } else { size.1 / 2 };
                     if let Some(v) = tap.islands(&gpu, row) { (look.seen, look.found) = (tap.serial, if dock { steady(&look.found, v) } else { v }) } }
                 }
+                // closed before its new shape was sure: measure it again the next time, or the glass keeps the old one for good
+                for (h, l) in &mut looks { if l.since.is_some_and(|t| t.elapsed() < Duration::from_millis(800)) && !wins.iter().any(|w| w.h.0 as isize == *h) { l.size = (0, 0) } }
+                curtain::BARS.store(wins.iter().filter(|w| own[&w.pid] && w.r.right - w.r.left > 3 * (w.r.bottom - w.r.top) && looks.get(&(w.h.0 as isize)).is_some_and(|l| !l.found.is_empty())).count() as u32, std::sync::atomic::Ordering::SeqCst);
                 let told = std::fs::read_to_string(&place).unwrap_or_default();
-                wants = plan(&wins, &own, playing, &told, &looks);
-                dock = dock_sides(&wins, &own, &looks).unwrap_or(dock);
-                pills.retain(|key, _| wants.iter().any(|w| w.key == *key));
-                taps.retain(|h, _| wants.iter().any(|w| w.behind.iter().any(|b| b.0 as isize == *h)));
-                for h in wants.iter().flat_map(|w| &w.behind) { taps.entry(h.0 as isize).or_insert_with(|| Tap::new(&gpu, *h)); }
+                let hold = ghosts.hold(&gpu, || {
+                    let mut seen: Vec<_> = wins.iter().rev().filter(|w| own[&w.pid]).map(|w| (w.h, w.top, Tap::new(&gpu, w.h))).collect();
+                    for _ in 0..25 { std::thread::sleep(Duration::from_millis(10)); for (.., t) in &mut seen { t.next(&gpu) } if seen.iter().all(|(.., t)| t.serial > 1) { break } }
+                    seen.iter().filter_map(|(h, top, t)| Some((*h, *top, t.photo(&gpu)?))).collect()
+                });
+                if !hold { // meanwhile the glass keeps its last shapes, under the pictures of the bars
+                    wants = plan(&wins, &own, playing, &told, &looks);
+                    dock = dock_sides(&wins, &own, &looks).unwrap_or(dock);
+                    pills.retain(|key, _| wants.iter().any(|w| w.key == *key));
+                    taps.retain(|h, _| wants.iter().any(|w| w.behind.iter().any(|b| b.0 as isize == *h)));
+                    for h in wants.iter().flat_map(|w| &w.behind) { taps.entry(h.0 as isize).or_insert_with(|| Tap::new(&gpu, *h)); }
+                }
             }
             let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             if now > signed + 1 { signed = now; let _ = std::fs::write(&sign, format!("{now} {} {}", dock.0, dock.1)); } // the widget's pills go clear while this is fresh
@@ -182,7 +212,7 @@ fn run() -> Result<()> {
                 if !pills.contains_key(&w.key) { pills.insert(w.key, Surface::new(&gpu, inst)?); }
                 let s = pills.get_mut(&w.key).unwrap();
                 let behind: Vec<_> = w.behind.iter().map(|h| (h.0 as isize, &taps[&(h.0 as isize)])).collect();
-                s.place(&gpu, w.r, w.k, w.over)?;
+                s.place(&gpu, w.r, w.k, ghosts.over(w.over))?;
                 s.draw(&gpu, &behind, w.screen, w.top, w.bottom, w.k, cur, if w.dock { spin } else { -1. })?;
             }
             std::thread::sleep(Duration::from_millis(if wants.is_empty() { 150 } else { 33 }));
