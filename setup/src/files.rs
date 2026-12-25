@@ -11,7 +11,9 @@ const START: (&str, &str) = ("'@default/weg-start-menu'", "'@ifabi/vitral-launch
 const OPTIONS: [&str; 3] = ["dateFormat", "unstableOptimizations", "suspendOnGameMode"];
 const TOUCHED: [&str; 3] = ["@seelen/fancy-toolbar", "@seelen/weg", "@seelen/apps-menu"];
 const OFF_AT_FIRST: [&str; 2] = ["vitral-weather", "vitral-visualiser"]; // one needs the user's city, the other covers the bottom of the screen
-const LAYOUT: &str = "isReorderDisabled: true\nleft:\n- '@ifabi/vitral-user'\n- '@ifabi/vitral-media'\ncenter:\n- '@ifabi/vitral-clock'\nright:\n- '@seelen/tb-system-tray'\n- '@seelen/tb-notifications'\n- '@seelen/tb-network-popup'\n- '@seelen/tb-bluetooth-popup'\n- '@ifabi/vitral-volume'\n- '@ifabi/vitral-battery'\n- '@seelen/tb-quick-settings'\n";
+const USER: &str = "- '@ifabi/vitral-user'";
+const SYSTEM: &str = "@ifabi/vitral-system";
+const LAYOUT: &str = "isReorderDisabled: true\nleft:\n- '@ifabi/vitral-user'\n- '@ifabi/vitral-system'\n- '@ifabi/vitral-media'\ncenter:\n- '@ifabi/vitral-clock'\nright:\n- '@seelen/tb-system-tray'\n- '@seelen/tb-notifications'\n- '@seelen/tb-network-popup'\n- '@seelen/tb-bluetooth-popup'\n- '@ifabi/vitral-volume'\n- '@ifabi/vitral-battery'\n- '@seelen/tb-quick-settings'\n";
 
 fn at<T>(p: &Path, r: io::Result<T>) -> Result<T, String> { r.map_err(|e| format!("{}: {e}", p.display())) }
 pub fn write(p: &Path, data: &[u8]) -> Done { // never leaves half a file
@@ -51,6 +53,7 @@ pub fn install(dir: &Path, cache: &Path, backup: &Path, glass: bool) -> Done {
     if first {
         for f in ["settings.json", BAR, DOCK] { let (from, to) = (dir.join(f), backup.join(f)); if from.exists() { write(&to, &at(&from, fs::read(&from))?)? } }
     }
+    let had_system = dir.join("plugins/vitral-system").exists();
     for f in folders() { let p = dir.join(f); if p.exists() { at(&p, fs::remove_dir_all(&p))? } }
     for (f, data) in FILES { write(&dir.join(f), data)? }
 
@@ -77,6 +80,11 @@ pub fn install(dir: &Path, cache: &Path, backup: &Path, glass: bool) -> Done {
         write(&dir.join(BAR), LAYOUT.as_bytes())?;
         let p = dir.join(DOCK);
         if p.exists() { write(&p, at(&p, fs::read_to_string(&p))?.replace(START.0, START.1).as_bytes())? }
+    }
+    let p = dir.join(BAR);
+    if !first && !had_system && p.exists() { // an older Vitral: add it once; if the user takes it off, it stays off
+        let bar = at(&p, fs::read_to_string(&p))?;
+        if !bar.contains(SYSTEM) { write(&p, bar.replacen(USER, &format!("{USER}\n- '{SYSTEM}'"), 1).as_bytes())? }
     }
     save(dir, s)
 }
@@ -146,6 +154,15 @@ mod tests {
         install(&d, &c, &b, true).unwrap();
         let s = Value::Object(settings(&d).unwrap());
         assert_eq!((&s["byWidget"]["@ifabi/vitral-clock"]["enabled"], &s["byWidget"]["@seelen/weg"]["margin"], text(&d.join(BAR)).as_str()), (&json!(false), &json!(3), "mine"));
+
+        // from a version without the CPU and GPU module: it goes in beside the user's picture, once
+        fs::remove_dir_all(d.join("plugins/vitral-system")).unwrap();
+        write(&d.join(BAR), b"left:\n- '@ifabi/vitral-user'\n- 'x'\n").unwrap();
+        install(&d, &c, &b, true).unwrap();
+        assert_eq!(text(&d.join(BAR)), "left:\n- '@ifabi/vitral-user'\n- '@ifabi/vitral-system'\n- 'x'\n");
+        write(&d.join(BAR), b"left:\n- '@ifabi/vitral-user'\n").unwrap();
+        install(&d, &c, &b, true).unwrap();
+        assert_eq!(text(&d.join(BAR)), "left:\n- '@ifabi/vitral-user'\n");
 
         uninstall(&d, &b).unwrap();
         let mut want = before.clone(); want["language"] = json!("en"); // changed since: stays

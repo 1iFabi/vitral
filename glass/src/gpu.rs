@@ -7,7 +7,7 @@ const MAP: &[u8] = include_bytes!("map.bin"); // red and blue of the library's d
 pub const AROUND: f32 = 48.; // CSS px of app kept around a pill: what the edges bend in, and room for the shadow
 
 #[repr(C)] #[derive(Clone, Copy, Default, PartialEq)]
-struct Params { pill: [f32; 4], reg: [f32; 4], val: [f32; 4], mouse: [f32; 2], r: [f32; 2], k: f32, src: f32, hover: f32, blur: [f32; 2], pad: [f32; 3] }
+struct Params { pill: [f32; 4], reg: [f32; 4], val: [f32; 4], mouse: [f32; 2], r: [f32; 2], k: f32, src: f32, hover: f32, blur: [f32; 2], spin: f32, pad: [f32; 2] }
 
 pub struct Gpu { dev: ID3D11Device, ctx: ID3D11DeviceContext, rt: IDirect3DDevice, dxgi: IDXGIFactory2, comp: IDCompositionDevice, vs: ID3D11VertexShader, blur: ID3D11PixelShader, main: ID3D11PixelShader, buf: ID3D11Buffer, map: ID3D11ShaderResourceView }
 
@@ -47,10 +47,10 @@ fn tex(w: u32, h: u32, f: DXGI_FORMAT) -> D3D11_TEXTURE2D_DESC {
 }
 
 /// Live picture of one app window. Nothing is stored or sent: only the piece under each pill is copied, on the GPU.
-pub struct Tap { cap: Option<(Direct3D11CaptureFramePool, GraphicsCaptureSession)>, size: SizeInt32, frame: Option<(Direct3D11CaptureFrame, ID3D11Texture2D)>, origin: (i32, i32), pub serial: u64, hwnd: HWND }
+pub struct Tap { cap: Option<(Direct3D11CaptureFramePool, GraphicsCaptureSession)>, size: SizeInt32, frame: Option<(Direct3D11CaptureFrame, ID3D11Texture2D)>, origin: (i32, i32), pub serial: u64, hwnd: HWND, since: std::time::Instant }
 impl Tap {
     pub unsafe fn new(g: &Gpu, hwnd: HWND) -> Self {
-        let mut t = Self { cap: None, size: SizeInt32::default(), frame: None, origin: (0, 0), serial: 1, hwnd };
+        let mut t = Self { cap: None, size: SizeInt32::default(), frame: None, origin: (0, 0), serial: 1, hwnd, since: std::time::Instant::now() };
         let _ = t.start(g); // an app that forbids it gets plain dark glass
         t
     }
@@ -66,6 +66,8 @@ impl Tap {
         self.cap = Some((pool, s));
         Ok(())
     }
+    /// Its first picture is on the way. Not for ever: some windows never give one.
+    fn coming(&self) -> bool { self.cap.is_some() && self.frame.is_none() && self.since.elapsed() < std::time::Duration::from_millis(500) }
     pub unsafe fn next(&mut self, g: &Gpu) {
         let Some((pool, _)) = &self.cap else { return };
         let mut new = None;
@@ -106,12 +108,29 @@ impl Tap {
 }
 impl Drop for Tap { fn drop(&mut self) { if let Some((old, _)) = self.frame.take() { let _ = old.Close(); } if let Some((p, s)) = self.cap.take() { let _ = s.Close(); let _ = p.Close(); } } }
 
+/// The light (mouse x, mouse y, hover) on its way to where it should be: a jump looks like a flicker.
+fn ease(now: [f32; 3], to: [f32; 3], secs: f32) -> [f32; 3] {
+    let f = 1. - (-secs / 0.12).exp();
+    let v: [f32; 3] = std::array::from_fn(|i| now[i] + (to[i] - now[i]) * f);
+    if (0..3).all(|i| (to[i] - v[i]).abs() < [0.5, 0.5, 0.01][i]) { to } else { v } // arrived: no more drawing
+}
+#[test]
+fn light_never_jumps() {
+    let (mut v, to) = ([0f32; 3], [50., -50., 1.]);
+    for n in 0..60 {
+        let next = ease(v, to, 0.033);
+        assert!((next[2] - v[2]).abs() < 0.25 && (next[0] - v[0]).abs() < 12.5, "{n}: {v:?} {next:?}");
+        v = next;
+    }
+    assert_eq!(v, to);
+}
+
 type Target = (ID3D11Texture2D, ID3D11ShaderResourceView, ID3D11RenderTargetView);
-pub struct Surface { hwnd: HWND, chain: Option<IDXGISwapChain1>, _tree: Option<(IDCompositionTarget, IDCompositionVisual)>, tex: Vec<Target>, r: RECT, win: RECT, last: Option<(Vec<(isize, u64)>, Params)>, shown: bool }
+pub struct Surface { hwnd: HWND, chain: Option<IDXGISwapChain1>, _tree: Option<(IDCompositionTarget, IDCompositionVisual)>, tex: Vec<Target>, r: RECT, win: RECT, last: Option<(Vec<(isize, u64)>, Params)>, shown: bool, light: [f32; 3], drawn: std::time::Instant, new: bool, moved: bool }
 impl Surface {
     pub unsafe fn new(_g: &Gpu, inst: HINSTANCE) -> Result<Self> {
         let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("VitralGlass"), w!("Vitral Glass"), WS_POPUP, 0, 0, 10, 10, None, None, Some(inst), None)?;
-        Ok(Self { hwnd, chain: None, _tree: None, tex: vec![], r: RECT::default(), win: RECT::default(), last: None, shown: false })
+        Ok(Self { hwnd, chain: None, _tree: None, tex: vec![], r: RECT::default(), win: RECT::default(), last: None, shown: false, light: [0.; 3], drawn: std::time::Instant::now(), new: false, moved: false })
     }
     pub unsafe fn place(&mut self, g: &Gpu, r: RECT, k: f32, over: HWND) -> Result<()> {
         if r != self.r {
@@ -134,12 +153,9 @@ impl Surface {
                     t.SetRoot(&v)?;
                     self._tree = Some((t, v));
                 }
-                self._tree.as_ref().unwrap().1.SetContent(&c)?;
-                g.comp.Commit()?;
-                self.chain = Some(c);
+                (self.chain, self.new) = (Some(c), true);
             }
-            SetWindowPos(self.hwnd, None, win.left, win.top, w as i32, h as i32, SWP_NOACTIVATE | SWP_NOZORDER)?;
-            (self.r, self.win, self.last) = (r, win, None);
+            (self.r, self.win, self.last, self.moved) = (r, win, None, true);
         }
         // directly below Seelen's own window, whatever else moved
         let mut up = GetWindow(self.hwnd, GW_HWNDPREV).ok();
@@ -152,7 +168,9 @@ impl Surface {
         if up != Some(over) { let _ = SetWindowPos(self.hwnd, Some(over), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE); }
         Ok(())
     }
-    pub unsafe fn draw(&mut self, g: &Gpu, taps: &[(isize, &Tap)], screen: RECT, top: f32, bottom: f32, k: f32, cur: POINT) -> Result<()> {
+    pub unsafe fn draw(&mut self, g: &Gpu, taps: &[(isize, &Tap)], screen: RECT, top: f32, bottom: f32, k: f32, cur: POINT, spin: f32) -> Result<()> {
+        // a window has just come behind: without its picture the glass would show what is under it, for one frame
+        if self.last.is_some() && taps.iter().any(|(_, t)| t.coming()) { return Ok(()) }
         let (w, h) = ((self.win.right - self.win.left) as f32, (self.win.bottom - self.win.top) as f32);
         let (pw, ph) = ((self.r.right - self.r.left) as f32, (self.r.bottom - self.r.top) as f32);
         let (px, py) = ((self.r.left - self.win.left) as f32, (self.r.top - self.win.top) as f32);
@@ -161,7 +179,10 @@ impl Surface {
         let near = (dx.abs() - pw / 2.).max(0.).hypot((dy.abs() - ph / 2.).max(0.)) < 200. * k;
         let mouse = if near { [(dx / pw * 100.).round().clamp(-50., 50.), (dy / ph * 100.).round().clamp(-50., 50.)] } else { [0., 0.] };
         let inside = dx.abs() < pw / 2. && dy.abs() < ph / 2.;
-        let mut p = Params { pill: [px, py, pw, ph], reg: [0., 0., w, h], val: [0., 0., w, h], mouse, r: [top, bottom], k, src: 0., hover: inside as u8 as f32, ..Default::default() };
+        let secs = std::mem::replace(&mut self.drawn, std::time::Instant::now()).elapsed().as_secs_f32();
+        self.light = ease(self.light, [mouse[0], mouse[1], inside as u8 as f32], secs);
+        let [mx, my, hover] = self.light;
+        let mut p = Params { pill: [px, py, pw, ph], reg: [0., 0., w, h], val: [0., 0., w, h], mouse: [mx, my], r: [top, bottom], k, src: 0., hover, spin, ..Default::default() };
         // what is behind, from back to front: the wallpaper and the windows over it
         let pieces: Vec<_> = taps.iter().filter_map(|(_, tap)| tap.frame.as_ref().and_then(|(_, t)| {
             let (ox, oy) = (self.win.left - tap.origin.0, self.win.top - tap.origin.1);
@@ -204,6 +225,9 @@ impl Surface {
         g.dev.CreateRenderTargetView(&back, None, Some(&mut rt))?;
         pass(&g.main, &p, &self.tex[2].1, &rt.unwrap());
         chain.Present(0, DXGI_PRESENT(0)).ok()?;
+        // only now that it has a picture: an empty one would show for a frame each time the dock grows
+        if std::mem::take(&mut self.moved) { SetWindowPos(self.hwnd, None, self.win.left, self.win.top, w as i32, h as i32, SWP_NOACTIVATE | SWP_NOZORDER)?; }
+        if std::mem::take(&mut self.new) { self._tree.as_ref().unwrap().1.SetContent(chain)?; g.comp.Commit()?; }
         self.last = Some((now, p));
         if !self.shown { self.shown = true; let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); }
         Ok(())

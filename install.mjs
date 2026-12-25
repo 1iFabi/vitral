@@ -7,7 +7,7 @@ import { join } from "node:path";
 const S = join(process.env.APPDATA, "com.seelen.seelen-ui"), B = join(import.meta.dirname, "backup"), D = join(import.meta.dirname, "dist");
 const APP = "C:/Program Files/Seelen/Seelen UI/";
 const TB = "data/seelen-fancy-toolbar/state.yml", DOCK = "data/seelen-weg/state.yml", FILES = ["settings.json", TB, DOCK];
-const KINDS = { themes: ["vitral"], widgets: ["calendar", "clock", "weather", "media", "visualiser", "ontop", "media-popup", "user-menu", "search"].map((n) => "vitral-" + n), plugins: ["workspaces", "user", "media", "clock", "volume", "battery", "launcher"].map((n) => "vitral-" + n) };
+const KINDS = { themes: ["vitral"], widgets: ["calendar", "clock", "weather", "media", "visualiser", "ontop", "media-popup", "user-menu", "search"].map((n) => "vitral-" + n), plugins: ["workspaces", "user", "system", "media", "clock", "volume", "battery", "launcher"].map((n) => "vitral-" + n) };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const running = () => execFileSync("tasklist", ["/FI", "IMAGENAME eq seelen-ui.exe", "/NH"]).toString().includes("seelen-ui.exe");
 const restore = process.argv.includes("--restore");
@@ -23,6 +23,7 @@ try {
     for (const [kind, names] of Object.entries(KINDS)) for (const n of names) rmSync(join(S, kind, n), { recursive: true, force: true });
   } else {
     if (!existsSync(B)) for (const f of FILES) { mkdirSync(join(B, f, ".."), { recursive: true }); cpSync(join(S, f), join(B, f)); }
+    const hadSystem = existsSync(join(S, "plugins/vitral-system"));
     for (const [kind, names] of Object.entries(KINDS)) for (const n of names) {
       rmSync(join(S, kind, n), { recursive: true, force: true });
       cpSync(join(D, kind, n), join(S, kind, n), { recursive: true });
@@ -46,9 +47,11 @@ try {
     for (const n of KINDS.widgets) s.byWidget["@ifabi/" + n] ??= { enabled: true }; // a removed widget stays removed
     writeFileSync(join(S, "settings.json"), JSON.stringify(s, null, 2));
     const list = (ids) => ids.map((i) => `- '${i}'\n`).join("");
-    if (first) writeFileSync(join(S, TB), `isReorderDisabled: true\nleft:\n${list(["@ifabi/vitral-user", "@ifabi/vitral-media"])}center:\n${list(["@ifabi/vitral-clock"])}right:\n${list(["@seelen/tb-system-tray", "@seelen/tb-notifications", "@seelen/tb-network-popup", "@seelen/tb-bluetooth-popup", "@ifabi/vitral-volume", "@ifabi/vitral-battery", "@seelen/tb-quick-settings"])}`);
+    if (first) writeFileSync(join(S, TB), `isReorderDisabled: true\nleft:\n${list(["@ifabi/vitral-user", "@ifabi/vitral-system", "@ifabi/vitral-media"])}center:\n${list(["@ifabi/vitral-clock"])}right:\n${list(["@seelen/tb-system-tray", "@seelen/tb-notifications", "@seelen/tb-network-popup", "@seelen/tb-bluetooth-popup", "@ifabi/vitral-volume", "@ifabi/vitral-battery", "@seelen/tb-quick-settings"])}`);
     const bar = readFileSync(join(S, TB), "utf8");
     if (!bar.includes("@ifabi/vitral-user")) writeFileSync(join(S, TB), bar.replace("@ifabi/vitral-workspaces", "@ifabi/vitral-user")); // the picture took its place
+    const now = readFileSync(join(S, TB), "utf8");
+    if (!hadSystem && !now.includes("@ifabi/vitral-system")) writeFileSync(join(S, TB), now.replace(/^(\s*- ).*@ifabi\/vitral-user.*$/m, "$&\n$1'@ifabi/vitral-system'")); // once: if the user takes it off, it stays off
     writeFileSync(join(S, DOCK), readFileSync(join(S, DOCK), "utf8").replace("'@default/weg-start-menu'", "'@ifabi/vitral-launcher'"));
   }
 } finally {

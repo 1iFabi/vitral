@@ -7,8 +7,8 @@
   --lc-seed: var(--vitral-seed, var(--system-accent-color, #a7bd46));
   --lc-accent: oklch(from var(--lc-seed) 0.765 min(c, 0.16) h);
   --lc-on-accent: oklch(from var(--lc-seed) 0.29 min(c, 0.06) h);
-  --lc-surface: oklch(from var(--lc-seed) 0.283 min(c, 0.018) calc(h + 20));
-  --lc-ink: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), oklch(from var(--lc-seed) 0.88 min(c, 0.014) calc(h + 20)));
+  --lc-surface: oklch(from var(--lc-seed) 0.283 min(c, 0.045) h);
+  --lc-ink: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), oklch(from var(--lc-seed) 0.9 min(c, 0.03) h));
   --lc-label: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), var(--lc-accent)); /* accent-coloured text */
   --lc-card: oklch(from var(--lc-seed) 0.4 min(c, 0.077) h);
   --lc-card-ink: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), oklch(from var(--lc-seed) 0.895 min(c, 0.165) h));

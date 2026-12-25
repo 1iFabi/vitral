@@ -42,6 +42,24 @@ pub fn islands(w: i32, h: i32, mid: i32, alpha: impl Fn(i32, i32) -> u8) -> Vec<
     v
 }
 
+/// The dock's new shapes, given the ones it had. The app under the mouse grows out of the dock: with the sides where they
+/// were, a higher top or a sharper corner is that icon and not the dock.
+pub fn steady(old: &[Island], mut new: Vec<Island>) -> Vec<Island> {
+    for p in &mut new {
+        if let Some(o) = old.iter().find(|o| (o.left, o.right, o.bottom) == (p.left, p.right, p.bottom) && o.top >= p.top) { (p.top, p.radius) = (o.top, o.radius.max(p.radius)) }
+    }
+    new
+}
+
+#[test]
+fn a_grown_icon_is_not_the_dock() {
+    let dock = Island { left: 900, top: 197, right: 1300, bottom: 253, radius: 26., clear: true };
+    let grown = Island { top: 189, radius: 12., ..dock };
+    assert_eq!(steady(&[dock], vec![grown]), [dock]);
+    assert_eq!(steady(&[grown], vec![dock]), [dock]); // first seen with the mouse on it
+    let wider = Island { right: 1348, ..grown };
+    assert_eq!(steady(&[dock], vec![wider]), [wider]);
+}
 #[test]
 fn stacks() {
     let v = stack(0., 0., 382., 116., true);

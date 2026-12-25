@@ -1,5 +1,6 @@
 // node build.mjs -> dist/{themes,widgets,plugins}/<name>/metadata.yml, plus dist/preview for the browser
 import { build } from "esbuild";
+import { PLACES } from "./src/dock-names.js";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const read = (f) => readFileSync(f, "utf8"), L = "src/upstream/" /* from Lucid (MIT) */;
 const lib = (f, out) => new Function(read(L + f).replace(".pragma library", "") + `;return ${out}`)();
@@ -43,6 +44,7 @@ const TB = "@seelen/fancy-toolbar";
 const PLUGINS = {
   workspaces: ["Vitral Workspaces", "HiDotsHorizontal", TB, "Workspaces", ""],
   user: ["Vitral User", "FaRegCircleUser", TB, "User", ""],
+  system: ["Vitral CPU and GPU", "PiCpu", TB, "Cpu, Gpu", ""],
   media: ["Vitral Now Playing", "IoMusicalNotes", TB, "Media", ""],
   clock: ["Vitral Clock", "PiClockFill", TB, "Date", `  onClick: trigger("@seelen/calendar-popup")\n`],
   volume: ["Vitral Volume", "IoVolumeHighOutline", TB, "Media", `  onClick: trigger("@ifabi/vitral-media-popup")\n  onWheelUp: "if (defaultOutputDevice) invoke(SeelenCommand.SetVolumeLevel, { deviceId: defaultOutputDevice.id, level: Math.min(1, volume + 0.02), sessionId: null })"\n  onWheelDown: "if (defaultOutputDevice) invoke(SeelenCommand.SetVolumeLevel, { deviceId: defaultOutputDevice.id, level: Math.max(0, volume - 0.02), sessionId: null })"\n`],
@@ -57,7 +59,8 @@ for (const [k, [name, icon, target, scope, extra]] of Object.entries(PLUGINS)) {
 
 const font = "data:font/woff2;base64," + readFileSync("src/assets/gsf-lite.woff2").toString("base64");
 put("dist/themes/vitral/shared.css", read("src/theme/shared/index.css").replace("__FONT__", font));
-for (const f of ["toolbar", "weg"]) put(`dist/themes/vitral/${f}.css`, read(`src/theme/styles/${f}.css`));
+const names = Array.from({ length: PLACES }, (_, i) => `@container style(--vitral-id: var(--vitral-app-${i + 1})) { .weg-item-overlay { --vitral-name: var(--vitral-name-${i + 1}); } }`).join("\n");
+for (const f of ["toolbar", "weg"]) put(`dist/themes/vitral/${f}.css`, read(`src/theme/styles/${f}.css`).replace("/*__NAMES__*/", names));
 put("dist/themes/vitral/metadata.yml", meta("vitral", "Vitral", "Bar in islands, tonal dock and one palette from a single color.", ["toolbar", "weg", "dark"], `styles:
   "@seelen/fancy-toolbar": !include toolbar.css
   "@seelen/weg": !include weg.css
@@ -69,6 +72,6 @@ settings:
   - { syntax: <number>, name: --vitral-bar-opacity, label: { en: "Bar and dock opacity", es: "Opacidad de la barra y el dock" }, initialValue: 0.94, min: 0.3, max: 1, step: 0.02 }
   - { syntax: <number>, name: --vitral-glass-opacity, label: { en: "Opacity over maximised windows", es: "Opacidad sobre ventanas maximizadas" }, initialValue: 0.68, min: 0.2, max: 1, step: 0.02 }
   - { syntax: <boolean>, name: --vitral-live-glass, label: { en: "Live glass on the bar and dock", es: "Vidrio en vivo en la barra y el dock" }, description: { en: "Needs the Vitral Glass program open", es: "Necesita el programa Vitral Glass abierto" }, initialValue: false }
-  - { syntax: <number>, name: --vitral-icon-tint, label: { en: "Dock and search icon tint (%)", es: "Tinte de los iconos del dock y el buscador (%)" }, initialValue: 100, min: 0, max: 100, step: 5 }
+  - { syntax: <number>, name: --vitral-icon-tint, label: { en: "Dock and search icon tint (%)", es: "Tinte de los iconos del dock y el buscador (%)" }, description: { en: "0 keeps each app's own colors", es: "Con 0 cada app conserva sus colores" }, initialValue: 0, min: 0, max: 100, step: 5 }
 `));
 console.log("built");

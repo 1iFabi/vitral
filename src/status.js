@@ -155,6 +155,15 @@ export async function startStatus() {
       root.style.visibility = "";
     }, 400);
   }
+  // Windows pushes it up when the dock reserves its strip again, as after a game in full screen
+  let pushed;
+  widget.onMoved((e) => {
+    clearTimeout(pushed);
+    pushed = setTimeout(() => {
+      const [, y, , h] = rect.split(",").map(Number);
+      if (rect && (e.payload ?? e).y !== y - h) { rect = ""; place(); }
+    }, 300);
+  });
   // Out of sight while the window is still too narrow for the pills
   function fits() { root.style.visibility = !inRow() && innerWidth + 1 < root.offsetWidth + SHADOW ? "hidden" : ""; }
   addEventListener("resize", fits);

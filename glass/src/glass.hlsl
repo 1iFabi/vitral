@@ -6,7 +6,7 @@ cbuffer C : register(b0) {
   float2 valMin, valMax;      // the part of it that really has pixels
   float2 mouse;               // the library's mouseOffset, % of the size
   float rTop, rBottom, k, hasSrc;
-  float hover, blurX, blurY, pad;
+  float hover, blurX, blurY, spin; // spin: where the rainbow is, in turns; below 0, none
 };
 Texture2D src : register(t0); Texture2D map : register(t1); SamplerState s : register(s0);
 
@@ -58,5 +58,10 @@ float4 main(float4 pos : SV_Position) : SV_Target {
   col = lerp(col, 1, a1 * 0.2);     // border 1: screen, opacity .2
   col = overlayWhite(col, a2);      // border 2: overlay
   col = overlayWhite(col, hover * 0.25 * saturate(1 - length((uv - float2(0.5, 0)) * float2(1, 0.7)) / 0.5)); // hover light
+  if (spin >= 0) { // not in the library: a soft rainbow along the dock's edge, brighter on the side that goes round
+    float turn = atan2(c.y / h.y, c.x / h.x) / 6.2832 - spin;
+    float3 rainbow = 0.5 + 0.5 * cos(6.2832 * (turn + float3(0, 0.333, 0.667)));
+    col = lerp(col, rainbow, 0.6 * saturate(1 - in_ / 4) * lerp(0.35, 1, pow(0.5 + 0.5 * cos(6.2832 * turn), 2)));
+  }
   return float4(col * mask, mask + shadow);
 }

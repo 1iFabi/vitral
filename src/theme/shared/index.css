@@ -6,10 +6,10 @@
   color-scheme: dark;
   --lc-accent: oklch(from var(--vitral-seed) 0.765 min(c, 0.16) h);
   --lc-on-accent: oklch(from var(--vitral-seed) 0.29 min(c, 0.06) h);
-  --lc-surface: oklch(from var(--vitral-seed) 0.283 min(c, 0.018) calc(h + 20));
-  --lc-low: oklch(from var(--vitral-seed) 0.245 min(c, 0.016) calc(h + 20));
-  --lc-high: oklch(from var(--vitral-seed) 0.335 min(c, 0.026) calc(h + 20));
-  --lc-ink: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), oklch(from var(--vitral-seed) 0.88 min(c, 0.014) calc(h + 20)));
+  --lc-surface: oklch(from var(--vitral-seed) 0.283 min(c, 0.045) h);
+  --lc-low: oklch(from var(--vitral-seed) 0.245 min(c, 0.04) h);
+  --lc-high: oklch(from var(--vitral-seed) 0.335 min(c, 0.06) h);
+  --lc-ink: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), oklch(from var(--vitral-seed) 0.9 min(c, 0.03) h));
   --lc-label: color-mix(in srgb, var(--vitral-text, #fff) calc(var(--vitral-own-text, 0) * 100%), var(--lc-accent));
 
   /* glass over a maximised window. Nothing can blur another app from here, so the base is the colour Seelen samples
@@ -39,6 +39,9 @@
 }
 body { --system-accent-color: var(--lc-accent); font-family: "Google Sans Flex", "Segoe UI Variable", "Segoe UI", sans-serif; }
 .slu-std-popover { border-radius: 28px; padding: 14px; }
+/* unseen at first: over the dock the helper closes it at once, since the dock already names the app (important: see weg.css) */
+@keyframes vitral-tip { from { opacity: 0; } }
+:root[data-widget-id="@seelen/tooltip"]:not([data-widget-hidden]) body { animation: vitral-tip 0.08s 0.12s backwards !important; }
 /* with Vitral Glass open the real glass lies under these panels; the rest (tooltips, dialogs) stay solid */
 @container style(--vitral-live-glass: 1) {
   :root:is([data-widget-id="@seelen/calendar-popup"], [data-widget-id="@seelen/media-popup"], [data-widget-id="@ifabi/vitral-media-popup"], [data-widget-id="@seelen/quick-settings"], [data-widget-id="@seelen/user-menu"], [data-widget-id="@ifabi/vitral-user-menu"], [data-widget-id="@seelen/notifications"], [data-widget-id="@seelen/network-popup"], [data-widget-id="@seelen/bluetooth-popup"], [data-widget-id="@seelen/system-tray"]) .slu-std-popover {

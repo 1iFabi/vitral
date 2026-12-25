@@ -60,7 +60,7 @@ fn has(r: &RECT, x: i32, y: i32) -> bool { x >= r.left && x < r.right && y >= r.
 struct Look { tap: Option<Tap>, seen: u64, size: (i32, i32), since: Option<Instant>, found: Vec<Island> }
 
 /// A pill or panel to draw now: its place in screen px, the Seelen window it belongs under and what is behind it.
-struct Want { key: (usize, usize), r: RECT, top: f32, bottom: f32, k: f32, over: HWND, screen: RECT, behind: Vec<HWND> }
+struct Want { key: (usize, usize), r: RECT, top: f32, bottom: f32, k: f32, over: HWND, screen: RECT, behind: Vec<HWND>, dock: bool }
 
 fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, told: &str, looks: &HashMap<isize, Look>) -> Vec<Want> {
     let ours = |w: &Win| own.get(&w.pid).copied().unwrap_or(false);
@@ -71,7 +71,7 @@ fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, told: &str, looks
         // a game or video in full screen covers it all: draw nothing
         if apps.iter().find(|w| mid(w)).is_some_and(|w| w.full && !w.zoomed && w.r.left <= m.left && w.r.top <= m.top && w.r.right >= m.right && w.r.bottom >= m.bottom) { continue; }
         let menu = wins.iter().find(|w| ours(w) && w.title == "Vitral Helper" && mid(w));
-        let mut put = |key: (usize, usize), r: RECT, top: f32, bottom: f32, over: HWND| {
+        let mut put = |key: (usize, usize), r: RECT, top: f32, bottom: f32, over: HWND, dock: bool| {
             let a = (AROUND * k).ceil() as i32; // the piece of screen this pill can show
             let (l, t, e, b) = ((r.left - a).max(m.left), (r.top - a).max(m.top), (r.right + a).min(m.right), (r.bottom + a).min(m.bottom));
             let mut behind = Vec::new();
@@ -81,7 +81,7 @@ fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, told: &str, looks
                 if w.r.left <= l && w.r.right >= e && w.r.top <= t && w.r.bottom >= b { break }
             }
             behind.reverse();
-            if !behind.is_empty() { out.push(Want { key, r, top, bottom, k, over, screen: m, behind }) }
+            if !behind.is_empty() { out.push(Want { key, r, top, bottom, k, over, screen: m, behind, dock }) }
         };
         for (at, w) in wins.iter().enumerate().filter(|(_, w)| ours(w) && mid(w)) {
             if menu.is_some_and(|d| d.h == w.h) { continue } // its pills are known
@@ -89,12 +89,12 @@ fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, told: &str, looks
             for (n, p) in look.found.iter().enumerate().filter(|(_, p)| p.clear) {
                 let r = RECT { left: w.r.left + p.left, top: w.r.top + p.top, right: w.r.left + p.right, bottom: w.r.top + p.bottom };
                 if wins[..at].iter().any(|a| a.usable && !ours(a) && a.r.left <= r.left && a.r.top <= r.top && a.r.right >= r.right && a.r.bottom >= r.bottom) { continue } // nobody sees it
-                put((w.h.0 as usize, n), r, p.radius, if r.bottom >= m.bottom { 0. } else { p.radius }, w.h)
+                put((w.h.0 as usize, n), r, p.radius, if r.bottom >= m.bottom { 0. } else { p.radius }, w.h, w.r.left == m.left && w.r.right == m.right && w.r.bottom == m.bottom)
             }
         }
         let mut add = |n: usize, p: Pill, over: HWND| {
             let px = |v: f32| (v * k).round() as i32;
-            put((i, n), RECT { left: m.left + px(p.x), top: m.top + px(p.y), right: m.left + px(p.x + p.w), bottom: m.top + px(p.y + p.h) }, p.top * k, p.bottom * k, over)
+            put((i, n), RECT { left: m.left + px(p.x), top: m.top + px(p.y), right: m.left + px(p.x + p.w), bottom: m.top + px(p.y + p.h) }, p.top * k, p.bottom * k, over, false)
         };
         if let Some(w) = menu {
             let f = |v: i32, o: i32| (v - o) as f32 / k;
@@ -133,6 +133,9 @@ fn run() -> Result<()> {
         let (mut own, mut wants): (HashMap<u32, bool>, Vec<Want>) = Default::default();
         let mut looks: HashMap<isize, Look> = Default::default();
         let mut looked = Instant::now() - Duration::from_secs(9);
+        let begun = Instant::now();
+        let mut moves = BOOL(1); // Windows' own switch for animations
+        let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut moves as *mut _ as _), Default::default());
         loop {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { if msg.message == WM_QUIT { return Ok(()); } DispatchMessageW(&msg); }
@@ -153,8 +156,9 @@ fn run() -> Result<()> {
                     let tap = look.tap.get_or_insert_with(|| { look.seen = 1; Tap::new(&gpu, w.h) });
                     tap.next(&gpu);
                     if tap.serial != look.seen { // the dock's window is much taller than the dock, 56 px at its bottom
-                    let row = if bar && size.1 * 12 > size.0 { size.1 - 28 * GetDpiForWindow(w.h) as i32 / 96 } else { size.1 / 2 };
-                    if let Some(v) = tap.islands(&gpu, row) { (look.seen, look.found) = (tap.serial, v) } }
+                    let dock = bar && size.1 * 12 > size.0;
+                    let row = if dock { size.1 - 28 * GetDpiForWindow(w.h) as i32 / 96 } else { size.1 / 2 };
+                    if let Some(v) = tap.islands(&gpu, row) { (look.seen, look.found) = (tap.serial, if dock { steady(&look.found, v) } else { v }) } }
                 }
                 let told = std::fs::read_to_string(&place).unwrap_or_default();
                 wants = plan(&wins, &own, playing, &told, &looks);
@@ -167,13 +171,15 @@ fn run() -> Result<()> {
             if now > signed + 1 { signed = now; let _ = std::fs::write(&sign, format!("{now} {} {}", dock.0, dock.1)); } // the widget's pills go clear while this is fresh
             let mut cur = POINT::default();
             let _ = GetCursorPos(&mut cur);
+            // the dock's rainbow goes round in 12 s, in 15 steps a second: every step draws it again
+            let spin = if moves.as_bool() { ((begun.elapsed().as_secs_f64() * 15.).floor() / 15. / 12.).fract() as f32 } else { 0. };
             for t in taps.values_mut() { t.next(&gpu); }
             for w in &wants {
                 if !pills.contains_key(&w.key) { pills.insert(w.key, Surface::new(&gpu, inst)?); }
                 let s = pills.get_mut(&w.key).unwrap();
                 let behind: Vec<_> = w.behind.iter().map(|h| (h.0 as isize, &taps[&(h.0 as isize)])).collect();
                 s.place(&gpu, w.r, w.k, w.over)?;
-                s.draw(&gpu, &behind, w.screen, w.top, w.bottom, w.k, cur)?;
+                s.draw(&gpu, &behind, w.screen, w.top, w.bottom, w.k, cur, if w.dock { spin } else { -1. })?;
             }
             std::thread::sleep(Duration::from_millis(if wants.is_empty() { 150 } else { 33 }));
         }

@@ -10,9 +10,11 @@ input::placeholder, .count { color: oklch(from var(--ink) l c h / 0.7); }
 /* the dock's one-colour icons (src/theme/styles/weg.css) */
 .tile { position: relative; isolation: isolate; flex: none; width: 28px; height: 28px; padding: 3px; border-radius: 30%; overflow: hidden; background: var(--lc-high); }
 .tile img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.tile:has(img)::before, .tile:has(img)::after { content: ""; position: absolute; inset: 0; opacity: calc(var(--vitral-icon-tint, 100) / 100); }
-.tile:has(img)::before { z-index: 1; background: var(--lc-accent); mix-blend-mode: color; }
-.tile:has(img)::after { z-index: 2; background: var(--lc-high); mix-blend-mode: lighten; }
+.tile.tile:has(img) { background: color-mix(in srgb, #000 calc(var(--vitral-icon-tint, 0) * 1%), var(--lc-high)); }
+.tile img { filter: grayscale(calc(var(--vitral-icon-tint, 0) * 1%)) contrast(calc(1 + var(--vitral-icon-tint, 0) * 0.005)); }
+.tile:has(img)::before, .tile:has(img)::after { content: ""; position: absolute; inset: 0; opacity: calc(var(--vitral-icon-tint, 0) / 100); }
+.tile:has(img)::before { z-index: 1; background: oklch(from var(--lc-accent) 0.82 min(c, 0.14) h); mix-blend-mode: multiply; }
+.tile:has(img)::after { z-index: 2; background: var(--lc-high); mix-blend-mode: screen; }
 #list u { font-weight: 700; text-underline-offset: 3px; }
 #list p { padding: 10px; font-size: 15px; color: oklch(from var(--ink) l c h / 0.7); }
 .scroll { width: 4px; position: relative; }

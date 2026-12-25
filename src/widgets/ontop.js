@@ -1,6 +1,8 @@
 import { invoke, SeelenCommand, SeelenEvent, Settings, subscribe, Widget } from "@seelen-ui/lib";
 import * as tauri from "@seelen-ui/lib/tauri";
 import { startAudio } from "../audio.js";
+import { putNames } from "../dock-names.js";
+import { crashed, turn } from "../recover-logic.js";
 import { startStatus } from "../status.js";
 
 // microsoft-ui-xaml#9990: an app creating a WinUI 3 window drops every always-on-top window below the normal
@@ -53,12 +55,56 @@ async function setRoles(monitors) {
   if (changed) await settings.save(); // Seelen asks the user for permission the first time
 }
 
+// When a screen goes and comes back at once, Seelen may build its bar before the old one is gone, fail
+// (WebviewLabelAlreadyExists) and never try again. Switching it off and on in that screen's settings makes a new one.
+let mending = false, tries = 0;
+async function mend() {
+  if (mending) return;
+  mending = true;
+  try {
+    while (tries < 3) {
+      await sleep(3000); // the old window may still be closing
+      const lost = crashed(await invoke(SeelenCommand.DebugGetWidgetsStatuses), Widget.self.window.label);
+      if (!lost.length) return void (tries = 0);
+      tries++;
+      for (const on of [false, true]) {
+        const settings = await Settings.getAsync();
+        turn(settings.inner, lost, on);
+        await settings.save(); // Seelen asks the user for permission the first time
+        await sleep(1000);
+      }
+    }
+  } finally { mending = false; }
+}
+
+// The dock names the app under the mouse at once (weg.css). Seelen's own label would come later on top of it: closed here
+let labelled = false;
+async function name(dock) {
+  const settings = await Settings.getAsync(), lang = settings.inner.language;
+  const plugins = new Map((await invoke(SeelenCommand.StateGetPlugins)).map((p) => [p.id, p.metadata.displayName]));
+  const text = (t) => (typeof t === "string" ? t : t?.[lang] || t?.en);
+  const items = [...dock.left, ...dock.center, ...dock.right];
+  labelled = settings.inner.byWidget["@seelen/weg"]?.position === "Bottom" && !items.some((i) => i.type === "Media"); // a song has only Seelen's
+  if (putNames((settings.inner.byTheme["@ifabi/vitral"] ??= {}), items.map((i) => ({ id: i.id, name: i.displayName ?? text(plugins.get(i.plugin)) })))) await settings.save();
+}
+const TIP = "@seelen/tooltip";
+async function nameDock() {
+  await subscribe(SeelenEvent.WegItemsChanged, ({ payload }) => { name(payload).catch(console.error); });
+  await tauri.event.listen(SeelenEvent.WidgetTriggered, ({ payload }) => {
+    if (!labelled || !payload.customArgs?.show || payload.alignY !== "End") return; // only what is at the bottom opens upwards
+    // it ignores this while it is still opening, about 15 ms; the theme keeps it unseen for the first 120
+    for (const ms of [60, 250]) setTimeout(() => invoke(SeelenCommand.TriggerWidget, { payload: { id: TIP, customArgs: { show: false } } }).catch(console.error), ms);
+  }, { target: { kind: "WebviewWindow", label: label(TIP) } });
+  await name(await invoke(SeelenCommand.StateGetWegItems));
+}
+
 // There is a copy of this widget per screen; what serves every screen runs once, on the main one.
 let leading = false;
 async function lead(monitors) {
   if (leading || !monitors.some((m) => m.isPrimary && m.id === Widget.self.decoded.monitorId)) return;
   leading = true;
   await startAudio();
+  nameDock().catch(console.error);
   for (const id of POPUPS) await tauri.event.listen("tauri://close-requested", () => {}, { target: { kind: "WebviewWindow", label: label(id) } });
   setTimeout(preload, 3000); // after the bar and dock
   setInterval(refreshCalendar, 60000);
@@ -79,3 +125,5 @@ await subscribe(SeelenEvent.SystemMonitorsChanged, ({ payload }) => { lead(paylo
 const screens = await invoke(SeelenCommand.SystemGetMonitors);
 await lead(screens);
 await setRoles(screens);
+await subscribe(SeelenEvent.WidgetDebugInfoChanged, ({ payload }) => { if (crashed(payload, Widget.self.window.label).length) mend().catch(console.error); });
+mend().catch(console.error); // it may have failed before this widget loaded
