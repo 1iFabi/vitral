@@ -43,7 +43,7 @@ The wallpaper is not included. The lock screen pictures use sample data.
 
 The file is not signed, so Windows may warn about an unknown publisher. Everything in it can be built from this repository.
 
-**The published installer is still 1.2.** What is marked as new in 1.3 needs [a build of your own](#build) until 1.3 is published, and the lock screen and its padlock are [added by hand](#lock-screen-by-hand).
+The installer has everything above except the lock screen and its padlock, which are [added by hand](#lock-screen-by-hand).
 
 Run it again and choose **Uninstall** to go back: your Seelen UI settings are backed up before the first install.
 
