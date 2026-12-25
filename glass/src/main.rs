@@ -8,7 +8,7 @@ use layout::*;
 use std::{collections::HashMap, time::{Duration, Instant, SystemTime}};
 use windows::{core::*, Media::Control::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{LibraryLoader::*, Threading::*, WinRT::*}, UI::{HiDpi::*, WindowsAndMessaging::*}}};
 
-struct Win { h: HWND, r: RECT, pid: u32, zoomed: bool, title: String, usable: bool, desk: bool, full: bool }
+struct Win { h: HWND, r: RECT, pid: u32, zoomed: bool, title: String, usable: bool, desk: bool, full: bool, top: bool }
 
 fn seelen(pid: u32) -> bool {
     unsafe {
@@ -35,7 +35,7 @@ fn windows() -> Vec<Win> { // front to back
         let class = String::from_utf16_lossy(&c[..m as usize]);
         let desk = class == "Progman";
         let usable = ex & (WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0) == 0 && class != "Progman" && class != "WorkerW" && class != "VitralGlass";
-        v.push(Win { h, r, pid, zoomed: IsZoomed(h).as_bool(), title: String::from_utf16_lossy(&t[..n as usize]), usable, desk, full: GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0 });
+        v.push(Win { h, r, pid, zoomed: IsZoomed(h).as_bool(), title: String::from_utf16_lossy(&t[..n as usize]), usable, desk, full: GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0, top: ex & WS_EX_TOPMOST.0 != 0 });
         true.into()
     }
     let mut v = Vec::new();
@@ -144,6 +144,10 @@ fn run() -> Result<()> {
                 let wins = windows();
                 own.retain(|p, _| wins.iter().any(|w| w.pid == *p));
                 for w in &wins { own.entry(w.pid).or_insert_with(|| seelen(w.pid)); }
+                // microsoft-ui-xaml#9990: a new WinUI 3 window drops the always-on-top windows below the normal ones, although they keep the flag
+                for n in sunk(&wins.iter().map(|w| (own[&w.pid] && w.top, w.usable && !own[&w.pid] && !w.top)).collect::<Vec<_>>()) {
+                    let _ = SetWindowPos(wins[n].h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
+                }
                 let playing = sessions.as_ref().is_some_and(|s| s.GetCurrentSession().is_ok());
                 looks.retain(|h, _| IsWindow(Some(HWND(*h as _))).as_bool()); // a hidden popup keeps its shape for the next time
                 for w in wins.iter().filter(|w| own[&w.pid] && w.title != "Vitral Helper") {

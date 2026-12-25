@@ -32,6 +32,9 @@
 .bottom .weg-item-drag-container:hover + * > .weg-item-overlay { scale: 1.18; translate: 6px; }
 .bottom .weg-item-drag-container:has(+ * + :hover) > .weg-item-overlay { translate: -4px; }
 .bottom .weg-item-drag-container:hover + * + * > .weg-item-overlay { translate: 4px; }
+/* a closed app leaves its gap and its dot 0.2 s longer than its icon: the dock would shrink twice */
+.bottom .weg-item-drag-container[data-unmounting] { margin-right: calc(var(--config-space-between-items) * -1) !important; }
+.bottom .weg-item-drag-container[data-unmounting] .weg-item-open-sign { visibility: hidden; }
 .bottom .weg-separator { transition: opacity 0.16s; }
 .bottom .weg-items:has(.weg-item-drag-container:hover .weg-item) .weg-separator { opacity: 0; } /* the grown icon would lie on it */
 .bottom .weg-item-overlay::after {

@@ -51,6 +51,19 @@ pub fn steady(old: &[Island], mut new: Vec<Island>) -> Vec<Island> {
     new
 }
 
+/// Which of our always-on-top windows lie under a normal app, the backmost first: raised in that order they keep their own.
+/// `order`: front to back, whether each window is (ours and always on top, a normal app).
+pub fn sunk(order: &[(bool, bool)]) -> Vec<usize> {
+    let Some(app) = order.iter().position(|w| w.1) else { return vec![] };
+    (app..order.len()).rev().filter(|n| order[*n].0).collect()
+}
+
+#[test]
+fn only_what_sank_goes_up() {
+    let (bar, app, other) = ((true, false), (false, true), (false, false));
+    assert!(sunk(&[bar, bar, other, app, other]).is_empty() && sunk(&[bar]).is_empty());
+    assert_eq!(sunk(&[bar, app, bar, other, bar]), [4, 2]);
+}
 #[test]
 fn a_grown_icon_is_not_the_dock() {
     let dock = Island { left: 900, top: 197, right: 1300, bottom: 253, radius: 26., clear: true };

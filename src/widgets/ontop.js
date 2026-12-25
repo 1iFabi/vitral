@@ -14,6 +14,9 @@ async function raise() {
   if (busy) return;
   busy = true;
   try {
+    // Vitral Glass sees the real order and lifts only what sank; from here it takes a drop first, and the icons blink
+    const [at] = String(await invoke(SeelenCommand.ReadFile, { filename: "glass" }).catch(() => 0)).split(" ");
+    if (Date.now() / 1000 - at < 5) return;
     for (const w of await tauri.window.getAllWindows()) {
       if (!NAMES.includes(widgetId(w.label))) continue;
       await w.setAlwaysOnTop(false); // tauri ignores a value it already has
@@ -108,7 +111,12 @@ async function lead(monitors) {
   for (const id of POPUPS) await tauri.event.listen("tauri://close-requested", () => {}, { target: { kind: "WebviewWindow", label: label(id) } });
   setTimeout(preload, 3000); // after the bar and dock
   setInterval(refreshCalendar, 60000);
-  await subscribe(SeelenEvent.GlobalFocusChanged, ({ payload }) => { if (!payload.exe?.toLowerCase().endsWith("seelen-ui.exe")) raise().catch(console.error); /* a bar may close meanwhile */ });
+  let front = null;
+  await subscribe(SeelenEvent.GlobalFocusChanged, ({ payload }) => { // it also comes for every step of a window being dragged and every new title: raising then is a flicker
+    if (payload.id === front || payload.exe?.toLowerCase().endsWith("seelen-ui.exe")) return;
+    front = payload.id;
+    raise().catch(console.error); // a bar may close meanwhile
+  });
   await raise().catch(console.error);
 }
 // the calendar works out "today" only when it loads
