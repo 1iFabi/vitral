@@ -5,6 +5,7 @@ mod curtain;
 mod gpu;
 mod layout;
 mod lock;
+mod song;
 mod wall;
 use gpu::*;
 use layout::*;
@@ -13,13 +14,14 @@ use windows::{core::*, Media::Control::*, Win32::{Foundation::*, Graphics::{Dwm:
 
 struct Win { h: HWND, r: RECT, pid: u32, zoomed: bool, title: String, usable: bool, desk: bool, full: bool, top: bool }
 
-fn seelen(pid: u32) -> bool {
+fn seelen(pid: u32) -> bool { runs(pid, "\\seelen-ui.exe") }
+fn runs(pid: u32, exe: &str) -> bool {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
         let (mut b, mut n) = ([0u16; 512], 512u32);
         let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
         let _ = CloseHandle(p);
-        ok && String::from_utf16_lossy(&b[..n as usize]).to_lowercase().ends_with("\\seelen-ui.exe")
+        ok && String::from_utf16_lossy(&b[..n as usize]).to_lowercase().ends_with(exe)
     }
 }
 fn windows() -> Vec<Win> { // front to back
@@ -65,7 +67,7 @@ struct Look { tap: Option<Tap>, seen: u64, size: (i32, i32), since: Option<Insta
 /// A pill or panel to draw now: its place in screen px, the Seelen window it belongs under and what is behind it.
 struct Want { key: (usize, usize), r: RECT, top: f32, bottom: f32, k: f32, over: HWND, screen: RECT, behind: Vec<HWND>, dock: bool }
 
-fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, told: &str, looks: &HashMap<isize, Look>) -> Vec<Want> {
+fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, told: impl Fn(&RECT) -> String, looks: &HashMap<isize, Look>) -> Vec<Want> {
     let ours = |w: &Win| own.get(&w.pid).copied().unwrap_or(false);
     let mut out = Vec::new();
     for (i, (m, k)) in monitors().into_iter().enumerate() {
@@ -102,17 +104,16 @@ fn plan(wins: &[Win], own: &HashMap<u32, bool>, playing: bool, told: &str, looks
         if let Some(w) = menu {
             let f = |v: i32, o: i32| (v - o) as f32 / k;
             let (left, top, wide, high) = (f(w.r.left, m.left), f(w.r.top, m.top), f(w.r.right, w.r.left), f(w.r.bottom, w.r.top));
-            let pills = if wide > 600. { row(told, top) } else { stack(left, top, wide, high, playing) };
+            let pills = if wide > 600. { row(&told(&m), top) } else { stack(left, top, wide, high, playing) };
             for (n, p) in pills.into_iter().enumerate() { add(3 + n, p, w.h) }
         }
     }
     out
 }
 
-/// Where the dock of the main screen begins and ends, in px, for the pills beside it.
-fn dock_sides(wins: &[Win], own: &HashMap<u32, bool>, looks: &HashMap<isize, Look>) -> Option<(i32, i32)> {
-    let (m, _) = monitors().into_iter().find(|(m, _)| m.left == 0 && m.top == 0)?;
-    let w = wins.iter().find(|w| own.get(&w.pid) == Some(&true) && w.title != "Vitral Helper" && w.r.left == 0 && w.r.right == m.right && w.r.bottom == m.bottom && w.r.bottom - w.r.top > 100)?;
+/// Where the dock of screen `m` begins and ends, in px, for the pills beside it.
+fn dock_sides(m: &RECT, wins: &[Win], own: &HashMap<u32, bool>, looks: &HashMap<isize, Look>) -> Option<(i32, i32)> {
+    let w = wins.iter().find(|w| own.get(&w.pid) == Some(&true) && w.title != "Vitral Helper" && w.r.left == m.left && w.r.right == m.right && w.r.bottom == m.bottom && w.r.bottom - w.r.top > 100)?;
     let shapes = &looks.get(&(w.h.0 as isize))?.found;
     Some((shapes.iter().map(|p| p.left).min()?, shapes.iter().map(|p| p.right).max()?))
 }
@@ -132,7 +133,8 @@ fn run() -> Result<()> {
         let inst: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: w!("VitralGlass"), ..Default::default() });
         let data = std::path::Path::new(&std::env::var("APPDATA").unwrap_or_default()).join("com.seelen.seelen-ui/data");
-        let (sign, place, mut signed, mut dock) = (data.join("ifabi-vitral-ontop/glass"), data.join("ifabi-vitral-ontop/pills"), 0, (0, 0));
+        song::watch();
+        let (sign, place, mut signed, mut docks) = (data.join("ifabi-vitral-ontop/glass"), data.join("ifabi-vitral-ontop"), 0, HashMap::<(i32, i32), (i32, i32)>::new());
         let sessions = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.get().ok();
         let gpu = Gpu::new()?;
         let (mut pills, mut taps): (HashMap<(usize, usize), Surface>, HashMap<isize, Tap>) = Default::default();
@@ -187,22 +189,23 @@ fn run() -> Result<()> {
                 // closed before its new shape was sure: measure it again the next time, or the glass keeps the old one for good
                 for (h, l) in &mut looks { if l.since.is_some_and(|t| t.elapsed() < Duration::from_millis(800)) && !wins.iter().any(|w| w.h.0 as isize == *h) { l.size = (0, 0) } }
                 curtain::BARS.store(wins.iter().filter(|w| own[&w.pid] && w.r.right - w.r.left > 3 * (w.r.bottom - w.r.top) && looks.get(&(w.h.0 as isize)).is_some_and(|l| !l.found.is_empty())).count() as u32, std::sync::atomic::Ordering::SeqCst);
-                let told = std::fs::read_to_string(&place).unwrap_or_default();
+                let told = |m: &RECT| std::fs::read_to_string(place.join(if (m.left, m.top) == (0, 0) { "pills".into() } else { format!("pills_{}_{}", m.left, m.top) })).unwrap_or_default();
                 let hold = ghosts.hold(&gpu, || {
                     let mut seen: Vec<_> = wins.iter().rev().filter(|w| own[&w.pid]).map(|w| (w.h, w.top, Tap::new(&gpu, w.h))).collect();
                     for _ in 0..25 { std::thread::sleep(Duration::from_millis(10)); for (.., t) in &mut seen { t.next(&gpu) } if seen.iter().all(|(.., t)| t.serial > 1) { break } }
                     seen.iter().filter_map(|(h, top, t)| Some((*h, *top, t.photo(&gpu)?))).collect()
                 });
                 if !hold { // meanwhile the glass keeps its last shapes, under the pictures of the bars
-                    wants = plan(&wins, &own, playing, &told, &looks);
-                    dock = dock_sides(&wins, &own, &looks).unwrap_or(dock);
+                    wants = plan(&wins, &own, playing, told, &looks);
+                    docks.retain(|at, _| screens.iter().any(|(m, _)| (m.left, m.top) == *at));
+                    for (m, _) in &screens { if let Some(d) = dock_sides(m, &wins, &own, &looks) { docks.insert((m.left, m.top), d); } }
                     pills.retain(|key, _| wants.iter().any(|w| w.key == *key));
                     taps.retain(|h, _| wants.iter().any(|w| w.behind.iter().any(|b| b.0 as isize == *h)));
                     for h in wants.iter().flat_map(|w| &w.behind) { taps.entry(h.0 as isize).or_insert_with(|| Tap::new(&gpu, *h)); }
                 }
             }
             let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            if now > signed + 1 { signed = now; let _ = std::fs::write(&sign, format!("{now} {} {}", dock.0, dock.1)); } // the widget's pills go clear while this is fresh
+            if now > signed + 1 { signed = now; let _ = std::fs::write(&sign, docks.iter().fold(now.to_string(), |s, ((x, y), (l, r))| format!("{s} {x},{y},{l},{r}"))); } // the widget's pills go clear while this is fresh
             let mut cur = POINT::default();
             let _ = GetCursorPos(&mut cur);
             // the dock's rainbow goes round in 12 s, in 15 steps a second: every step draws it again

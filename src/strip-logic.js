@@ -2,6 +2,8 @@
 // room before each pill, so when one grows, shrinks or hides the rest follow.
 export const EDGE = 18, GAP = 8, SNAP = 14;
 export const START = { left: [], right: [{ id: "menu", gap: EDGE }, { id: "clock", gap: GAP }, { id: "music", gap: GAP }] };
+// A secondary screen has no bar and always shows them: music on one side, clock and tray icons on the other, so a laptop has room.
+export const START_SECOND = { left: [{ id: "music", gap: EDGE }], right: [{ id: "clock", gap: EDGE }, { id: "menu", gap: GAP }] };
 const least = (i) => (i ? GAP : EDGE);
 
 /** x of every pill with a width, or null when a side is too short for its pills. `dock`: its left and right. */
@@ -45,10 +47,10 @@ export function settle(state, xs, widths, width, dock) {
 }
 
 /** What was saved, if it still names every pill once. */
-export function restore(text) {
+export function restore(text, start = START) {
   try {
     const s = JSON.parse(text), all = [...s.left, ...s.right];
     if (all.map((p) => p.id).sort().join() === "clock,menu,music" && all.every((p) => Number.isFinite(p.gap))) return s;
   } catch { /* nothing saved, or damaged */ }
-  return START;
+  return start;
 }

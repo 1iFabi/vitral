@@ -26,7 +26,7 @@ img { width: 18px; height: 18px; border-radius: 5px; display: block; }
 .play:hover { background: oklch(from var(--lc-accent) calc(l + 0.06) c h); }
 .live .pill { background: none; box-shadow: none; }
 .live .pill::before { display: none; }
-.second .music, .second .menu { display: none; }
+.second:not(.row) .music, .second:not(.row) .menu { display: none; } /* no room beside the dock */
 #root.second { grid-template-columns: 118px; }
 .second .clock { grid-column: 1; }
 #root.row { display: block; left: 0; right: 0; width: auto; height: 40px; } /* beside the dock, under the maximised window */

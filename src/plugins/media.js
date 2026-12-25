@@ -1,5 +1,16 @@
 if (!mediaSession) return null;
-const s = mediaSession;
+// Spotify tells Windows its pauses and songs up to 20 s late; Vitral Glass writes them at once (glass/src/song.rs).
+// Same as believe() in status-logic.js: a module cannot import
+const told = typeof song === "string" ? song.split("\n") : [];
+const [at, playing, , , author, title, cover] = told;
+const fresh = mediaSession.umid.toLowerCase().startsWith("spotify") && Date.now() - at < 5000;
+const s = !fresh ? mediaSession : {
+  umid: mediaSession.umid,
+  playing: playing === "1",
+  title: title || mediaSession.title,
+  author: title ? author : mediaSession.author,
+  thumbnail: title ? cover || (title === mediaSession.title ? mediaSession.thumbnail : null) : mediaSession.thumbnail,
+};
 const name = [s.author, s.title].filter((x) => x).join(" - ");
 // A long name goes round like a sign: two copies in a row, moved by exactly one (keyframes in toolbar.css).
 // shortcut: its width is estimated, a module cannot measure text; a name that just fits may move too

@@ -1,11 +1,12 @@
 // Clock, music and system menu as glass pills at the bottom right of a screen covered by a maximised window.
 // With no maximised window the bar shows them at the top, so these hide. A secondary screen has no bar: like Windows,
-// it only gets the clock, and always.
+// it always gets the clock; also the music and the tray icons the user keeps out of the tray.
 import { invoke, SeelenCommand, SeelenEvent, subscribe, Widget } from "@seelen-ui/lib";
 import { core } from "@seelen-ui/lib/tauri";
 import { ICONS } from "./generated.js";
+import { followPlayers } from "./song.js";
 import { covered, currentPlayer, esc, maximisedOn } from "./status-logic.js";
-import { arrange, EDGE, restore, settle, START } from "./strip-logic.js";
+import { arrange, EDGE, restore, settle, START, START_SECOND } from "./strip-logic.js";
 
 const RIGHT = 18, BOTTOM = 48, BESIDE_DOCK = 8, SHADOW = 14; // CSS px; SHADOW is the room around the pills, as in ontop.css
 const NATIVE_ICONS = ["7820ae73", "7820ae74", "7820ae75"].map((x) => x + "-23e3-4229-82c1-e41cb67d5b9c"); // volume, network, battery
@@ -25,14 +26,17 @@ export async function startStatus() {
   // In the strip the pills lie along its whole length, each where the user left it. The window then covers the dock
   // too, so it lets the mouse through except over a pill.
   const PILLS = { music, clock, menu };
-  let pillsAt = restore(localStorage.getItem("vitral-pills")), dock = null, drag = null, dragged = false, solid = null, told = null, telling = Promise.resolve(), left = 0;
+  let pillsAt = START, dock = null, drag = null, dragged = false, solid = null, told = null, telling = Promise.resolve(), left = 0;
+  const second = () => !!monitor && !monitor.isPrimary;
+  const home = () => (second() ? START_SECOND : START), saved = () => (second() ? "vitral-pills-2" : "vitral-pills");
   const across = () => monitor.rect.right / monitor.scaleFactor - monitor.rect.left / monitor.scaleFactor;
   const inRow = () => root.classList.contains("row");
   const dockAt = () => dock ?? [across() / 2 - 240, across() / 2 + 240];
   const widths = () => ({ music: music.hidden ? 0 : 228, clock: 118, menu: menu.offsetWidth });
   function resize() {
-    const w = widths(), xs = monitor.isPrimary && app && strip() && w.menu ? arrange(pillsAt, w, across(), dockAt()) : null;
-    root.classList.toggle("second", !monitor.isPrimary);
+    root.classList.toggle("second", second());
+    if (second()) root.classList.toggle("row", strip()); // outside the row its menu is hidden and has no width
+    const w = widths(), xs = strip() && (second() || (app && w.menu)) ? arrange(pillsAt, w, across(), dockAt()) : null;
     root.classList.toggle("row", !!xs);
     if (!xs) {
       for (const p of root.children) p.style.left = "";
@@ -46,7 +50,7 @@ export async function startStatus() {
     const text = Object.keys(xs).map((id) => `${xs[id]},${w[id]}`).join(";");
     if (text === told) return;
     told = text;
-    telling = telling.then(() => invoke(SeelenCommand.WriteFile, { filename: "pills", content: text })).catch(console.error); // one at a time: the last one must win
+    telling = telling.then(() => invoke(SeelenCommand.WriteFile, { filename: second() ? `pills_${monitor.rect.left}_${monitor.rect.top}` : "pills", content: text })).catch(console.error); // one at a time: the last one must win
   }
   function through(yes) {
     if (solid !== !yes) { solid = !yes; widget.window.setIgnoreCursorEvents(yes); }
@@ -83,7 +87,7 @@ export async function startStatus() {
     const next = settle(pillsAt, here(), w, across(), dockAt());
     if (e.type === "pointerup" && arrange(next, w, across(), dockAt())) { // else that side has no room for it: back it goes
       pillsAt = next;
-      localStorage.setItem("vitral-pills", JSON.stringify(next));
+      localStorage.setItem(saved(), JSON.stringify(next));
     }
     resize();
   }
@@ -124,11 +128,12 @@ export async function startStatus() {
     output = devices[1].find((d) => d.isDefaultMultimedia);
     const wifi = adapters.find((a) => a.isDefault)?.type === "IEEE80211", n = notifications.length;
     const level = batteries.length ? Math.round(batteries.reduce((s, b) => s + b.percentage, 0) / batteries.length) : null;
-    show(menu, [
-      ...tray.filter((i) => i.isVisible && i.isPromoted && i.iconPath && !NATIVE_ICONS.includes(i.guid)).map((i) => {
-        const src = esc(`${core.convertFileSrc(i.iconPath)}?v=${i.iconImageHash}`);
-        return button(`data-tray="${esc(i.sessionId)}"`, i.tooltip, i.isGlyph ? `<div class="mask" style="--i:url('${src}')"></div>` : `<img src="${src}" alt="">`);
-      }),
+    const icons = tray.filter((i) => i.isVisible && i.isPromoted && i.iconPath && !NATIVE_ICONS.includes(i.guid)).map((i) => {
+      const src = esc(`${core.convertFileSrc(i.iconPath)}?v=${i.iconImageHash}`);
+      return button(`data-tray="${esc(i.sessionId)}"`, i.tooltip, i.isGlyph ? `<div class="mask" style="--i:url('${src}')"></div>` : `<img src="${src}" alt="">`);
+    });
+    show(menu, second() ? icons : [
+      ...icons,
       button('data-open="system-tray"', t("Bandeja", "Tray"), icon("expand_less")),
       button('data-open="notifications"', t("Notificaciones", "Notifications"), icon(mode && mode !== "All" ? "snooze" : "notifications") + (n ? `<span class="badge">${n > 99 ? "99+" : n}</span>` : "")),
       button('data-open="network-popup"', t("Red", "Network"), icon(!online ? "wifi_off" : wifi ? "wifi" : "lan")),
@@ -177,10 +182,11 @@ export async function startStatus() {
     document.documentElement.style.setProperty("--window-gradient", `linear-gradient(rgb(${r} ${g} ${b}) 0 0)`);
   }
 
-  // Vitral Glass (glass/) stamps this file while it draws the real glass under the pills: when, and the dock's sides
+  // Vitral Glass (glass/) stamps this file while it draws the real glass under the pills: when, and each screen's dock: "left,top,dock's left,dock's right"
   async function live() {
-    const [at, l, r] = visible ? String(await invoke(SeelenCommand.ReadFile, { filename: "glass" }).catch(() => 0)).split(" ").map(Number) : [0];
-    if (r > l && monitor?.isPrimary && dock?.join() !== [l, r].map((v) => v / monitor.scaleFactor).join()) {
+    const [at, ...docks] = visible ? String(await invoke(SeelenCommand.ReadFile, { filename: "glass" }).catch(() => 0)).split(" ") : [0];
+    const [, , l, r] = docks.map((d) => d.split(",").map(Number)).find(([x, y]) => x === monitor?.rect.left && y === monitor.rect.top) ?? [];
+    if (r > l && dock?.join() !== [l, r].map((v) => v / monitor.scaleFactor).join()) {
       dock = [l, r].map((v) => v / monitor.scaleFactor);
       resize();
       place();
@@ -190,7 +196,13 @@ export async function startStatus() {
   setInterval(live, 700);
 
   async function update() {
+    const was = monitor?.isPrimary;
     monitor = data.monitors?.find((m) => m.id === widget.decoded.monitorId) ?? null;
+    if (monitor && monitor.isPrimary !== was) { // each kind of screen has its own pills and places
+      pillsAt = restore(localStorage.getItem(saved()), home());
+      told = null;
+      draw();
+    }
     app = monitor && maximisedOn(monitor.id, data.windows ?? []);
     const wanted = !!app || (!!monitor && !monitor.isPrimary && !covered(monitor.id, data.windows ?? []));
     if (wanted) { tint(); resize(); await place(); }
@@ -222,10 +234,10 @@ export async function startStatus() {
   root.addEventListener("dblclick", tray("LeftDoubleClick"));
   root.addEventListener("auxclick", (e) => e.button === 1 && tray("MiddleClick")(e));
   const HOME = "vitral-pills-home";
-  await widget.webview.listen(HOME, () => { localStorage.removeItem("vitral-pills"); pillsAt = START; resize(); });
+  await widget.webview.listen(HOME, () => { localStorage.removeItem(saved()); pillsAt = home(); resize(); });
   addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    if (e.target.closest("[data-tray]") || !inRow() || pillsAt === START) return tray("RightClick")(e);
+    if (e.target.closest("[data-tray]") || !inRow() || pillsAt === home()) return tray("RightClick")(e);
     invoke(SeelenCommand.TriggerContextMenu, { forwardTo: null, menu: { identifier: crypto.randomUUID(), items: [
       { type: "Item", key: "home", label: t("Volver a su lugar", "Put the pills back"), icon: "IoReturnUpBack", callbackEvent: HOME },
     ] } });
@@ -244,6 +256,7 @@ export async function startStatus() {
     await subscribe(event, ({ payload }) => { data[key] = payload; then(); });
     data[key] ??= await invoke(command).catch(console.error);
   };
+  const heard = followPlayers((players) => { data.players = players; drawMusic(); }, () => visible);
   await Promise.all([
     follow("tray", C.GetSystemTrayIcons, E.SystemTrayChanged, draw),
     follow("notifications", C.GetNotifications, E.Notifications, draw),
@@ -253,11 +266,12 @@ export async function startStatus() {
     follow("bluetooth", C.GetBluetoothDevices, E.BluetoothDevicesChanged, draw),
     follow("devices", C.GetMediaDevices, E.MediaDevices, draw),
     follow("batteries", C.GetBatteries, E.BatteriesStatus, draw),
-    follow("players", C.GetMediaSessions, E.MediaSessions, drawMusic),
+    follow("seelenPlayers", C.GetMediaSessions, E.MediaSessions, () => heard(data.seelenPlayers)),
     follow("monitors", C.SystemGetMonitors, E.SystemMonitorsChanged, () => { rect = ""; update(); }),
     follow("windows", C.GetUserAppWindows, E.UserAppWindowsChanged, update),
     follow("colors", C.GetUserAppWindowsColors, E.UserAppWindowsColorsChanged, () => visible && tint()),
   ]);
+  heard(data.seelenPlayers ?? []);
   draw();
   drawMusic();
   await update();

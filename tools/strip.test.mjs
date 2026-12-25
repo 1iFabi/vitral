@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { arrange, restore, settle, START } from "../src/strip-logic.js";
+import { arrange, restore, settle, START, START_SECOND } from "../src/strip-logic.js";
 const W = 2560, dock = [1060, 1500], w = { music: 228, clock: 118, menu: 354 };
 const home = arrange(START, w, W, dock);
 assert.deepEqual(home, { menu: 2188, clock: 2062, music: 1826 });
@@ -28,4 +28,8 @@ assert.equal(restore("{broken"), START);
 assert.equal(restore(null), START);
 assert.equal(restore('{"left":[],"right":[{"id":"menu","gap":18}]}'), START);
 assert.deepEqual(restore(JSON.stringify(s)), s);
+// a laptop at 125 % as the second screen: music on the left, clock and two tray icons on the right
+assert.deepEqual(arrange(START_SECOND, { music: 228, clock: 118, menu: 78 }, 1536, [447, 1089]), { music: 18, clock: 1400, menu: 1314 });
+assert.deepEqual(arrange(START_SECOND, { music: 0, clock: 118, menu: 0 }, 1536, [447, 1089]), { clock: 1400 });
+assert.equal(restore(null, START_SECOND), START_SECOND);
 console.log("strip ok");

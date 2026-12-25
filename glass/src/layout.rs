@@ -3,7 +3,7 @@
 pub struct Pill { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub top: f32, pub bottom: f32 }
 
 /// The pills inside the widget's window: menu below; above it music and clock, or a wide clock when nothing plays.
-/// A secondary screen has only the clock.
+/// A secondary screen with no room beside its dock has only the clock.
 pub fn stack(x: f32, y: f32, w: f32, h: f32, playing: bool) -> Vec<Pill> {
     let (x, y, w, h) = (x + 14., y + 14., w - 28., h - 28.); // room for the shadow
     let pill = |x, y, w| Pill { x, y, w, h: 40., top: 99., bottom: 99. };

@@ -4,6 +4,7 @@ import { boot, icon, root } from "../common.js";
 import { coverColor } from "../cover-color.js";
 import { fetchLyrics, lineAt } from "../lyrics.js";
 import { openPlayer } from "../open-player.js";
+import { followPlayers } from "../song.js";
 import { currentPlayer } from "../status-logic.js";
 
 root.innerHTML = `<div class="cover">${icon("music_note", 84)}<img alt="" hidden><div class="lyrics" hidden><b></b><span></span></div></div>
@@ -79,13 +80,13 @@ async function paintNow() {
 const box = $(".lyrics"), [nowLine, nextLine] = box.children, known = new Map();
 let song = null, lines = [], line = null, waiting = 0;
 function sing() {
-  const wanted = on("lyrics") && p?.title && p.author && !/brave|chrome|edge|firefox|opera|vivaldi|browser/i.test(p.owner.name) ? `${p.author}\n${p.title}` : "";
+  const wanted = on("lyrics") && p?.title && p.author && length() && !/brave|chrome|edge|firefox|opera|vivaldi|browser/i.test(p.owner.name) ? `${p.author}\n${p.title}` : "";
   if (wanted === song) return;
   song = wanted; lines = known.get(song) ?? []; line = null;
   clearTimeout(waiting);
   if (!song || known.has(song)) return;
   const { author, title } = p;
-  waiting = setTimeout(async () => { // the length arrives a moment after the title
+  waiting = setTimeout(async () => { // skipping through songs asks for none of them
     try { known.set(wanted, await fetchLyrics(author, title, length())); } catch (e) { console.error(e); return; }
     if (song === wanted) { lines = known.get(wanted); line = null; }
   }, 900);
@@ -174,8 +175,9 @@ draw();
 boot({ w: 288, h: 471, zoom: 0.8, x: -84, y: 501, onDouble: () => openPlayer(p).catch(console.error) }, (_, l) => { es = l.startsWith("es"); draw(); }).then(async () => {
   await subscribe(SeelenEvent.MediaOutputs, (e) => { outputs = e.payload; drawVolume(); });
   outputs = (await invoke(SeelenCommand.GetMediaDevices))[1];
-  await subscribe(SeelenEvent.MediaSessions, (e) => update(e.payload));
-  update(await invoke(SeelenCommand.GetMediaSessions));
+  const told = followPlayers(update);
+  await subscribe(SeelenEvent.MediaSessions, (e) => told(e.payload));
+  told(await invoke(SeelenCommand.GetMediaSessions));
   requestAnimationFrame(loop);
   ready = true;
   drawOptions();

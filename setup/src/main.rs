@@ -54,6 +54,10 @@ fn work(put: bool) -> Result<(), String> {
         } else {
             files::uninstall(&dir, &home.join("backup"))?;
             let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("VitralGlass")) };
+            if let Some(d) = env::var_os("PROGRAMDATA").map(|d| PathBuf::from(d).join("Vitral")) { // what Vitral Glass tells about Spotify
+                for f in ["song.svg", "song.new"] { let _ = std::fs::remove_file(d.join(f)); }
+                let _ = std::fs::remove_dir(d); // only when empty
+            }
             if home.exists() { std::fs::remove_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))? }
         }
         Ok(())

@@ -45,7 +45,7 @@ const PLUGINS = {
   workspaces: ["Vitral Workspaces", "HiDotsHorizontal", TB, "Workspaces", ""],
   user: ["Vitral User", "FaRegCircleUser", TB, "User", ""],
   system: ["Vitral CPU and GPU", "PiCpu", TB, "Cpu, Gpu", ""],
-  media: ["Vitral Now Playing", "IoMusicalNotes", TB, "Media", ""],
+  media: ["Vitral Now Playing", "IoMusicalNotes", TB, "Media", `  remoteData:\n    song: { url: "http://asset.localhost/C%3A%5CProgramData%5CVitral%5Csong.svg", requestInit: { cache: no-store }, updateIntervalSeconds: 1 }\n`],
   clock: ["Vitral Clock", "PiClockFill", TB, "Date", `  onClick: trigger("@seelen/calendar-popup")\n`],
   volume: ["Vitral Volume", "IoVolumeHighOutline", TB, "Media", `  onClick: trigger("@ifabi/vitral-media-popup")\n  onWheelUp: "if (defaultOutputDevice) invoke(SeelenCommand.SetVolumeLevel, { deviceId: defaultOutputDevice.id, level: Math.min(1, volume + 0.02), sessionId: null })"\n  onWheelDown: "if (defaultOutputDevice) invoke(SeelenCommand.SetVolumeLevel, { deviceId: defaultOutputDevice.id, level: Math.max(0, volume - 0.02), sessionId: null })"\n`],
   battery: ["Vitral Battery", "PiBatteryMediumFill", TB, "Power", `  onClick: open("ms-settings:powersleep")\n`],
