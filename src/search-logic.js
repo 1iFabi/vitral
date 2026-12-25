@@ -26,3 +26,16 @@ export function find(items, query, uses = {}) {
   }
   return rows.sort((a, b) => a.rank - b.rank || (uses[b.item.key] ?? 0) - (uses[a.item.key] ?? 0) || a.item.name.localeCompare(b.item.name));
 }
+
+/** What the dock keeps of an app. It groups windows with no app id by their program, so there the program and not its shortcut,
+ *  unless the shortcut may carry what makes it a different app (Windows' own consoles, or two shortcuts to one program). */
+export function dockPath({ umid, path, target }, apps) {
+  const own = !umid && /\.exe$/i.test(target ?? "") && !/^[a-z]:\\windows\\/i.test(target);
+  return own && apps.filter((a) => a.target?.toLowerCase() === target.toLowerCase()).length === 1 ? target : path;
+}
+
+/** The dock's item of an app, if it is there: the dock's own rule, by app id or else by path. */
+export function docked(app, dock) {
+  const paths = [app.path, app.target].filter(Boolean).map((p) => p.toLowerCase());
+  return [...dock.left, ...dock.center, ...dock.right].find((i) => i.type === "AppOrFile" && (i.umid && app.umid ? i.umid === app.umid : paths.includes(i.path.toLowerCase())));
+}
