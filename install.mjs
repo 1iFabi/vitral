@@ -36,6 +36,7 @@ try {
     Object.assign((s.byWidget["@seelen/weg"] ??= {}), { enabled: true, position: "Bottom", margin: 0, showEndTask: true, pinnedItemsVisibility: "Always", temporalItemsVisibility: "All", hideMode: "Never" });
     // ^ the bar floats over maximised windows and waits 24 days before hiding; "Never" reserves a strip of the screen for the dock
     s.byWidget["@seelen/apps-menu"] = { ...s.byWidget["@seelen/apps-menu"], enabled: false }; // vitral-search takes its place; it indexes the whole Desktop at every start
+    s.byWidget["@seelen/weg-preview"] ??= { enabled: false }; // the dock shows only the zoom and the name; turned on again, it stays on
     if (!s.unstableOptimizations) { // one process for every widget: far less memory
       const web = (n) => join(process.env.LOCALAPPDATA, "com.seelen.seelen-ui", n, "EBWebView/Default/Local Storage");
       // it uses another data folder; bring the widget positions along

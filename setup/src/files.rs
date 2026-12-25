@@ -9,7 +9,7 @@ const BAR: &str = "data/seelen-fancy-toolbar/state.yml";
 const DOCK: &str = "data/seelen-weg/state.yml";
 const START: (&str, &str) = ("'@default/weg-start-menu'", "'@ifabi/vitral-launcher'");
 const OPTIONS: [&str; 3] = ["dateFormat", "unstableOptimizations", "suspendOnGameMode"];
-const TOUCHED: [&str; 3] = ["@seelen/fancy-toolbar", "@seelen/weg", "@seelen/apps-menu"];
+const TOUCHED: [&str; 4] = ["@seelen/fancy-toolbar", "@seelen/weg", "@seelen/apps-menu", "@seelen/weg-preview"];
 const OFF_AT_FIRST: [&str; 2] = ["vitral-weather", "vitral-visualiser"]; // one needs the user's city, the other covers the bottom of the screen
 const USER: &str = "- '@ifabi/vitral-user'";
 const SYSTEM: &str = "@ifabi/vitral-system";
@@ -73,6 +73,7 @@ pub fn install(dir: &Path, cache: &Path, backup: &Path, glass: bool) -> Done {
         set(sub(w, TOUCHED[1]), json!({ "enabled": true, "position": "Bottom", "margin": 0, "showEndTask": true, "pinnedItemsVisibility": "Always", "temporalItemsVisibility": "All", "hideMode": "Never" }));
     }
     sub(w, TOUCHED[2]).insert("enabled".into(), json!(false)); // vitral-search takes its place; it indexes the whole Desktop at every start
+    w.entry(TOUCHED[3]).or_insert_with(|| json!({ "enabled": false })); // the dock shows only the zoom and the name; turned on again, it stays on
     for f in folders() { if let Some(n) = f.strip_prefix("widgets/") { w.entry(format!("@ifabi/{n}")).or_insert_with(|| json!({ "enabled": !OFF_AT_FIRST.contains(&n) })); } }
     sub(sub(&mut s, "byTheme"), THEME).insert("--vitral-live-glass".into(), json!(if glass { "1" } else { "0" }));
 
@@ -137,6 +138,7 @@ mod tests {
         install(&d, &c, &b, true).unwrap();
         let s = Value::Object(settings(&d).unwrap());
         assert_eq!(s["byWidget"]["@seelen/apps-menu"]["enabled"], false);
+        assert_eq!(s["byWidget"]["@seelen/weg-preview"]["enabled"], false);
         assert_eq!(s["byWidget"]["@ifabi/vitral-search"]["enabled"], true);
         assert_eq!(s["byWidget"]["@ifabi/vitral-weather"]["enabled"], false);
         assert_eq!(s["byTheme"][THEME]["--vitral-live-glass"], "1");
