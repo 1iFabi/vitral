@@ -2,7 +2,7 @@
 import { IconPackManager, invoke, SeelenCommand, SeelenEvent, Settings, subscribe, Widget } from "@seelen-ui/lib";
 import * as tauri from "@seelen-ui/lib/tauri";
 import { esc, icon, root } from "../common.js";
-import { docked, dockPath, find } from "../search-logic.js";
+import { docked, dockPath, find, openWindow } from "../search-logic.js";
 
 const W = 520, H = 448, ROWS = 9; // the size never changes: Vitral Glass measures the shape once
 const SETTINGS_APP = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
@@ -38,16 +38,22 @@ function draw() {
 }
 function search() { rows = find([...apps, ...(settings ?? []), ...orders], input.value, uses); at = top = 0; draw(); }
 function go(i) { at = Math.max(0, Math.min(i, rows.length - 1)); draw(); }
-function open(i) {
+async function open(i) {
   const item = rows[i]?.item;
   if (!item) return;
   if (item.power) return ask(item.power);
-  widget.hide();
-  launch(item);
+  await widget.hide(); // before the app comes forward: hiding gives the focus back to the last one
+  const w = !item.setting && openWindow(item, await invoke(SeelenCommand.GetUserAppWindows).catch(() => []), apps);
+  if (!w) return launch(item);
+  used(item);
+  invoke(SeelenCommand.WegToggleWindowState, { id: w.id, wasFocused: false }).catch(() => launch(item)); // Seelen asks the user for permission the first time
 }
-function launch(item) {
+function used(item) {
   uses[item.key] = (uses[item.key] ?? 0) + 1;
   localStorage.setItem("vitral-search-uses", JSON.stringify(uses));
+}
+function launch(item) {
+  used(item);
   invoke(SeelenCommand.OpenFile, { path: item.open }).catch(console.error);
 }
 

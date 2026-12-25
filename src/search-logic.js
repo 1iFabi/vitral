@@ -39,3 +39,15 @@ export function docked(app, dock) {
   const paths = [app.path, app.target].filter(Boolean).map((p) => p.toLowerCase());
   return [...dock.left, ...dock.center, ...dock.right].find((i) => i.type === "AppOrFile" && (i.umid && app.umid ? i.umid === app.umid : paths.includes(i.path.toLowerCase())));
 }
+
+/** The window of an app that is already open, the last one used; null when it has none (closed, or only in the tray). */
+export function openWindow(app, windows, apps) {
+  const id = app.umid?.toLowerCase(), exe = dockPath({ ...app, umid: null }, apps).toLowerCase(), name = fold(app.name);
+  const own = windows.filter((w) => {
+    const u = w.umid?.toLowerCase(), path = w.process.path?.toLowerCase() ?? "";
+    if (/\.url$/i.test(app.path)) return path.includes("\\steamapps\\") && fold(w.title).startsWith(name); // a Steam game's shortcut says nothing of its program
+    if (id && u) return u === id || (u.startsWith(id + ".") && !u.includes("_crx_")); // "Brave.Profile1", but not a web page installed as an app
+    return !!path && path === exe;
+  });
+  return own.sort((a, b) => b.lastForegroundAt - a.lastForegroundAt)[0] ?? null;
+}

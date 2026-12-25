@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { docked, dockPath, find, match } from "../src/search-logic.js";
+import { docked, dockPath, find, match, openWindow } from "../src/search-logic.js";
 assert.deepEqual(match("Música de fondo", "MUSICA fo"), [[0, 6], [10, 12]]);
 assert.deepEqual(match("Visual Studio Code", "code stu"), [[7, 10], [14, 18]]);
 assert.equal(match("Brave", "brx"), null);
@@ -15,4 +15,11 @@ const apps = [git, cmd, one, two, brave, store];
 assert.deepEqual(apps.map((a) => dockPath(a, apps)), [git.target, cmd.path, one.path, two.path, brave.path, ""]);
 const dock = { left: [{ type: "Plugin" }], center: [{ type: "AppOrFile", id: 1, umid: "Brave", path: "C:\\other.lnk" }, { type: "AppOrFile", id: 2, umid: null, path: "c:\\git\\GIT.exe" }], right: [] };
 assert.deepEqual([brave, git, store, one].map((a) => docked(a, dock)?.id), [1, 2, undefined, undefined]);
+const win = (id, umid, path, lastForegroundAt = 0, title = "") => ({ id, umid, title, lastForegroundAt, process: { path } });
+const wins = [win(1, "Brave", "C:\\b.exe", 5), win(2, "brave.Profile1", "C:\\b.exe", 9), win(3, "Brave._crx_x.Default", "C:\\b.exe", 99), win(4, null, "c:\\GIT\\git.exe"), win(5, null, "C:\\X\\x.exe"), win(6, null, "D:\\Steam\\steamapps\\common\\D\\DDNet.exe", 1, "DDNet Client"), win(7, "Brave", "C:\\b.exe", 100, "DDNet - wiki"), win(8, null, null)];
+const at = (a, list = wins) => openWindow({ name: "x", ...a }, list, apps)?.id;
+assert.equal(at(brave), 7);
+assert.equal(at(brave, wins.slice(0, 3)), 2); // the last one used, and not the page installed as an app
+assert.deepEqual([at(git), at(one), at(cmd), at(store)], [4, undefined, undefined, undefined]); // two shortcuts to one program: no telling which
+assert.equal(at({ ...app("C:\\m\\DDNet.url", null), name: "DDNet" }), 6);
 console.log("search ok");
