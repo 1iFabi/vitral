@@ -1,0 +1,590 @@
+//! Settings. One TOML file; anything missing or wrong falls back to its default.
+use crate::color::Color;
+use crate::feeds::Town;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+macro_rules! choice {
+    ($(#[$m:meta])* $n:ident { $($v:ident),+ }) => {
+        $(#[$m])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        pub enum $n { #[default] $($v),+ }
+        impl $n { pub const ALL: &'static [$n] = &[$($n::$v),+]; }
+    };
+}
+
+
+choice!(
+    /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
+    /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
+    AppsOn { Everywhere, MainAndOwn, Own }
+);
+choice!(
+    /// When the bar leaves by itself.
+    Hide { Never, Covered, Always }
+);
+choice!(
+    /// Which limit of an account stands for all of them.
+    Number { Fullest, Session, Week }
+);
+choice!(
+    /// What the numbers and rings of the AI limits stand for.
+    Count { Left, Used }
+);
+choice!(
+    /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
+    Detail { Rings, Numbers, Names }
+);
+choice!(
+    /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
+    Agents { Off, Needed, All }
+);
+choice!(
+    /// Where an AI account is shown.
+    Seat { Bar, Panel, Hidden }
+);
+choice!(
+    /// What the disk island tells: the space that is left, or how busy the drive is.
+    DiskShows { Free, Activity }
+);
+choice!(
+    /// The card of the lock screen that never closes.
+    LockCard { None, Music, Weather, Notifications, Power }
+);
+choice!(Glass { Liquid, Live, Wallpaper, Solid });
+choice!(Theme { Dark, Light, Auto });
+choice!(MotionStyle { Springy, Calm });
+choice!(MotionSpeed { Normal, Relaxed, Snappy });
+choice!(Clock { Auto, H24, H12 });
+choice!(Units { Celsius, Fahrenheit });
+choice!(Lang { Auto, En, Es });
+choice!(Size { Normal, Small, Large, Larger });
+choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+
+impl Size {
+    pub fn factor(self) -> f32 {
+        match self {
+            Size::Small => 0.88,
+            Size::Normal => 1.0,
+            Size::Large => 1.14,
+            Size::Larger => 1.3,
+        }
+    }
+}
+
+impl Engine {
+    pub fn url(self, q: &str) -> String {
+        let base = match self {
+            Engine::Google => "https://www.google.com/search?q=",
+            Engine::DuckDuckGo => "https://duckduckgo.com/?q=",
+            Engine::Bing => "https://www.bing.com/search?q=",
+            Engine::Brave => "https://search.brave.com/search?q=",
+        };
+        format!("{base}{}", crate::search::encode(q))
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Google => "Google",
+            Engine::DuckDuckGo => "DuckDuckGo",
+            Engine::Bing => "Bing",
+            Engine::Brave => "Brave",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Island {
+    Status,
+    Pill,
+    Apps,
+    Memory,
+    Cpu,
+    Disk,
+    Network,
+    Ai,
+    Github,
+    ScreenTime,
+    Wallpaper,
+    /// The user's picture.
+    User,
+    Clock,
+    /// The way into the settings.
+    Gear,
+}
+
+impl Island {
+    pub const ALL: &'static [Island] =
+        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::User, Island::Clock, Island::Gear];
+    /// The pill and the apps are the bar itself; the rest can be switched off.
+    pub fn fixed(self) -> bool {
+        matches!(self, Island::Pill | Island::Apps | Island::Status)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub general: General,
+    pub look: Look,
+    pub bar: Bar,
+    pub home: Home,
+    pub weather: WeatherCfg,
+    pub search: SearchCfg,
+    pub alerts: Alerts,
+    pub games: Games,
+    pub feeds: Feeds,
+    pub ai: Ai,
+    pub widgets: Widgets,
+    pub lock: Lock,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct General {
+    pub language: Lang,
+    pub name: String,
+    pub size: Size,
+    pub replace_taskbar: bool,
+    pub win_key: bool,
+    pub alt_tab: bool,
+    pub media_keys: bool,
+    /// Win+V opens our list of copied things.
+    pub clips_key: bool,
+    pub clock: Clock,
+    pub week_starts_monday: bool,
+    pub welcomed: bool,
+    /// Ask GitHub for new versions.
+    pub updates: bool,
+    /// Our own menu for the right button on the empty desktop.
+    pub desktop_menu: bool,
+    /// How wide and how tall the settings were made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub theme: Theme,
+    pub glass: Glass,
+    /// 0.3 (clear) – 0.95 (nearly solid).
+    pub tint: f32,
+    /// `#rrggbb`; empty follows the wallpaper.
+    pub accent: String,
+    pub font: String,
+    pub style: MotionStyle,
+    pub speed: MotionSpeed,
+    pub marquee: bool,
+    pub album_colour: bool,
+}
+
+choice!(
+    /// Which end of the bar something belongs to.
+    End { Left, Middle, Right }
+);
+choice!(
+    /// The single things on the bar that can be taken off it.
+    Part { Music, Previous, Next, Cpu, Gpu, Hidden, Notifications, Network, Bluetooth, Sound, Battery, Quick, Desktop, Bin }
+);
+choice!(
+    /// How the islands along the top share the room: as they were put, or in one of these ways.
+    Balance { Free, Sides, Even, Center }
+);
+/// Where an island was put: how far from the one before it, counted from that end of the screen.
+/// In the middle they are kept from left to right, and the one without a gap is in the very middle.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub island: Island,
+    pub end: End,
+    pub gap: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bar {
+    /// Along the top of the main screen: what comes before the clock is on the left, the rest on the right.
+    pub order: Vec<Island>,
+    pub all_screens: bool,
+    /// Only with a bar on every screen.
+    pub apps_on: AppsOn,
+
+    pub hide: Hide,
+    /// Only while the bar never hides.
+    pub reserve_space: bool,
+    /// App icon size in device-independent pixels.
+    pub icon_size: f32,
+    pub magnify: bool,
+    pub middle_click_closes: bool,
+    pub labels: bool,
+    pub disk: DiskShows,
+    /// App ids. `None` until the first change: then the taskbar's own pins are used.
+    pub pins: Option<Vec<String>>,
+    pub hidden_apps: Vec<String>,
+    pub icons: BTreeMap<String, String>,
+    /// Persistent notification icon identities, in the order they were pinned. `None` until the first change:
+    /// then those Windows shows beside its clock are used.
+    pub tray_pins: Option<Vec<String>>,
+    /// Unless they are free, `places` only says in which order the islands stand.
+    pub balance: Balance,
+    /// What was taken off the bar.
+    pub without: Vec<Part>,
+    /// Where the islands were dragged to: along the top, beside the apps, and on the other screens.
+    pub places: BTreeMap<String, Vec<Place>>,
+}
+
+impl Bar {
+    pub fn has(&self, p: Part) -> bool {
+        !self.without.contains(&p)
+    }
+    pub fn show(&mut self, p: Part, on: bool) {
+        self.without.retain(|x| *x != p);
+        if !on {
+            self.without.push(p);
+        }
+    }
+    pub const ICON_SIZE_MIN: f32 = 16.0;
+    pub const ICON_SIZE_MAX: f32 = 36.0;
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Home {
+    pub media: bool,
+    pub timer: bool,
+    pub stash: bool,
+    pub todo: bool,
+    pub notifications: bool,
+    pub calendar: bool,
+    pub focus_minutes: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherCfg {
+    pub town: Option<Town>,
+    pub units: Units,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchCfg {
+    pub engine: Engine,
+    pub files: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Alerts {
+    pub do_not_disturb: bool,
+    pub in_pill: bool,
+    pub codes: bool,
+    pub seconds: u32,
+    pub agents: Agents,
+    /// Screenshots wait in the pill for a moment, to be dragged somewhere.
+    pub shots: bool,
+    pub muted: Vec<String>,
+}
+
+/// What lies on the desktop, under the windows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Widgets {
+    pub music: bool,
+    /// The words of the song over its cover.
+    pub lyrics: bool,
+    /// Also in the panel of the music, when they are not wanted over the cover.
+    pub words: bool,
+    /// Remember which songs were heard.
+    pub heard: bool,
+    /// Where the music is: how far from the left and from the top, 0–1 of the room there is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Games {
+    pub step_aside: bool,
+    pub exes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Feeds {
+    pub github: String,
+    /// The client id of the user's own app at Spotify.
+    pub spotify: String,
+    pub calendars: Vec<String>,
+    pub clipboard: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ai {
+    /// Read what T3 Code knows.
+    pub t3: bool,
+    pub codex: bool,
+    /// Files and https addresses with numbers of one's own.
+    pub sources: Vec<String>,
+    pub number: Number,
+    pub count: Count,
+    pub detail: Detail,
+    pub warn: bool,
+    /// By account. For the others see `usage::seats`.
+    pub accounts: BTreeMap<String, Seat>,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            language: Lang::Auto,
+            name: String::new(),
+            size: Size::Normal,
+            replace_taskbar: true,
+            win_key: true,
+            alt_tab: true,
+            media_keys: true,
+            clips_key: true,
+            clock: Clock::H12,
+            week_starts_monday: true,
+            welcomed: true,
+            updates: false,
+            desktop_menu: true,
+            settings: None,
+        }
+    }
+}
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Dark,
+            glass: Glass::Liquid,
+            tint: 0.3,
+            accent: String::new(),
+            font: String::new(),
+            style: MotionStyle::Springy,
+            speed: MotionSpeed::Normal,
+            marquee: true,
+            album_colour: true,
+        }
+    }
+}
+impl Default for Bar {
+    fn default() -> Self {
+        use Island::*;
+        Self {
+            order: vec![User, Cpu, Pill, Clock, Apps, Status, Gear],
+            all_screens: true,
+            apps_on: AppsOn::Everywhere,
+
+            hide: Hide::Never,
+            reserve_space: true,
+            icon_size: 28.0,
+            magnify: true,
+            middle_click_closes: false,
+            labels: true,
+            disk: DiskShows::Free,
+            pins: None,
+            hidden_apps: vec![],
+            icons: BTreeMap::new(),
+            tray_pins: None,
+            balance: Balance::Free,
+            without: vec![],
+            places: BTreeMap::new(),
+        }
+    }
+}
+impl Default for Home {
+    fn default() -> Self {
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+    }
+}
+impl Default for WeatherCfg {
+    fn default() -> Self {
+        Self { town: None, units: Units::Celsius }
+    }
+}
+impl Default for SearchCfg {
+    fn default() -> Self {
+        Self { engine: Engine::Google, files: true }
+    }
+}
+impl Default for Alerts {
+    fn default() -> Self {
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: false, muted: vec![] }
+    }
+}
+impl Default for Widgets {
+    fn default() -> Self {
+        Self { music: true, lyrics: true, words: false, heard: true, at: None }
+    }
+}
+/// What Vitral's lock screen offers, for whoever has it installed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lock {
+    pub music: bool,
+    pub weather: bool,
+    pub notifications: bool,
+    pub power: bool,
+    /// The title of the next event, for anybody to read.
+    pub event: bool,
+    pub open: LockCard,
+}
+impl Default for Lock {
+    fn default() -> Self {
+        Self { music: true, weather: true, notifications: true, power: true, event: true, open: LockCard::None }
+    }
+}
+impl Default for Games {
+    fn default() -> Self {
+        Self { step_aside: true, exes: vec![] }
+    }
+}
+impl Default for Feeds {
+    fn default() -> Self {
+        Self { github: String::new(), spotify: String::new(), calendars: vec![], clipboard: false }
+    }
+}
+
+impl Default for Ai {
+    fn default() -> Self {
+        Self { t3: false, codex: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+    }
+}
+impl Ai {
+    /// What to show for a limit of which this share, 0–1, is used.
+    pub fn shown(&self, used: f32) -> f32 {
+        match self.count {
+            Count::Left => 1.0 - used,
+            Count::Used => used,
+        }
+    }
+}
+impl Config {
+    /// One bad value must not throw away the whole file, so each section is read on its own.
+    pub fn parse(text: &str) -> Config {
+        let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
+        fn section<T: for<'a> Deserialize<'a> + Default + Serialize>(t: &toml::Table, k: &str) -> T {
+            let Some(v) = t.get(k) else { return T::default() };
+            if let Ok(x) = v.clone().try_into() {
+                return x;
+            }
+            // Drop the keys that do not parse, keep the rest.
+            let mut good = toml::Table::new();
+            for (key, val) in v.as_table().into_iter().flatten() {
+                let mut one = toml::Table::new();
+                one.insert(key.clone(), val.clone());
+                if toml::Value::Table(one).try_into::<T>().is_ok() {
+                    good.insert(key.clone(), val.clone());
+                }
+            }
+            toml::Value::Table(good).try_into().unwrap_or_default()
+        }
+        let mut c = Config {
+            general: section(&t, "general"),
+            look: section(&t, "look"),
+            bar: section(&t, "bar"),
+            home: section(&t, "home"),
+            weather: section(&t, "weather"),
+            search: section(&t, "search"),
+            alerts: section(&t, "alerts"),
+            games: section(&t, "games"),
+            feeds: section(&t, "feeds"),
+            ai: section(&t, "ai"),
+            widgets: section(&t, "widgets"),
+            lock: section(&t, "lock"),
+        };
+        c.repair();
+        c
+    }
+    pub fn repair(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.bar.order.retain(|i| seen.insert(*i));
+        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+            if !self.bar.order.contains(&must) {
+                self.bar.order.insert(at.min(self.bar.order.len()), must);
+            }
+        }
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 28.0 };
+        if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
+            self.look.accent.clear();
+        }
+        self.bar.places.values_mut().for_each(|v| v.retain(|p| p.gap.is_finite() && p.gap >= 0.0));
+        self.bar.places.retain(|_, v| !v.is_empty());
+        self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.widgets.at = self.widgets.at.filter(|p| p.iter().all(|v| v.is_finite())).map(|p| p.map(|v| v.clamp(0.0, 1.0)));
+    }
+    pub fn load(path: &Path) -> Config {
+        let Some(t) = crate::store::read(path) else { return Config::default() };
+        if t.parse::<toml::Table>().is_err() {
+            // A slip made by hand would otherwise be lost for good with the next change.
+            let _ = std::fs::copy(path, path.with_extension("broken.toml"));
+        }
+        Config::parse(&t)
+    }
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        crate::store::write_atomic(path, text.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(!c.bar.middle_click_closes);
+        c.bar.middle_click_closes = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.middle_click_closes);
+        assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn round_trip() {
+        let mut c = Config::default();
+        c.bar.icons.insert("app".into(), "C:\\x.png".into());
+        c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
+        c.bar.pins = Some(vec!["a".into()]);
+        c.bar.all_screens = false;
+        c.widgets.at = Some([0.25, 0.5]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn one_bad_value_costs_one_value() {
+        let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
+        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.3, "Ola", Size::Normal));
+        for must in [Island::Pill, Island::Apps, Island::Status] {
+            assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
+        }
+        assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn limits_count_down_unless_told_otherwise() {
+        let ai = |s: &str| Config::parse(s).ai;
+        assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+    }
+    #[test]
+    fn a_broken_file_is_kept() {
+        let p = std::env::temp_dir().join(format!("smooth-{}.toml", std::process::id()));
+        std::fs::write(&p, "[look\ntint = 0.5").unwrap();
+        assert_eq!(Config::load(&p), Config::default());
+        let copy = p.with_extension("broken.toml");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
+        let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn values_are_clamped() {
+        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
+        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+}

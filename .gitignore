@@ -1,7 +1,4 @@
-node_modules/
 target/
-target-pub/
-dist/
 ref/
 backup/
 /upstream/
