@@ -854,7 +854,10 @@ impl App {
                 self.screen_time();
                 self.save();
             }
-            Ev::Call(Call::Quit) => self.quit(),
+            Ev::Call(Call::Quit) => {
+                crate::install::step_aside();
+                self.quit();
+            }
             Ev::Call(Call::Show) => self.open(What::Settings(self.page), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
@@ -1361,10 +1364,18 @@ impl App {
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
     pub fn start_over(&mut self) {
-        (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        // The settings and the installer are windows: somebody is in the middle of something there.
+        let keep = Shown { window: self.shown.window.take(), sheet: self.shown.sheet, ..Shown::default() };
+        self.fronting |= self.own_front;
+        (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (keep, None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
+            // Its screen may be the one that went.
+            let main = self.st.main;
+            if let Some(w) = self.shown.window.as_mut().filter(|w| !self.screens.iter().any(|s| s.m.id == w.monitor)) {
+                w.monitor = main;
+            }
             if self.failed >= GIVE_BACK {
                 self.take_over();
             }
@@ -2366,7 +2377,6 @@ impl App {
         }
         if was.general.size != now.general.size || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
-            self.fronting |= self.own_front;
             self.start_over();
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);

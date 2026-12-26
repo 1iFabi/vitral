@@ -129,7 +129,7 @@ fn run(trial: bool, setup: bool, guide: bool) {
                 std::process::exit(1);
             }
         }
-        Ok(Ok(())) if had => install::start_installed(),
+        Ok(Ok(())) if had && !install::stepped_aside() => install::start_installed(),
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);

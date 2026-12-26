@@ -82,6 +82,16 @@ pub fn wished() -> bool {
     WISH.get().is_some()
 }
 
+/// Somebody else asked this copy to end, perhaps an installer opened anew: the installed one must not come back and
+/// be in its way.
+static ASIDE: OnceLock<()> = OnceLock::new();
+pub fn step_aside() {
+    let _ = ASIDE.set(());
+}
+pub fn stepped_aside() -> bool {
+    ASIDE.get().is_some()
+}
+
 pub fn is_there() -> bool {
     home().join("vitral-shell.exe").exists()
 }
