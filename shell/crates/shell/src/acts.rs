@@ -38,7 +38,7 @@ impl App {
         let a = match a {
             Act::Open(What::Settings(Page::General)) if at.slot != Slot::Own => Act::Open(What::Settings(self.page)),
             Act::Toggle(What::Settings(Page::General)) => {
-                if self.own_front && self.shown.window.as_ref().is_some_and(|w| w.monitor == at.monitor) {
+                if self.own_front && self.shown.window.as_ref().is_some_and(|w| w.monitor == at.monitor && matches!(w.what, What::Settings(_))) {
                     return self.close_settings();
                 }
                 Act::Open(What::Settings(self.page))

@@ -275,7 +275,7 @@ impl App {
             self.dirty |= topic::PILL;
         }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
-        let side = at.zip(hit.filter(|h| h.1 == Slot::Own)).and_then(|((x, y), _)| crate::layout::side(self.screens[n].surface(Slot::Own)?.rect, x, y));
+        let side = at.zip(hit.filter(|h| h.1 == Slot::Own)).and_then(|((x, y), _)| self.screens[n].side_of_own(x, y));
         win::cursor(match side {
             Some((0, _)) => IDC_SIZENS,
             Some((_, 0)) => IDC_SIZEWE,
@@ -459,7 +459,7 @@ impl App {
         }
         let Some((slot, place)) = hit else { return };
         if let (Slot::Own, Button::Left, Some(s)) = (slot, button, self.screens[n].surface(slot)) {
-            if let Some(edge) = crate::layout::side(s.rect, x, y) {
+            if let Some(edge) = self.screens[n].side_of_own(x, y) {
                 let from = s.rect;
                 self.set_field(self.home_field());
                 win::capture(Some(h));
@@ -978,18 +978,12 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
-                    _ if own => self.close_settings(),
-                    _ => match self.panel() {
-                        Some(What::Welcome(n)) => {
-                            let act = crate::views::welcome::leave(*n, self.st.setup);
-                            self.act(act, self.keyboard());
-                        }
-                        _ => self.close(true),
-                    },
+                    _ if own => self.leave_window(),
+                    _ => self.close(true),
                 }
                 return;
             }
-            VK_F4 if own && win::held(VK_MENU) => return self.close_settings(),
+            VK_F4 if own && win::held(VK_MENU) => return self.leave_window(),
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB if searching && self.focus.is_none() && !menu => return self.choose_result(if shift { -1 } else { 1 }, true),
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
@@ -1010,9 +1004,9 @@ impl App {
                     }
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
-                } else if let Some(What::Welcome(n)) = self.panel() {
-                    let next = crate::views::welcome::next(*n, self.st.setup);
-                    self.act(next, self.keyboard());
+                } else if let Some((n, monitor)) = self.welcome().filter(|_| own) {
+                    let next = crate::views::welcome::next(n, self.st.setup);
+                    self.act(next, At { monitor, slot: Slot::Own, ..self.keyboard() });
                 }
                 return;
             }
@@ -1250,7 +1244,10 @@ impl App {
                     self.windows();
                     self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
                     if let Some((at, w)) = &self.st.sheet {
-                        self.switch_all.insert((*at).min(self.switch_all.len()), w.hwnd);
+                        // The installer is among the others already.
+                        if !self.switch_all.contains(&w.hwnd) {
+                            self.switch_all.insert((*at).min(self.switch_all.len()), w.hwnd);
+                        }
                     }
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;

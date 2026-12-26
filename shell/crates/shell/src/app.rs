@@ -772,7 +772,7 @@ impl App {
         match e {
             Ev::Close(h) => {
                 if self.screens.iter().any(|s| s.own() == Some(h)) {
-                    self.close_settings();
+                    self.leave_window();
                 }
             }
             Ev::Folded(h) => {
@@ -798,7 +798,7 @@ impl App {
                     return;
                 }
                 // Clicking anywhere else closes what is open.
-                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher | What::Welcome(_))) {
+                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher)) {
                     self.close(false);
                 } else if !on {
                     self.close_menu();
@@ -1486,8 +1486,12 @@ impl App {
         let mut list = self.lister.list();
         let own: Vec<isize> = self.screens.iter().filter_map(|s| s.own()).collect();
         let st = &mut self.st;
-        // Alt+Tab has the settings, the dock does not.
+        // Alt+Tab has the settings, the dock does not. The installer is in both: who loses it looks below.
+        let installer = st.setup && matches!(self.shown.window, Some(Panel { what: What::Welcome(_), .. }));
         st.sheet = list.iter().position(|w| own.contains(&w.hwnd)).map(|i| (i, wins::Win { minimized: true, ..list.remove(i) }));
+        if let Some((i, w)) = st.sheet.as_ref().filter(|_| installer) {
+            list.insert(*i, w.clone());
+        }
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
         for w in &list {
@@ -1792,25 +1796,54 @@ impl App {
         self.screens.iter().find(|s| s.m.id == id)
     }
 
-    /// The settings, brought to the front if they are open already.
-    fn open_settings(&mut self, p: Page, monitor: Option<isize>) {
+    /// The page of the installer or of the tour that is open, and on which screen.
+    pub fn welcome(&self) -> Option<(u8, isize)> {
+        match self.shown.window {
+            Some(Panel { what: What::Welcome(n), monitor, .. }) => Some((n, monitor)),
+            _ => None,
+        }
+    }
+    /// The settings or the installer, brought to the front if they are open already.
+    fn open_window(&mut self, what: What, monitor: Option<isize>) {
         self.clear_tray_menu();
         self.close(false);
         self.close_menu();
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| self.shown.window.as_ref().map_or_else(|| self.here(), |w| w.monitor));
-        let what = What::Settings(p);
+        self.fronting = !self.run.hands_off;
         self.set_field(None);
-        if self.shown.window.is_none() {
-            self.prepare(&what);
-        }
         self.focus = None;
-        self.page = p;
+        match (&what, self.welcome()) {
+            // They would take the place of the installer, and what was chosen would be out of sight.
+            (What::Settings(_), Some(_)) if self.st.setup => return,
+            (What::Welcome(crate::views::welcome::LAST), Some((n, _))) if n < crate::views::welcome::LAST => self.st.asked_at = n,
+            _ => {}
+        }
+        if let What::Settings(p) = what {
+            self.page = p;
+            if !matches!(self.shown.window, Some(Panel { what: What::Settings(_), .. })) {
+                self.prepare(&what);
+            }
+        }
         self.st.monitor = monitor;
         self.shown.window = Some(Panel { what, monitor, from: Rect::default() });
-        self.fronting = !self.run.hands_off;
         self.dirty |= topic::VIEW;
     }
+    /// The cross of Windows, Alt+F4 and Escape. Leaving the installer half way leaves nothing behind.
+    pub fn leave_window(&mut self) {
+        match self.welcome().map(|(n, _)| crate::views::welcome::leave(n, self.st.setup)) {
+            Some(Act::Quit) => self.quit(),
+            _ => self.close_settings(),
+        }
+    }
     pub fn close_settings(&mut self) {
+        if self.welcome().is_some() {
+            self.set(|c| c.general.welcomed = true);
+            self.st.icons.borrow_mut().retain(|k, _| !k.starts_with(crate::icons::SHOW));
+            if self.st.setup {
+                // Just trying it: then the files can be found too.
+                os::files::keep(self.st.cfg.search.files && self.st.arke.is_none());
+            }
+        }
         self.close_menu();
         self.set_field(None);
         self.focus = None;
@@ -1821,8 +1854,8 @@ impl App {
     }
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
-        if let What::Settings(p) = what {
-            return self.open_settings(p, monitor);
+        if matches!(what, What::Settings(_) | What::Welcome(_)) {
+            return self.open_window(what, monitor);
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -1959,18 +1992,12 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
-        let Some(p) = self.shown.panel.take() else { return };
+        if self.shown.panel.take().is_none() {
+            return;
+        }
         self.commit_field();
         self.set_field(None);
         self.forget_password();
-        if matches!(p.what, What::Welcome(_)) {
-            self.set(|c| c.general.welcomed = true);
-            self.st.icons.borrow_mut().retain(|k, _| !k.starts_with(crate::icons::SHOW));
-        }
-        if self.st.setup {
-            // Just trying it: then the files can be found too.
-            os::files::keep(self.st.cfg.search.files && self.st.arke.is_none());
-        }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
         self.soft = false;

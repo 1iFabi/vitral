@@ -559,6 +559,8 @@ pub struct State {
     pub arke: Option<String>,
     /// Not installed yet: the welcome is where that happens, and nothing is written down before.
     pub setup: bool,
+    /// The page of the installer from which one went to the summary.
+    pub asked_at: u8,
 }
 
 impl State {
@@ -658,6 +660,7 @@ impl State {
             autostart: false,
             arke: None,
             setup: false,
+            asked_at: 0,
         }
     }
     pub fn today(&self) -> Date {

@@ -46,7 +46,7 @@ pub struct Cargo {
 }
 
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Welcome(_) | What::Switcher)
+    matches!(w, What::Switcher)
 }
 
 /// How much of the bar a screen shows.
@@ -555,7 +555,12 @@ impl Overlay {
         match &mut self.own {
             None => {
                 let m = &self.m;
-                let d = Desk::new(&cx, &self.style, (m.w as f32, m.h as f32), win::window(m.x, m.y, m.w, m.h, smooth_core::i18n::tr("Vitral settings"))?, &p.what, r)?;
+                let name = match p.what {
+                    What::Welcome(_) if st.setup => smooth_core::i18n::tr("Vitral installer"),
+                    What::Welcome(_) => smooth_core::APP,
+                    _ => smooth_core::i18n::tr("Vitral settings"),
+                };
+                let d = Desk::new(&cx, &self.style, (m.w as f32, m.h as f32), win::window(m.x, m.y, m.w, m.h, name)?, &p.what, r)?;
                 win::visible(d.input, true);
                 win::visible(d.show, true);
                 d.surface.glass.pop_in((r.cx() * self.scale, r.cy() * self.scale), motion.popover())?;
@@ -573,7 +578,12 @@ impl Overlay {
         self.own.iter_mut().for_each(|d| d.cut(self.scale));
         Ok(())
     }
-    /// The window of the settings.
+    /// The side of the settings that is at this point. The installer has one size.
+    pub fn side_of_own(&self, x: f32, y: f32) -> Option<(i8, i8)> {
+        let s = self.surface(Slot::Own).filter(|s| matches!(s.what, What::Settings(_)))?;
+        layout::side(s.rect, x, y)
+    }
+    /// The window of the settings, or of the installer.
     pub fn own(&self) -> Option<isize> {
         self.own.as_ref().map(|d| d.input)
     }

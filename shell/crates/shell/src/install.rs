@@ -93,7 +93,8 @@ pub fn is_setup() -> bool {
 }
 /// Start the installed copy, if there is one.
 pub fn start_installed() {
-    let _ = Command::new(home().join("vitral-shell.exe")).spawn();
+    // A tested installer must not hand its hands-off mode to the copy in daily use: that one would never take the keyboard.
+    let _ = Command::new(home().join("vitral-shell.exe")).env_remove("VITRAL_TEST").spawn();
 }
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.

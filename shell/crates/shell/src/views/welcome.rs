@@ -9,7 +9,7 @@ use smooth_core::i18n::{spanish, tr};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const SIZE: (f32, f32) = (900.0, 610.0);
+pub const SIZE: (f32, f32) = (900.0, 650.0);
 
 /// The page that sums it up and has the button that ends it.
 pub const LAST: u8 = 16;
@@ -21,15 +21,19 @@ const ASKED: std::ops::Range<u8> = 5..14;
 /// Where the words end and the things to look at begin.
 const SPLIT: f32 = 427.0;
 const CORNER: f32 = 28.0;
+/// The strip along the bottom with the buttons.
+const FOOT: f32 = 66.0;
 
 pub fn draw(ui: &mut Ui, step: u8) {
     page(ui, step);
     let a = ui.p.area();
-    let r = rect(a.right() - 48.0, a.y + 14.0, 34.0, 34.0);
-    // It can lie on a picture.
-    ui.p.circle(r.cx(), r.cy(), 15.0, Color::BLACK.alpha(0.42));
-    ui.p.icon(g::CLOSE, r, 12.0, Color::WHITE);
-    ui.spot(r, tr("Close"), 17.0, leave(step, ui.st.setup));
+    for (i, (icon, name, act)) in [(g::CLOSE, tr("Close"), leave(step, ui.st.setup)), (g::MINIMISE, tr("Minimize"), Act::Minimise)].into_iter().enumerate() {
+        let r = rect(a.right() - 48.0 - i as f32 * 38.0, a.y + 14.0, 34.0, 34.0);
+        // They can lie on a picture.
+        ui.p.circle(r.cx(), r.cy(), 15.0, Color::BLACK.alpha(0.42));
+        ui.p.icon(icon, r, 12.0, Color::WHITE);
+        ui.spot(r, name, 17.0, act);
+    }
 }
 fn go(n: u8) -> Act {
     Act::Open(What::Welcome(n))
@@ -49,8 +53,7 @@ fn page(ui: &mut Ui, step: u8) {
         let w = ui.p.measure("Vitral ", 54.0, 700);
         ui.text("Vitral ", r, 54.0, 700, Color::WHITE);
         ui.text("Shell", rect(r.x + w, r.y, r.w - w, r.h), 54.0, 300, Color::WHITE);
-        a.cut_top(30.0);
-        ui.button(rect(a.x, a.y, 150.0, 44.0), None, tr("Let’s begin"), Kind::Primary, next(step, st.setup));
+        ui.button(rect(all.right() - 182.0, all.bottom() - 76.0, 150.0, 44.0), None, tr("Let’s begin"), Kind::Primary, next(step, st.setup));
         return;
     }
     // Where the glass is chosen it is seen as it is; elsewhere it is calmer, to read on.
@@ -58,19 +61,50 @@ fn page(ui: &mut Ui, step: u8) {
         ui.p.fill(all, CORNER, c.solid.alpha(0.6));
     }
     let mut right = all;
+    let mut foot = right.cut_bottom(FOOT);
+    ui.p.fill(rect(foot.x, foot.y, foot.w, 1.0), 0.0, c.line);
+    foot.cut_left(40.0);
+    foot.cut_right(24.0);
+    let mut foot = foot.center(foot.w, 42.0);
     let mut a = right.cut_left(SPLIT);
     a.cut_left(40.0);
     a.cut_right(28.0);
     a.cut_top(36.0);
-    a.cut_bottom(36.0);
-    let mut foot = a.cut_bottom(42.0);
-    a.cut_bottom(14.0);
-    if (2..LAST).contains(&step) {
-        ui.text(&format!("{} {} {}", step - 1, tr("of"), LAST - 2), a.cut_top(20.0), 13.0, 600, c.dim);
+    a.cut_bottom(24.0);
+    // The way on is always in the same place, and the way back beside it.
+    let (name, wide) = match step {
+        1 => (tr("Step by step"), 150.0),
+        LAST if st.setup => (tr("Install"), 132.0),
+        LAST => (tr("Done"), 132.0),
+        GUIDE => (tr("Let’s begin"), 132.0),
+        _ => (tr("Continue"), 132.0),
+    };
+    ui.button(foot.cut_right(wide), None, name, Kind::Primary, next(step, st.setup));
+    foot.cut_right(8.0);
+    if step == LAST && st.setup {
+        ui.button(foot.cut_right(176.0), None, tr("Try without installing"), Kind::Normal, go(GUIDE));
+        foot.cut_right(8.0);
+    }
+    if step != GUIDE || st.setup {
+        let to = if step == LAST && (1..LAST).contains(&st.asked_at) { st.asked_at } else { step - 1 };
+        ui.button(foot.cut_right(84.0), None, tr("Back"), Kind::Quiet, go(to));
+        foot.cut_right(16.0);
+    }
+    if st.setup && step != 1 {
+        let note = if step == GUIDE { tr("You are trying it out. To install it, open the installer again.") } else { tr("What you see around this window is a preview: it changes as you choose. Nothing is installed yet.") };
+        // Two lines of about the same length.
+        let r = foot.cut_left(foot.w.min(400.0));
+        let high = ui.p.shared().measure(note, 13.0, 400, Some(r.w)).1;
+        ui.para(note, r.center(r.w, high), 13.0, c.dim);
+    }
+    if (2..=LAST).contains(&step) {
+        let mut top = a.cut_top(30.0);
+        let (name, to) = if step == LAST { (tr("Back to the start"), 1) } else { (tr("Go to the summary"), LAST) };
+        ui.button(top.cut_right(146.0), None, name, Kind::Normal, go(to));
+        if step < LAST {
+            ui.text(&format!("{} {} {}", step - 1, tr("of"), LAST - 2), top, 13.0, 600, c.dim);
+        }
         a.cut_top(16.0);
-        ui.button(foot.cut_left(132.0), None, tr("Continue"), Kind::Primary, next(step, st.setup));
-        ui.button(foot.cut_left(84.0).inset(4.0, 0.0), None, tr("Back"), Kind::Quiet, go(step - 1));
-        ui.button(foot, None, tr("Go to the summary"), Kind::Quiet, go(LAST));
     }
     match step {
         1 => {
@@ -79,12 +113,14 @@ fn page(ui: &mut Ui, step: u8) {
             let had = if st.setup { crate::install::is_there() } else { st.cfg.general.welcomed };
             say(ui, &mut a, if had { tr("You have it already: your settings are kept.") } else { tr("You choose what changes, and nothing is installed until you say so at the end.") }, c.dim);
             say(ui, &mut a, tr("You can go back: quit Vitral and your usual taskbar returns."), c.dim);
-            let hurry = a.cut_bottom(66.0);
-            ui.text(tr("In a hurry?"), rect(hurry.x, hurry.y, hurry.w, 20.0), 14.0, 600, c.text);
-            ui.para(tr("Everything is already chosen, and you can change it in the summary."), rect(hurry.x, hurry.y + 20.0, hurry.w, 40.0), 13.0, c.dim);
-            ui.button(foot.cut_left(140.0), None, tr("Step by step"), Kind::Primary, next(step, st.setup));
-            foot.cut_left(10.0);
-            ui.button(foot.cut_left(164.0), None, tr("Go to the summary"), Kind::Normal, go(LAST));
+            if st.setup {
+                say(ui, &mut a, tr("What you see around this window is a preview, not the full version yet: it changes as you choose, so that you see how each thing looks. The Windows taskbar and keys stay as they are until you install. If you close this window, the preview goes."), c.text);
+            }
+            let mut hurry = a.cut_bottom(58.0);
+            ui.button(hurry.cut_right(146.0).center(146.0, 36.0), None, tr("Go to the summary"), Kind::Normal, go(LAST));
+            hurry.cut_right(12.0);
+            ui.text(tr("In a hurry?"), hurry.cut_top(21.0), 14.0, 600, c.text);
+            ui.para(tr("Everything is already chosen."), hurry, 13.0, c.dim);
             fast(ui, right);
         }
         2 => {
@@ -188,15 +224,6 @@ fn page(ui: &mut Ui, step: u8) {
             title(ui, &mut a, tr("This is how it will be"));
             say(ui, &mut a, tr("Press a line to read about it or change it."), c.text);
             say(ui, &mut a, tr("All of this can be changed later: right-click the wallpaper or the bar and choose the settings of Vitral."), c.dim);
-            let mut more = a.cut_bottom(42.0);
-            ui.button(foot.cut_left(132.0), None, if st.setup { tr("Install") } else { tr("Done") }, Kind::Primary, next(step, st.setup));
-            if st.setup {
-                foot.cut_left(8.0);
-                ui.button(foot.cut_left(176.0), None, tr("Try without installing"), Kind::Quiet, go(GUIDE));
-            }
-            ui.button(more.cut_left(150.0), None, tr("Back to the start"), Kind::Normal, go(1));
-            more.cut_left(8.0);
-            ui.button(more.cut_left(84.0), None, tr("Back"), Kind::Quiet, go(step - 1));
             let theme = match st.cfg.look.theme {
                 Theme::Dark => tr("Dark"),
                 Theme::Light => tr("Light"),
@@ -216,11 +243,14 @@ fn page(ui: &mut Ui, step: u8) {
             all.push((15, tr("Open when the PC turns on"), yes(st.autostart).into(), st.autostart));
             all.push((15, tr("Tell me about new versions"), yes(st.cfg.general.updates).into(), st.cfg.general.updates));
             ui.p.fill(rect(right.x, right.y, 1.0, right.h), 0.0, c.line);
-            let mut q = right.inset(0.0, 18.0);
+            let mut q = right;
+            // Below the cross.
+            q.cut_top(54.0);
+            q.cut_bottom(10.0);
             let h = q.h / all.len() as f32;
             for (i, (n, name, what, on)) in all.into_iter().enumerate() {
                 let r = q.cut_top(h);
-                let line = rect(r.x + 28.0, r.y, r.w - 88.0, r.h);
+                let line = rect(r.x + 28.0, r.y, r.w - 56.0, r.h);
                 if i > 0 {
                     ui.p.fill(rect(line.x, line.y, line.w, 1.0), 0.0, c.line);
                 }
@@ -233,7 +263,6 @@ fn page(ui: &mut Ui, step: u8) {
             title(ui, &mut a, tr("All set. Now try this"));
             say(ui, &mut a, tr("Nothing here can break anything: press, look and close."), c.text);
             say(ui, &mut a, tr("To see this again: settings of Vitral, About."), c.dim);
-            ui.button(foot.cut_left(132.0), None, tr("Let’s begin"), Kind::Primary, next(step, st.setup));
             let all = [
                 ("home", tr("The capsule in the middle"), tr("Press it: your music, a timer, your to-do list, the messages and the calendar.")),
                 ("quick", tr("The icons at the top right"), tr("Press them for Wi-Fi, sound, Bluetooth, the brightness and turning the PC off.")),
@@ -517,7 +546,7 @@ fn option(ui: &mut Ui, r: Rect, name: &str, what: &str, on: bool, act: Act) {
 fn fast(ui: &mut Ui, area: Rect) {
     let (c, all) = (ui.c, ui.p.area());
     let mut a = area;
-    a.cut_top(36.0);
+    a.cut_top(56.0);
     let mut words = a.cut_top(150.0).inset(28.0, 0.0);
     ui.text(tr("0.02 seconds"), words.cut_top(60.0), 50.0, 700, c.text);
     words.cut_top(4.0);
