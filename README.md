@@ -1,72 +1,149 @@
-# Vitral for Seelen UI
+<div align="center">
 
-Vitral is a Windows port of [Lucid](https://github.com/Sn3akyy1/lucid) by Sn3akyy1, made with [Seelen UI](https://github.com/eythaann/seelen-ui): theme, dock, bar, widgets, music player, app search, live glass and lock screen.
+# Vitral
 
-![Desktop](docs/desktop.jpg)
+### A liquid glass desktop for Windows 11.
 
-The wallpaper is not included. The lock screen pictures use sample data.
+Floating islands instead of the taskbar, a dock that grows under the pointer,<br>
+and panels that open out of the glass. One native program, no browser engine, no account.
 
-## What it has
+<p>
+  <img alt="Windows 11" src="https://img.shields.io/badge/WINDOWS-11-8AB4FF?style=for-the-badge&labelColor=0B1B3A">
+  <img alt="Written in Rust" src="https://img.shields.io/badge/WRITTEN%20IN-RUST-8AB4FF?style=for-the-badge&labelColor=0B1B3A">
+  <a href="#memory"><img alt="77 MB in use at rest" src="https://img.shields.io/badge/AT%20REST-77%20MB-8AB4FF?style=for-the-badge&labelColor=0B1B3A"></a>
+  <a href="LICENSE"><img alt="Licence GPL 3.0" src="https://img.shields.io/badge/LICENCE-GPL%203.0-8AB4FF?style=for-the-badge&labelColor=0B1B3A"></a>
+</p>
 
-### Bar and dock
-![Bar with CPU and GPU use and the music playing](docs/bar.jpg)
-![Dock with the app under the mouse larger and its name above](docs/dock.jpg)
+**[Tour](#tour)** &nbsp;·&nbsp;
+**[Install](#install)** &nbsp;·&nbsp;
+**[Keys](#keys)** &nbsp;·&nbsp;
+**[Memory](#memory)** &nbsp;·&nbsp;
+**[Privacy](#privacy)** &nbsp;·&nbsp;
+**[Lock screen](#lock-screen)** &nbsp;·&nbsp;
+**[Credits](#credits)**
 
-- CPU and GPU use, music, clock and system menu in the bar.
-- The app under the mouse grows out of the dock and shows its name. Icons keep their own colours, and a faint rainbow goes round the dock's edge.
-- The palette follows the album cover, or stays on the colour you choose.
-- With a maximised window, music, clock and system menu move beside the dock:
+<img src="docs/hero.webp" width="100%" alt="The music island opens, a message arrives, and the search finds an app">
 
-![Music, clock and system menu beside the dock, under a maximised window](docs/maximised.jpg)
+</div>
 
-### App search and power
-| Windows key | Before it sleeps, restarts or shuts down |
-|---|---|
-| ![App search with lock, sleep, restart and shut down below the list](docs/search.jpg) | ![Question over the whole screen](docs/power.jpg) |
+## Tour
 
-- **New in 1.3:** lock, sleep, restart and shut down, below the list or by typing them. All but the lock ask first, over the whole screen, and Cancel is the marked button.
-- **New in 1.3:** right click on an app to run it as administrator, open its folder or pin it to the dock.
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/music.webp" width="100%" alt="Next song, lyrics, mixer and heard songs in the music panel"><br><b>Music</b><br>The queue, the lyrics, a volume for every app and what you have heard, all in one island. Click a heard song and Spotify plays it again.</td>
+<td width="50%" valign="top"><img src="docs/search.webp" width="100%" alt="Typing finds an app, another app, and solves a sum"><br><b>Search</b><br>Press <kbd>Win</kbd> and type: apps, files, settings, sums, the web. An app that is already open comes to the front instead of starting twice.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/notes.webp" width="100%" alt="Notifications from Orca, WhatsApp and Discord"><br><b>Notifications</b><br>They arrive in the middle island with the face of who wrote. The bell keeps them until you clear them.</td>
+<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The processor island is dragged beside the clock"><br><b>Movable islands</b><br>Drag any island along the bar. Guides show the free space and the symmetric spot.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/wide.webp" width="100%" alt="A window is maximised and the islands move next to the dock"><br><b>Room for your windows</b><br>Maximise one and it gets the whole screen. Music, clock and system icons shrink and settle beside the dock.</td>
+<td width="50%" valign="top"><img src="docs/lock.webp" width="100%" alt="The padlock gives way to the clock, then the four cards open and the colour follows the song"><br><b>Lock screen <sup>optional</sup></b><br>The time and the line being sung. Four icons open music, weather, notifications and power. <a href="#lock-screen">Installed apart</a>.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/dock.webp" width="100%" alt="Previews of open windows, then the icons grow as the pointer passes"><br><b>Dock</b><br>Icons grow under the pointer, and open windows show a live preview.</td>
+<td width="50%" valign="top"><img src="docs/desk.webp" width="100%" alt="Submenus open as the pointer passes"><br><b>Right click</b><br>The desktop menu in the same glass, with Task Manager and a terminal. The original is one click away.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/tray.webp" width="100%" alt="An icon is dragged from the panel to the bar"><br><b>Background apps</b><br>They wait behind the arrow. Drag one out to keep it on the bar, right click to take it off.</td>
+<td width="50%" valign="top"><img src="docs/settings.webp" width="100%" alt="Pages of the settings, then the window is moved"><br><b>Settings</b><br>Colours, glass, bar and shortcuts, each change visible at once. In English and Spanish.</td>
+</tr>
+</table>
 
-### Lock screen (optional, by hand)
-| Locked | Opened |
-|---|---|
-| ![Padlock over the wallpaper](docs/lock.jpg) | ![Panel with weather, week, music, clock, photo, lyrics and notifications](docs/lock-panel.jpg) |
-
-- A glass padlock opens into a panel with the time, your photo, weather, week, music with its lyrics, waiting notifications, battery and power buttons, which also ask first.
-- It uses the desktop's wallpaper and colour, and follows them when they change.
-- At sign-in and at unlock a padlock covers the screen while Seelen UI loads, so the desktop appears complete.
-- It only draws over the first page of the lock screen. The PIN screen stays Windows' own: Vitral never sees what you type there.
+<sub>Recorded in Vitral and played about twice as fast, with made-up songs, messages and windows. The wallpaper is not included.</sub>
 
 ## Install
-1. Install Seelen UI 2.9 or newer from [seelen.io](https://seelen.io) (not the Microsoft Store version) and open it once.
-2. Download [`VitralSetup.exe`](https://github.com/1iFabi/vitral/releases/latest/download/VitralSetup.exe), run it and choose **Install**.
 
-The file is not signed, so Windows may warn about an unknown publisher. Everything in it can be built from this repository.
+Download **vitral-shell.exe** from the [latest release](https://github.com/1iFabi/vitral/releases/latest), open a terminal in its folder and run:
 
-The installer has everything above except the lock screen and its padlock, which are [added by hand](#lock-screen-by-hand).
-
-Run it again and choose **Uninstall** to go back: your Seelen UI settings are backed up before the first install.
-
-## Good to know
-- **Windows key**: app search. **Right click on a widget**: remove it or add others.
-- With a maximised window, **drag** the music, clock and system menu along the strip beside the dock to place them, right click to put them back.
-- Colours are in Seelen UI > Settings > Themes > Vitral.
-- The live glass needs Windows 11. It is a small separate program that reads the screen to bend what is behind the dock; it never saves or sends that picture, and opens with Windows. With the lock screen installed it also saves a copy of your wallpaper on this PC, for the lock screen.
-- Lyrics are looked up in lrclib.net (it receives the song and the artist). The weather uses open-meteo.com: the lock screen sends it the coordinates of your city; the desktop widget is off until you turn it on.
-
-## Build
-Needs Node.js and Rust. This makes `setup/target/release/vitral-setup.exe`:
-```
-npm install
-node build.mjs
-cd glass && cargo build --release --target-dir target-pub
-cd ../setup && cargo build --release
+```powershell
+.\vitral-shell.exe --install
 ```
 
-### Lock screen, by hand
-For people who are used to building things: it has only been tried on one PC with Windows 11, and its texts are only in Spanish. It needs [Windhawk](https://windhawk.net), Python and Git Bash, this repository on your PC, and Vitral 1.3 or newer installed.
+It copies itself to your programs and starts, without administrator rights. **Just looking?** Run it with `--try` instead: it opens beside the Windows taskbar and changes nothing.
 
-1. Prepare the fonts, wallpaper, photo and city. In PowerShell:
+**Your taskbar always comes back.** Quit under *Settings > About* and it returns at once. If Vitral ever ends badly, a small guard process restores it. Uninstall it like any other app.
+
+<details>
+<summary>Windows or your antivirus warns you?</summary>
+
+The program is not signed, so Windows may say it does not know it. Microsoft Defender has also taken an earlier version of Vitral (1.3) for malware by mistake. If yours complains, do not force it: compare the file with the SHA-256 in the release, or build it yourself.
+
+</details>
+
+<details>
+<summary>Build it yourself</summary>
+
+With [Rust](https://rustup.rs) and the MSVC tools installed:
+
+```powershell
+git clone https://github.com/1iFabi/vitral
+cd vitral\shell
+cargo test --workspace
+cargo build --release
+.\target\release\vitral-shell.exe --install
+```
+
+</details>
+
+<details>
+<summary>Starting with Windows, limits and the older version</summary>
+
+- To have it there after signing in, turn on *Settings > General > Start with Windows*.
+- Tried on one PC with Windows 11 and two screens. It steps aside for full-screen games.
+- Vitral draws over Windows instead of changing its files. A Windows update can still change something it relies on.
+- The version on Seelen UI (1.0 to 1.3) is a different program: uninstall it before this one. It stays under [Releases](https://github.com/1iFabi/vitral/releases), its source in the [v1.3.0 tag](https://github.com/1iFabi/vitral/tree/v1.3.0).
+
+</details>
+
+## Keys
+
+| Keys | | Keys | |
+|---|---|---|---|
+| <kbd>Win</kbd> | Search | <kbd>Win</kbd> + <kbd>1</kbd>…<kbd>9</kbd> | That app on the dock |
+| <kbd>Win</kbd> + <kbd>A</kbd> | Quick settings | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd>…<kbd>9</kbd> | New window of that app |
+| <kbd>Win</kbd> + <kbd>B</kbd> | Background apps | <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows, type to filter |
+| <kbd>Win</kbd> + <kbd>V</kbd> | What you copied (off until you allow it) | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Open a result as administrator |
+
+The Windows ones can be handed back under *Settings > Shortcuts*.
+
+## Memory
+
+At rest on the same PC, adding up every process of each:
+
+| | In use | Reserved |
+|---|---|---|
+| **Vitral** | **77 MB** | **177 MB** |
+| Windows' own taskbar, Start, search and quick panels | 140 MB | 1032 MB |
+
+This compares what each one needs, not what you save: Windows keeps its own parts loaded, so Vitral comes on top.
+
+<details>
+<summary>How this was measured, and what it does not mean</summary>
+
+- **In use** is the private working set, the number Task Manager shows. **Reserved** is private bytes, all that a program has asked for, in RAM or not.
+- At rest: nothing open or clicked, about two minutes after starting. Four readings, 26 December 2026. With its panels open and music playing Vitral needs more.
+- The Windows row, in use and reserved: `explorer.exe` 89 and 426 MB (it also draws the desktop and the folder windows), `SearchHost` with its WebView2 processes 32 and 328 MB, `StartMenuExperienceHost` 17 and 145 MB, `ShellHost` 2 and 50 MB, `ShellExperienceHost` 0 and 83 MB. They were idle behind Vitral, which favours them.
+- **Vitral does not free that memory.** Windows keeps those programs loaded, so Vitral comes on top. The table compares what each one needs, not what you save.
+- Another PC will give other numbers.
+
+</details>
+
+## Privacy
+
+**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue and the check for new versions connect only if you turn them on. The optional lock screen asks for lyrics and weather by itself.
+
+## Lock screen
+
+An optional extra for people who are used to building things. It draws only over the first page: **the PIN screen stays Windows' own, and Vitral never sees what you type there.** Notifications show the app and how many, never what they say. You choose its cards under *Settings > Appearance*.
+
+<details>
+<summary>Install or remove it by hand</summary>
+
+It needs [Windhawk](https://windhawk.net), Python, Git Bash and Vitral running. Its texts are only in Spanish.
+
+1. Prepare the fonts, wallpaper, photo and city, in PowerShell from this folder:
    ```
    pip install fonttools brotli pillow
    python lock/make.py wallpaper.jpg photo.jpg "Your name" "Your city" "$env:LOCALAPPDATA\Packages\Microsoft.LockApp_cw5n1h2txyewy\LocalState"
@@ -75,15 +152,17 @@ For people who are used to building things: it has only been tried on one PC wit
    ```
    mkdir -p lock-out && sh lock/build.sh "$(cygpath -m "$PWD")/lock-out"
    ```
-3. Put it into Windhawk, from PowerShell as administrator:
+3. Put it into Windhawk, from PowerShell as administrator, and restart the PC:
    ```
    powershell -ExecutionPolicy Bypass -File lock\on.ps1 -Dll lock-out\vitral-lock.dll -Source lock\vitral-lock.wh.cpp -Out lock-out\result.txt
    ```
-4. Restart the PC.
 
-To remove it, disable **Vitral Lock** in Windhawk, delete the `vitral-*` files from that `LocalState` folder, delete the `Vitral Glass` task in Task Scheduler and choose your lock screen picture again in Windows' settings. The installer does not remove it.
+To remove it, disable **Vitral Lock** in Windhawk, delete the `vitral-*` files from that `LocalState` folder and choose your lock screen picture again in Windows' settings.
+
+</details>
 
 ## Credits
-Design: Lucid by Sn3akyy1 (MIT). Glass: [liquid-glass-react](https://github.com/rdev/liquid-glass-react) by Max Rovensky (MIT). Search layout: [rofi](https://github.com/davatorium/rofi) (MIT). Google Sans Flex (OFL 1.1), Material Symbols (Apache 2.0), Seelen UI library (AGPL 3.0). Full texts in [THIRD-PARTY.md](THIRD-PARTY.md).
 
-Licence: AGPL 3.0.
+Built on [**Smooth**](https://github.com/fursonek/smooth) (GPL 3.0), with the design after [**Lucid**](https://github.com/Sn3akyy1/lucid) by Sn3akyy1 (MIT) and the glass from [**puw_notch**](https://github.com/erikpuw/puw_notch) (MIT) and [**liquid-glass-react**](https://github.com/rdev/liquid-glass-react) by Max Rovensky (MIT). Search layout after [rofi](https://github.com/davatorium/rofi) (MIT). Google Sans Flex (OFL 1.1) and Material Symbols (Apache 2.0). Full texts in [THIRD-PARTY.md](THIRD-PARTY.md).
+
+<sub>Vitral is [GPL 3.0](LICENSE). Not connected with Microsoft or with any of the apps shown.</sub>
