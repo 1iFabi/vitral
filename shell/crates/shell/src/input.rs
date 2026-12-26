@@ -941,7 +941,7 @@ impl App {
                 self.st.results = crate::search::results(&self.st, self.st.draft(f));
                 self.st.pick(0);
                 self.switch_cursor = Some(self.pointer());
-                self.later(Tick::Files, 120);
+                self.later(Tick::Files, 30);
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),
@@ -979,7 +979,13 @@ impl App {
                         self.dirty |= topic::VIEW;
                     }
                     _ if own => self.close_settings(),
-                    _ => self.close(true),
+                    _ => match self.panel() {
+                        Some(What::Welcome(n)) => {
+                            let act = crate::views::welcome::leave(*n, self.st.setup);
+                            self.act(act, self.keyboard());
+                        }
+                        _ => self.close(true),
+                    },
                 }
                 return;
             }
@@ -1005,7 +1011,7 @@ impl App {
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
                 } else if let Some(What::Welcome(n)) = self.panel() {
-                    let next = if *n < 2 { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
+                    let next = crate::views::welcome::next(*n, self.st.setup);
                     self.act(next, self.keyboard());
                 }
                 return;

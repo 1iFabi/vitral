@@ -113,7 +113,8 @@ impl Thumbs {
         unsafe {
             let plain = DwmRegisterThumbnail(win, source).ok()?;
             let size = DwmQueryThumbnailSourceSize(plain).unwrap_or_default();
-            if size.cx <= 0 || size.cy <= 0 {
+            // One that started minimised has never been drawn: all there is of it is a stump of a title bar.
+            if size.cx <= 0 || size.cy <= 60 {
                 let _ = DwmUnregisterThumbnail(plain);
                 return None;
             }

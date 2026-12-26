@@ -537,6 +537,8 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
             }
         }
         ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
+        // The last picture Windows has of it goes over the icon.
+        ui.out.thumbs.push((w.hwnd, shot));
     }
 }
 

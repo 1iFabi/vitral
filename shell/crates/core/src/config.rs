@@ -326,6 +326,8 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
+    /// Read what Orca knows.
+    pub orca: bool,
     pub codex: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
@@ -452,7 +454,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: false, codex: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: false, orca: false, codex: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {

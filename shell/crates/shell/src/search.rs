@@ -84,11 +84,36 @@ pub fn pins_changed(st: &mut State) {
         h.more = more.unwrap_or(std::mem::take(&mut h.more));
     }
 }
-pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
+/// `n`: its place among the files found, which come best first.
+pub fn file_hit((n, f): (usize, &smooth_platform::files::Hit)) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
+    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60 - n as i32);
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
     h
+}
+
+/// How else to ask Arke when it finds nothing: it minds accents, and wants a folder told apart from a name.
+pub fn other_ways(query: &str) -> Vec<String> {
+    let plain: String = query.chars().map(search::fold).collect();
+    let mut v = vec![];
+    if let [a, b] = plain.split_whitespace().collect::<Vec<_>>()[..] {
+        if !plain.contains([':', '\\', '*']) {
+            v = vec![format!(r"{a}\{b}"), format!(r"{b}\{a}")];
+        }
+    }
+    if plain != query.to_lowercase() {
+        v.insert(0, plain);
+    }
+    v
+}
+/// What Arke answered to a search; `None` when it could not look.
+pub fn from_arke(json: &str) -> Option<Vec<smooth_platform::files::Hit>> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let one = |h: &serde_json::Value| {
+        let path = h["path"].as_str()?;
+        Some(smooth_platform::files::Hit { name: path.rsplit('\\').next()?.into(), path: path.into(), folder: h["is_dir"].as_bool()? })
+    };
+    Some(v["hits"].as_array()?.iter().filter_map(one).collect())
 }
 
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
@@ -159,6 +184,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some(u) = search::as_url(q) {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
+    if st.arke.is_some() {
+        v.push(hit(q, &format!("{} Arke", tr("Search with")), IconRef::Glyph(g::FOLDER), tr("File"), Act::Arke(q.into()), 39));
+    }
     let e = st.cfg.search.engine;
     v.push(hit(q, &format!("{} {}", tr("Search with"), e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
     sort(&mut v);
@@ -180,6 +208,30 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn asks_arke_again() {
+        assert_eq!(other_ways("Configuración"), ["configuracion"]);
+        assert_eq!(other_ways("vitral readme"), [r"vitral\readme", r"readme\vitral"]);
+        assert!(other_ways("Notes").is_empty() && other_ways("tesis ext:pdf").is_empty());
+    }
+    #[test]
+    #[ignore = "asks the Arke on this PC"]
+    fn asks_the_real_arke() {
+        let exe = smooth_platform::util::arke().unwrap();
+        for q in ["vitral", "vitral readme", "readme vitral", "configuración", "ext:pdf"] {
+            let at = std::time::Instant::now();
+            let hits = crate::jobs::from_arke(&exe, q, || true).unwrap();
+            println!("{q}: {} in {:?}, first {:?}", hits.len(), at.elapsed(), hits.first().map(|h| &h.name));
+            assert!(!hits.is_empty(), "{q}");
+        }
+    }
+    #[test]
+    fn reads_arke() {
+        let v = from_arke(r#"{"v":1,"hits":[{"path":"C:\\a b\\ñ.txt","is_dir":false,"size":3},{"path":"D:\\x","is_dir":true,"size":null},{"odd":1}],"more":true,"total":9}"#).unwrap();
+        assert_eq!(v.iter().map(|h| (h.name.as_str(), h.path.as_str(), h.folder)).collect::<Vec<_>>(), [("ñ.txt", r"C:\a b\ñ.txt", false), ("x", r"D:\x", true)]);
+        assert!(from_arke(r#"{"v":1,"error":{"code":"unavailable","message":"no"}}"#).is_none());
+        assert!(from_arke("").is_none());
+    }
     fn state() -> State {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
         let mut st = State::new(Default::default(), look);
@@ -252,7 +304,7 @@ mod tests {
     fn refresh_drops_uninstalled_apps_and_keeps_files() {
         let mut st = state();
         let mut prev = results(&st, "notep");
-        prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
+        prev.push(file_hit((0, &smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false })));
         st.apps.retain(|a| a.id != "notepad");
         let after = refresh(&st, "notep", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));

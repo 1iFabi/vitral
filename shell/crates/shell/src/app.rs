@@ -152,6 +152,10 @@ pub struct Services {
 pub struct Run {
     /// Beside the Windows taskbar: no keys taken, nothing hidden.
     pub trial: bool,
+    /// Opened to be installed.
+    pub setup: bool,
+    /// Just installed: show what to try.
+    pub guide: bool,
     /// Never take the keyboard; for automatic checks.
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
@@ -279,7 +283,10 @@ impl App {
         st.heard = store::load(&file("heard.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
-        st.autostart = crate::install::autostart();
+        // Proposed to somebody who is new: otherwise it would be gone after the next restart. The installer asks.
+        st.autostart = crate::install::autostart() || run.setup && !crate::install::is_there();
+        st.setup = run.setup;
+        st.arke = util::arke();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -377,9 +384,12 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
-        if !a.st.cfg.general.welcomed && !run.hands_off {
+        if run.setup || !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
+        } else if run.guide && !run.hands_off {
+            a.open(What::Welcome(crate::views::welcome::GUIDE), None, None);
         }
+        os::files::keep(a.st.cfg.search.files && !run.setup && a.st.arke.is_none());
         Ok(a)
     }
 
@@ -683,7 +693,7 @@ impl App {
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
+                    jobs::files(&self.link, q, self.st.arke.clone());
                 }
             }
             Tick::Towns => {
@@ -1133,7 +1143,7 @@ impl App {
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
+                    st.results.extend(v.iter().enumerate().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
                     st.pick(st.selected);
                     self.dirty |= topic::SEARCH;
@@ -1932,7 +1942,9 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Spotify, &c.feeds.spotify)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
-                self.st.autostart = crate::install::autostart();
+                if !self.st.setup {
+                    self.st.autostart = crate::install::autostart();
+                }
                 self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
@@ -1951,8 +1963,13 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
-        if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
+        if matches!(p.what, What::Welcome(_)) {
             self.set(|c| c.general.welcomed = true);
+            self.st.icons.borrow_mut().retain(|k, _| !k.starts_with(crate::icons::SHOW));
+        }
+        if self.st.setup {
+            // Just trying it: then the files can be found too.
+            os::files::keep(self.st.cfg.search.files && self.st.arke.is_none());
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
@@ -2342,6 +2359,9 @@ impl App {
         if was.widgets != now.widgets {
             self.sing();
         }
+        if was.search.files != now.search.files {
+            os::files::keep(now.search.files && self.st.arke.is_none());
+        }
         if was.weather.town != now.weather.town {
             self.st.weather = None;
             self.st.towns.clear();
@@ -2377,6 +2397,9 @@ impl App {
     }
 
     pub fn save(&mut self) {
+        if self.st.setup {
+            return;
+        }
         let u = std::mem::take(&mut self.unsaved);
         let st = &self.st;
         let mut ok = true;

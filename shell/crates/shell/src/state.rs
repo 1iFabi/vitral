@@ -308,6 +308,8 @@ pub enum Act {
     Desk(os::desktop::Cmd),
     Terminal,
     Reveal(String),
+    /// Look for this in Arke.
+    Arke(String),
     Copy(String),
     Town(Town),
     Set(Change),
@@ -318,6 +320,8 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
+    /// End this copy and install it with what was chosen.
+    Install,
     RestartExplorer,
     /// Everything out of the way, or back.
     Desktop,
@@ -551,6 +555,10 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// The program that opens folders is Arke, which can search too.
+    pub arke: Option<String>,
+    /// Not installed yet: the welcome is where that happens, and nothing is written down before.
+    pub setup: bool,
 }
 
 impl State {
@@ -648,6 +656,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            arke: None,
+            setup: false,
         }
     }
     pub fn today(&self) -> Date {

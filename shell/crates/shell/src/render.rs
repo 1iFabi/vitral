@@ -154,6 +154,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.results = crate::search::results(st, "no");
             What::Start
         }
+        "found" | "found-none" => {
+            let word = tr("garden");
+            let names = [format!("{word}.pdf"), format!("{word} 2026.docx"), word.into(), format!("{word}.png")];
+            let hits: Vec<_> = names.iter().map(|n| os::files::Hit { name: n.clone(), path: format!(r"C:\Users\Ada\Documents\{n}"), folder: !n.contains('.') }).collect();
+            st.drafts.insert(Field::Search, TextBox::new(word));
+            st.field = Some(Field::Search);
+            st.results = if name == "found" { hits.iter().enumerate().map(crate::search::file_hit).collect() } else { crate::search::results(&st, word) };
+            What::Start
+        }
         "code" => What::Code,
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
@@ -196,6 +205,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "switcher" => What::Switcher,
+        "switcher-find" => {
+            st.drafts.insert(Field::Filter, TextBox::new("notes"));
+            for w in &mut st.wins {
+                match w.hwnd {
+                    41 => w.title = "~/notes".into(),
+                    61 => w.title = "Field notes".into(),
+                    _ => {}
+                }
+            }
+            st.switch = vec![61, 41];
+            st.selected = 0;
+            What::Switcher
+        }
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
@@ -266,11 +288,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
-        "welcome0" => What::Welcome(0),
-        "welcome1" => What::Welcome(1),
-        "welcome2" => What::Welcome(2),
+        _ if name.starts_with("setup") || name.starts_with("welcome") => {
+            st.setup = name.starts_with("setup");
+            What::Welcome(name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().ok()?)
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("island", i)) => What::Island(island(i)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
@@ -726,7 +750,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
         plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
     ];
-    st.found = crate::jobs::Found { t3: Some(2), own: vec![] };
+    st.found = crate::jobs::Found { t3: Some(2), orca: Some(2), own: vec![] };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {

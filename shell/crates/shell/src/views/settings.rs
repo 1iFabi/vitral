@@ -352,7 +352,7 @@ fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            l.toggle(tr("Find files"), tr("By name, on all disks inside this PC; knows new ones within seconds"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
@@ -414,13 +414,17 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Ai => {
             l.section(tr("Where the numbers come from"));
-            match st.found.t3 {
-                Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["cuenta con límites", "cuentas con límites"]));
-                    l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
-                }
-                None => {
-                    l.row("T3 Code", tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
+            let programs: [(&str, Option<usize>, bool, fn(&mut Config)); 2] =
+                [("Orca", st.found.orca, cfg.ai.orca, |c| c.ai.orca ^= true), ("T3 Code", st.found.t3, cfg.ai.t3, |c| c.ai.t3 ^= true)];
+            for (name, found, on, change) in programs {
+                match found {
+                    Some(n) => {
+                        let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["cuenta con límites", "cuentas con límites"]));
+                        l.toggle(name, &sub, on, change)
+                    }
+                    None => {
+                        l.row(name, tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
+                    }
                 }
             }
             if st.claude_ready {
@@ -531,6 +535,7 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.button(tr("Tour of Vitral"), tr("The questions of the installer and what you can do, with pictures"), tr("Open"), Act::Open(What::Welcome(0)));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
@@ -541,10 +546,14 @@ fn rows(l: &mut List, p: Page) {
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
 fn accent(l: &mut List) {
-    let st = l.ui.st;
+    if let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) {
+        swatches(l.ui, q);
+    }
+}
+/// The colours to choose from, against the right end of `q`.
+pub fn swatches(ui: &mut Ui, q: Rect) {
+    let (st, c) = (ui.st, ui.c);
     let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
-    let c = l.ui.c;
     let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
@@ -557,12 +566,12 @@ fn accent(l: &mut List) {
         };
         let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
         let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
+        ui.p.circle(r.cx(), r.cy(), 10.0, col);
         if !letter.is_empty() {
-            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+            ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
         }
         if *hex == cur {
-            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+            ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
         let v = hex.to_string();
         let name = match *hex {
@@ -570,7 +579,7 @@ fn accent(l: &mut List) {
             "windows" => tr("As in Windows"),
             _ => hex,
         };
-        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+        ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
     }
 }
 

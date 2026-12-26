@@ -220,6 +220,46 @@ pub fn t3(json: &str) -> Option<Plan> {
     })
 }
 
+/// The file in which Orca keeps how the limits of its accounts went: `host|service|account|window`, each
+/// with its readings as `[when, per cent, reset]`. `None` when it is written in a way this does not know.
+pub fn orca(json: &str, now: i64) -> Option<Vec<Plan>> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    if v.get("version")?.as_u64() != Some(1) {
+        return None;
+    }
+    let mut all: Vec<Plan> = vec![];
+    for (key, s) in v.get("series")?.as_object()? {
+        let [_, service, account, window] = key.splitn(4, '|').collect::<Vec<_>>()[..] else { continue };
+        let Some(last) = s.get("points").and_then(Value::as_array).and_then(|p| p.last()) else { continue };
+        let (Some(seen), Some(used)) = (last.get(0).and_then(moment), last.get(1).and_then(Value::as_f64)) else { continue };
+        let length = length(num(s, &["windowMinutes"]));
+        // A reset further away than the window is long cannot be right.
+        let resets_at = last.get(2).and_then(moment).filter(|r| length == 0 || r - seen <= length + 3600).unwrap_or(0);
+        let label = if ["session", "weekly", "monthly"].contains(&window) { String::new() } else { window.into() };
+        let id = format!("orca:{service}:{account}");
+        let i = all.iter().position(|p| p.id == id).unwrap_or_else(|| {
+            let name = crate::i18n::capital(service);
+            all.push(Plan { id, maker: name.clone(), name, ..Default::default() });
+            all.len() - 1
+        });
+        all[i].seen = all[i].seen.max(seen);
+        all[i].windows.push(Window { label, used: used as f32, resets_at, length });
+    }
+    // Accounts nobody has used for longer than a week are likely gone.
+    all.retain(|p| p.seen > now - 8 * DAY);
+    all.sort_by_key(|p| std::cmp::Reverse(p.seen));
+    let mut makers: Vec<String> = vec![];
+    for p in &mut all {
+        makers.push(p.maker.clone());
+        match makers.iter().filter(|m| **m == p.maker).count() {
+            // The one in use is the same account the other readers know under this name.
+            1 => p.id = p.maker.to_lowercase(),
+            n => p.name = format!("{} {n}", p.maker),
+        }
+    }
+    Some(all)
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
@@ -270,6 +310,30 @@ mod tests {
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},
         {"id":"t","kind":"monthly","label":"Overall","usedPercent":66.6,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640}],"resetCredits":{"availableCount":2}}}"#;
+    #[test]
+    fn reads_orca() {
+        let now = 100 * DAY;
+        let json = format!(
+            r#"{{"version":1,"series":{{
+            "local|claude|a1|session":{{"windowMinutes":300,"points":[[1,7,2],[{now},21,{}]]}},
+            "local|claude|a1|weekly":{{"windowMinutes":10080,"points":[[{},67,{}]]}},
+            "local|claude|b2|session":{{"windowMinutes":300,"points":[[{},4,{}]]}},
+            "local|copilot|default|Chat":{{"windowMinutes":43200,"points":[[5,0,6]]}},
+            "odd":{{}},"local|codex|x|session":{{"points":[]}}}}}}"#,
+            now + 600,
+            now - 60,
+            now + DAY,
+            now - DAY,
+            now + 20 * DAY
+        );
+        let all = orca(&json, now).unwrap();
+        assert_eq!(all.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.seen)).collect::<Vec<_>>(), [("claude", "Claude", now), ("orca:claude:b2", "Claude 2", now - DAY)]);
+        assert_eq!(all[0].windows, [win(21.0, now + 600, 18000), win(67.0, now + DAY, 7 * DAY)]);
+        assert_eq!(all[1].windows, [win(4.0, 0, 18000)]);
+        for bad in ["", "[]", r#"{"version":2,"series":{}}"#, r#"{"version":1}"#] {
+            assert_eq!(orca(bad, now), None, "{bad}");
+        }
+    }
     #[test]
     fn reads_t3_code() {
         let p = t3(T3).unwrap();

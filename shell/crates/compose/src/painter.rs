@@ -514,6 +514,10 @@ impl<'a> Painter<'a> {
     }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+        self.image_in(b, a, a, radius, opacity);
+    }
+    /// The same, with the corners of `outer`, for a picture that reaches the edge of it. Clip to `a` first.
+    pub fn image_in(&self, b: &Bitmap, a: Rect, outer: Rect, radius: f32, opacity: f32) {
         if !self.sees(a) {
             return;
         }
@@ -525,7 +529,7 @@ impl<'a> Painter<'a> {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
             let bp = D2D1_BRUSH_PROPERTIES { opacity, transform: m };
             if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&bp)) {
-                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: radius, radiusY: radius }, &br);
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(outer), radiusX: radius, radiusY: radius }, &br);
             }
         }
     }

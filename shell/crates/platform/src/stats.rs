@@ -276,6 +276,17 @@ pub(crate) fn fixed() -> Vec<char> {
     let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
     letters.filter(|l| unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) == FIXED }).collect()
 }
+/// Whether it can be pulled out. Whoever keeps a file or folder open there stands in the way of that.
+pub(crate) fn usb(letter: char) -> bool {
+    let ask = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceProperty, QueryType: PropertyStandardQuery, ..Default::default() };
+    let (mut out, mut n) = (STORAGE_DEVICE_DESCRIPTOR::default(), 0);
+    unsafe {
+        let Ok(h) = CreateFileW(&HSTRING::from(format!(r"\\.\{letter}:")), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None) else { return false };
+        let done = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, Some(&ask as *const _ as _), size_of_val(&ask) as u32, Some(&mut out as *mut _ as _), size_of_val(&out) as u32, Some(&mut n), None);
+        let _ = CloseHandle(h);
+        done.is_ok() && out.BusType == BusTypeUsb
+    }
+}
 pub fn disks() -> Vec<Disk> {
     fixed()
         .into_iter()

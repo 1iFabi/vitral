@@ -12,8 +12,77 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// Pictures that came inside the program, for the first pages.
+pub const SHOW: &str = "show:";
+
+/// Pictures of what the installer offers, by name.
+const SHOWN: &[(&str, &[u8])] = &[
+    ("ai", include_bytes!("../res/show/ai.jpg")),
+    ("alttab", include_bytes!("../res/show/alttab.jpg")),
+    ("app-en", include_bytes!("../res/show/app-en.jpg")),
+    ("app-es", include_bytes!("../res/show/app-es.jpg")),
+    ("auto", include_bytes!("../res/show/auto.jpg")),
+    ("clips-en", include_bytes!("../res/show/clips-en.jpg")),
+    ("clips-es", include_bytes!("../res/show/clips-es.jpg")),
+    ("clock", include_bytes!("../res/show/clock.jpg")),
+    ("cover", include_bytes!("../res/show/cover.jpg")),
+    ("cpu", include_bytes!("../res/show/cpu.jpg")),
+    ("dark", include_bytes!("../res/show/dark.jpg")),
+    ("disk", include_bytes!("../res/show/disk.jpg")),
+    ("files-en", include_bytes!("../res/show/files-en.jpg")),
+    ("files-es", include_bytes!("../res/show/files-es.jpg")),
+    ("files-none-en", include_bytes!("../res/show/files-none-en.jpg")),
+    ("files-none-es", include_bytes!("../res/show/files-none-es.jpg")),
+    ("github", include_bytes!("../res/show/github.jpg")),
+    ("glass-liquid", include_bytes!("../res/show/glass-liquid.jpg")),
+    ("glass-live", include_bytes!("../res/show/glass-live.jpg")),
+    ("glass-solid", include_bytes!("../res/show/glass-solid.jpg")),
+    ("glass-wallpaper", include_bytes!("../res/show/glass-wallpaper.jpg")),
+    ("home-en", include_bytes!("../res/show/home-en.jpg")),
+    ("home-es", include_bytes!("../res/show/home-es.jpg")),
+    ("light", include_bytes!("../res/show/light.jpg")),
+    ("memory", include_bytes!("../res/show/memory.jpg")),
+    ("menu-en", include_bytes!("../res/show/menu-en.jpg")),
+    ("menu-es", include_bytes!("../res/show/menu-es.jpg")),
+    ("messages", include_bytes!("../res/show/messages.jpg")),
+    ("network", include_bytes!("../res/show/network.jpg")),
+    ("preview", include_bytes!("../res/show/preview.jpg")),
+    ("quick-en", include_bytes!("../res/show/quick-en.jpg")),
+    ("quick-es", include_bytes!("../res/show/quick-es.jpg")),
+    ("screentime", include_bytes!("../res/show/screentime.jpg")),
+    ("song-none", include_bytes!("../res/show/song-none.jpg")),
+    ("song", include_bytes!("../res/show/song.jpg")),
+    ("start-en", include_bytes!("../res/show/start-en.jpg")),
+    ("start-es", include_bytes!("../res/show/start-es.jpg")),
+    ("taskbar", include_bytes!("../res/show/taskbar.jpg")),
+    ("user", include_bytes!("../res/show/user.jpg")),
+    ("volume", include_bytes!("../res/show/volume.jpg")),
+    ("wallpaper", include_bytes!("../res/show/wallpaper.jpg")),
+    ("win-alttab-en", include_bytes!("../res/show/win-alttab-en.jpg")),
+    ("win-alttab-es", include_bytes!("../res/show/win-alttab-es.jpg")),
+    ("win-clips-en", include_bytes!("../res/show/win-clips-en.jpg")),
+    ("win-clips-es", include_bytes!("../res/show/win-clips-es.jpg")),
+    ("win-menu-en", include_bytes!("../res/show/win-menu-en.jpg")),
+    ("win-menu-es", include_bytes!("../res/show/win-menu-es.jpg")),
+    ("win-messages-en", include_bytes!("../res/show/win-messages-en.jpg")),
+    ("win-messages-es", include_bytes!("../res/show/win-messages-es.jpg")),
+    ("win-start-en", include_bytes!("../res/show/win-start-en.jpg")),
+    ("win-start-es", include_bytes!("../res/show/win-start-es.jpg")),
+    ("win-taskbar-en", include_bytes!("../res/show/win-taskbar-en.jpg")),
+    ("win-taskbar-es", include_bytes!("../res/show/win-taskbar-es.jpg")),
+    ("win-volume-en", include_bytes!("../res/show/win-volume-en.jpg")),
+    ("win-volume-es", include_bytes!("../res/show/win-volume-es.jpg")),
+];
+
+/// Whether there is such a picture in the program.
+pub fn comes_with(pic: &str) -> bool {
+    SHOWN.iter().any(|s| s.0 == pic)
+}
 /// Slow; runs on a worker thread.
 pub fn load(key: &str) -> Option<Pixels> {
+    if let Some(p) = key.strip_prefix(SHOW) {
+        return image::decode(SHOWN.iter().find(|s| s.0 == p)?.1, 1400).ok();
+    }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }

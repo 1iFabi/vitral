@@ -12,12 +12,15 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
@@ -282,23 +285,35 @@ pub fn wallpapers(link: &Link) {
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
+/// Asks Arke when it is there, which knows all names already. `None` when it does not answer.
+fn asked(arke: &str, query: &str) -> Option<Vec<os::files::Hit>> {
+    let ask = serde_json::json!({ "v": 1, "cmd": "search", "query": query, "limit": 8 }).to_string();
+    let out = Command::new(arke).args(["--api", &ask]).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
+    crate::search::from_arke(&String::from_utf8_lossy(&out.stdout))
+}
+/// What it finds, asked in more than one way if need be and as long as somebody still wants to know.
+pub fn from_arke(arke: &str, query: &str, wanted: impl Fn() -> bool) -> Option<Vec<os::files::Hit>> {
+    let mut hits = asked(arke, query)?;
+    for other in crate::search::other_ways(query) {
+        if !hits.is_empty() || !wanted() {
+            break;
+        }
+        hits = asked(arke, &other)?;
+    }
+    Some(hits)
+}
+pub fn files(link: &Link, query: String, arke: Option<String>) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
-        const MAX: usize = 8;
-        // Something else may be typed in the meantime.
-        let current = || QUERY.load(SeqCst) == turn;
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
-            link.send(Msg::Files(query.clone(), hits.clone()));
-        }
-        if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
-            if !more.is_empty() && current() {
-                hits.extend(more);
-                link.send(Msg::Files(query, hits));
-            }
+        let hits = arke.and_then(|a| from_arke(&a, &query, || QUERY.load(SeqCst) == turn)).unwrap_or_else(|| {
+            // Closed, or its search is switched off: from now on Vitral looks by itself.
+            os::files::keep(true);
+            os::files::search(&query, 8)
+        });
+        // Something else may have been typed in the meantime.
+        if QUERY.load(SeqCst) == turn {
+            link.send(Msg::Files(query, hits));
         }
     });
 }
@@ -384,10 +399,17 @@ fn age(p: &std::path::Path) -> Option<i64> {
 pub struct Found {
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// The same for Orca.
+    pub orca: Option<usize>,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
 
+/// The accounts in Orca, from the file it keeps on this PC.
+fn orca() -> Option<Vec<Plan>> {
+    let f = PathBuf::from(std::env::var_os("APPDATA")?).join(r"orca\orca-usage-readings.json");
+    usage::orca(&std::fs::read_to_string(f).ok()?, os::util::now())
+}
 /// Where T3 Code keeps the state of its providers, one file for each.
 fn t3_files() -> Option<Vec<PathBuf>> {
     let dir = std::fs::read_dir(os::agents::root()?.join("caches")).ok()?;
@@ -416,9 +438,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let orca = orca();
+        let mut found = Found { t3: files.map(|_| t3.len()), orca: orca.as_ref().map(Vec::len), own: vec![] };
         if cfg.t3 {
             all.extend(t3);
+        }
+        if cfg.orca {
+            all.extend(orca.into_iter().flatten());
         }
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {

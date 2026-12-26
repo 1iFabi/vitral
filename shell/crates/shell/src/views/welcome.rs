@@ -1,84 +1,559 @@
-//! The first run: three short questions and nothing else.
+//! The first run, for somebody who knows nothing of computers: one question a page, a summary, and what to try. Of a downloaded file, this is the installer.
+use crate::icons::SHOW;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::Theme;
-use smooth_core::i18n::tr;
+use smooth_compose::{Align, TextStyle};
+use smooth_core::color::Color;
+use smooth_core::config::{Config, Glass, Island, MotionStyle, Size, Theme};
+use smooth_core::i18n::{spanish, tr};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const SIZE: (f32, f32) = (520.0, 400.0);
+pub const SIZE: (f32, f32) = (900.0, 610.0);
+
+/// The page that sums it up and has the button that ends it.
+pub const LAST: u8 = 16;
+/// What one can do with it, once it is there.
+pub const GUIDE: u8 = LAST + 1;
+/// The pages with one question and two pictures.
+const ASKED: std::ops::Range<u8> = 5..14;
+
+/// Where the words end and the things to look at begin.
+const SPLIT: f32 = 427.0;
+const CORNER: f32 = 28.0;
 
 pub fn draw(ui: &mut Ui, step: u8) {
+    page(ui, step);
+    let a = ui.p.area();
+    let r = rect(a.right() - 48.0, a.y + 14.0, 34.0, 34.0);
+    // It can lie on a picture.
+    ui.p.circle(r.cx(), r.cy(), 15.0, Color::BLACK.alpha(0.42));
+    ui.p.icon(g::CLOSE, r, 12.0, Color::WHITE);
+    ui.spot(r, tr("Close"), 17.0, leave(step, ui.st.setup));
+}
+fn go(n: u8) -> Act {
+    Act::Open(What::Welcome(n))
+}
+fn page(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(34.0, 30.0);
-    let mut foot = a.cut_bottom(40.0);
-    for i in 0..3u8 {
-        let on = i == step;
-        ui.p.fill(rect(foot.x + i as f32 * 14.0 + if i > step { 14.0 } else { 0.0 }, foot.cy() - 3.5, if on { 21.0 } else { 7.0 }, 7.0), 3.5, if on { c.accent } else { c.track });
+    let all = ui.p.area();
+    if step == 0 {
+        shown(ui, "cover", all, 1.0);
+        // The picture is dark whatever the theme.
+        ui.p.fill_gradient(all, CORNER, &[(0.0, Color::BLACK.alpha(0.45)), (0.55, Color::BLACK.alpha(0.0))], true);
+        ui.c.text = Color::WHITE;
+        let mut a = rect(all.x + 52.0, all.y + 188.0, 420.0, 260.0);
+        mark(ui, a.cut_top(84.0).cut_left(84.0));
+        a.cut_top(26.0);
+        let r = a.cut_top(66.0);
+        let w = ui.p.measure("Vitral ", 54.0, 700);
+        ui.text("Vitral ", r, 54.0, 700, Color::WHITE);
+        ui.text("Shell", rect(r.x + w, r.y, r.w - w, r.h), 54.0, 300, Color::WHITE);
+        a.cut_top(30.0);
+        ui.button(rect(a.x, a.y, 150.0, 44.0), None, tr("Let’s begin"), Kind::Primary, next(step, st.setup));
+        return;
     }
-    let next = foot.cut_right(140.0);
+    // Where the glass is chosen it is seen as it is; elsewhere it is calmer, to read on.
+    if step != 3 {
+        ui.p.fill(all, CORNER, c.solid.alpha(0.6));
+    }
+    let mut right = all;
+    let mut a = right.cut_left(SPLIT);
+    a.cut_left(40.0);
+    a.cut_right(28.0);
+    a.cut_top(36.0);
+    a.cut_bottom(36.0);
+    let mut foot = a.cut_bottom(42.0);
+    a.cut_bottom(14.0);
+    if (2..LAST).contains(&step) {
+        ui.text(&format!("{} {} {}", step - 1, tr("of"), LAST - 2), a.cut_top(20.0), 13.0, 600, c.dim);
+        a.cut_top(16.0);
+        ui.button(foot.cut_left(132.0), None, tr("Continue"), Kind::Primary, next(step, st.setup));
+        ui.button(foot.cut_left(84.0).inset(4.0, 0.0), None, tr("Back"), Kind::Quiet, go(step - 1));
+        ui.button(foot, None, tr("Go to the summary"), Kind::Quiet, go(LAST));
+    }
     match step {
-        0 => {
-            mark(ui, rect(a.x, a.y, 44.0, 44.0));
-            a.cut_top(62.0);
-            ui.text(&format!("{} {}", tr("This is"), smooth_core::APP), a.cut_top(36.0), 26.0, 600, c.text);
-            a.cut_top(6.0);
-            let h = ui.para(tr("A floating bar instead of the taskbar, and one pill in the middle that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim);
-            a.cut_top(h + 20.0);
-            for (gl, t) in [
-                (g::KEYBOARD, tr("The Windows key opens Start and search")),
-                (g::SHIELD, tr("No account, no tracking, everything stays on this PC")),
-                (g::RESTART, tr("Quit at any time and your taskbar comes back")),
-            ] {
-                let mut r = a.cut_top(30.0);
-                ui.p.icon(gl, r.cut_left(20.0), 15.0, c.accent);
-                r.cut_left(12.0);
-                ui.text(t, r, 13.5, 400, c.text);
-            }
-            ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(1)));
-        }
         1 => {
-            head(ui, &mut a, tr("How should it look?"), tr("You can change all of this later in settings."));
-            ui.text(tr("Theme"), a.cut_top(26.0), 12.5, 600, c.dim);
+            title(ui, &mut a, tr("A new face for your Windows"));
+            say(ui, &mut a, tr("Vitral changes how Windows looks and is used: the bar with your apps, the search, the messages, the volume. Your files and programs are not touched."), c.text);
+            let had = if st.setup { crate::install::is_there() } else { st.cfg.general.welcomed };
+            say(ui, &mut a, if had { tr("You have it already: your settings are kept.") } else { tr("You choose what changes, and nothing is installed until you say so at the end.") }, c.dim);
+            say(ui, &mut a, tr("You can go back: quit Vitral and your usual taskbar returns."), c.dim);
+            let hurry = a.cut_bottom(66.0);
+            ui.text(tr("In a hurry?"), rect(hurry.x, hurry.y, hurry.w, 20.0), 14.0, 600, c.text);
+            ui.para(tr("Everything is already chosen, and you can change it in the summary."), rect(hurry.x, hurry.y + 20.0, hurry.w, 40.0), 13.0, c.dim);
+            ui.button(foot.cut_left(140.0), None, tr("Step by step"), Kind::Primary, next(step, st.setup));
+            foot.cut_left(10.0);
+            ui.button(foot.cut_left(164.0), None, tr("Go to the summary"), Kind::Normal, go(LAST));
+            fast(ui, right);
+        }
+        2 => {
+            title(ui, &mut a, tr("How should it look?"));
+            say(ui, &mut a, tr("Only the colours change. Choose the one that is easiest for you to read; it can be changed later."), c.text);
+            let mut q = a.cut_bottom(96.0);
+            ui.text(tr("Colour of the details"), q.cut_top(22.0), 14.0, 600, c.text);
+            let mut line = q.cut_top(36.0);
+            super::settings::swatches(ui, line.cut_left(309.0));
+            ui.text(tr("With A, Vitral takes it from your wallpaper."), q.cut_top(20.0), 13.0, 400, c.dim);
             let t = st.cfg.look.theme;
-            let set = |t: Theme| Act::Set(Rc::new(move |c| c.look.theme = t));
-            ui.segments(
-                a.cut_top(42.0),
-                &[(tr("Dark").into(), t == Theme::Dark, set(Theme::Dark)), (tr("Light").into(), t == Theme::Light, set(Theme::Light)), (tr("Like Windows").into(), t == Theme::Auto, set(Theme::Auto))],
-            );
-            ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
-            ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
+            let set = |t: Theme| set(move |c| c.look.theme = t);
+            let all = vec![
+                Tile("dark", tr("Dark"), tr("Easier on the eyes at night."), t == Theme::Dark, set(Theme::Dark)),
+                Tile("light", tr("Light"), tr("Clear glass and dark letters."), t == Theme::Light, set(Theme::Light)),
+                Tile("auto", tr("Like Windows"), tr("Changes when Windows does."), t == Theme::Auto, set(Theme::Auto)),
+            ];
+            rows(ui, right, 1.42, true, all);
+        }
+        3 => {
+            title(ui, &mut a, tr("What should the glass be like?"));
+            say(ui, &mut a, tr("It is what the bar and every window of Vitral are made of. This very window changes as you choose."), c.text);
+            say(ui, &mut a, tr("Live and Wallpaper look the same while there is only the wallpaper behind. The difference shows when Vitral is over a window, as in the pictures."), c.dim);
+            say(ui, &mut a, tr("If your PC is old or runs on battery, Wallpaper or Solid suit it best."), c.dim);
+            let now = st.cfg.look.glass;
+            let all = [
+                ("glass-liquid", tr("Liquid"), tr("Thick glass: things bend at the edges. The prettiest, and the most work for the PC."), Glass::Liquid),
+                ("glass-live", tr("Live"), tr("Steamed-up glass: what is behind shows blurred, even while it moves."), Glass::Live),
+                ("glass-wallpaper", tr("Wallpaper"), tr("Always your wallpaper, blurred, even over a window. Less work for the PC."), Glass::Wallpaper),
+                ("glass-solid", tr("Solid"), tr("One plain colour. The easiest to read and the least work."), Glass::Solid),
+            ];
+            rows(ui, right, 1.62, true, all.into_iter().map(|(pic, name, what, g)| Tile(pic, name, what, now == g, set(move |c| c.look.glass = g))).collect());
+        }
+        4 => {
+            title(ui, &mut a, tr("What is comfortable for you?"));
+            say(ui, &mut a, tr("It changes at once, so try them."), c.text);
+            let mut q = right;
+            ui.p.fill(rect(q.x, q.y, 1.0, q.h), 0.0, c.line);
+            q.cut_left(32.0);
+            q.cut_right(32.0);
+            q.cut_top(40.0);
+            ui.text(tr("Size of the letters and buttons of Vitral"), q.cut_top(28.0), 13.0, 600, c.dim);
+            let size = st.cfg.general.size;
+            let room = ui.ctx.h * size.factor();
+            for (s, name) in [(Size::Small, tr("Small")), (Size::Normal, tr("Normal")), (Size::Large, tr("Large")), (Size::Larger, tr("Larger"))] {
+                // One in which this window does not fit could not be undone here.
+                if s != size && room / s.factor() < SIZE.1 + 24.0 {
+                    continue;
+                }
+                let r = q.cut_top(66.0);
+                option(ui, r, name, "", s == size, set(move |c| c.general.size = s));
+                ui.right("Aa", r, 30.0 * s.factor() / size.factor(), 600, if s == size { c.text } else { c.dim });
+            }
+            q.cut_top(30.0);
+            ui.text(tr("How things move"), q.cut_top(28.0), 13.0, 600, c.dim);
+            let style = st.cfg.look.style;
+            for (s, name, what) in [
+                (MotionStyle::Springy, tr("Springy"), tr("Things open with a small bounce. Livelier.")),
+                (MotionStyle::Calm, tr("Calm"), tr("Things open softly, without bouncing.")),
+            ] {
+                option(ui, q.cut_top(72.0), name, what, s == style, set(move |c| c.look.style = s));
+            }
+        }
+        14 => {
+            title(ui, &mut a, tr("What do you want to see on the bar?"));
+            say(ui, &mut a, tr("The islands are small capsules on the bar above, each with one fact. Press the ones you want, or none."), c.text);
+            let cfg = &st.cfg;
+            let all = islands().map(|i| {
+                let on = cfg.bar.order.contains(&i);
+                let (pic, what) = island(i);
+                Tile(pic, super::settings::island_name(i), what, on, set(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) }))
+            });
+            rows(ui, right, 1.88, false, all.collect());
+        }
+        15 => {
+            title(ui, &mut a, tr("Two last questions"));
+            say(ui, &mut a, tr("Press the ones you want."), c.text);
+            let updates = st.cfg.general.updates;
+            ui.p.fill(rect(right.x, right.y, 1.0, right.h), 0.0, c.line);
+            let all = [
+                (tr("Open Vitral when the PC turns on"), tr("With this, Vitral is there every time you turn the PC on. Without it, you see the usual Windows until you open Vitral yourself."), st.autostart, Act::Autostart(!st.autostart)),
+                (tr("Tell me when there is a new Vitral"), tr("Asks GitHub, the page where Vitral is published, a few times a day and shows a notice. Nothing is installed by itself."), updates, set(|c| c.general.updates ^= true)),
+            ];
+            for (i, (name, what, on, act)) in all.into_iter().enumerate() {
+                let half = rect(right.x, right.y + i as f32 * right.h / 2.0, right.w, right.h / 2.0);
+                if i > 0 {
+                    ui.p.fill(rect(half.x, half.y, half.w, 1.0), 0.0, c.line);
+                }
+                let mut q = half.inset(32.0, 0.0).center(half.w - 64.0, 118.0);
+                let mut t = q.cut_top(30.0);
+                tick(ui, t.x + 11.0, t.cy(), 11.0, on);
+                t.cut_left(34.0);
+                ui.text(name, t, 18.0, 600, c.text);
+                q.cut_top(6.0);
+                q.cut_left(34.0);
+                ui.para(what, q, 14.0, c.dim);
+                ui.spot(half.inset(8.0, 8.0), name, 20.0, act).role = Role::Toggle(on);
+            }
+        }
+        LAST => {
+            title(ui, &mut a, tr("This is how it will be"));
+            say(ui, &mut a, tr("Press a line to read about it or change it."), c.text);
+            say(ui, &mut a, tr("All of this can be changed later: right-click the wallpaper or the bar and choose the settings of Vitral."), c.dim);
+            let mut more = a.cut_bottom(42.0);
+            ui.button(foot.cut_left(132.0), None, if st.setup { tr("Install") } else { tr("Done") }, Kind::Primary, next(step, st.setup));
+            if st.setup {
+                foot.cut_left(8.0);
+                ui.button(foot.cut_left(176.0), None, tr("Try without installing"), Kind::Quiet, go(GUIDE));
+            }
+            ui.button(more.cut_left(150.0), None, tr("Back to the start"), Kind::Normal, go(1));
+            more.cut_left(8.0);
+            ui.button(more.cut_left(84.0), None, tr("Back"), Kind::Quiet, go(step - 1));
+            let theme = match st.cfg.look.theme {
+                Theme::Dark => tr("Dark"),
+                Theme::Light => tr("Light"),
+                Theme::Auto => tr("Like Windows"),
+            };
+            let yes = |on: bool| if on { tr("Yes") } else { tr("No") };
+            let glass = match st.cfg.look.glass {
+                Glass::Liquid => tr("Liquid"),
+                Glass::Live => tr("Live"),
+                Glass::Wallpaper => tr("Wallpaper"),
+                Glass::Solid => tr("Solid"),
+            };
+            let mut all = vec![(2, tr("Colours"), theme.to_string(), true), (3, tr("Glass"), glass.to_string(), true)];
+            all.extend(ASKED.filter_map(|n| ask(st, n).map(|q| (n, q.name, if q.replaces { if q.on { "Vitral" } else { "Windows" } } else { yes(q.on) }.to_string(), q.on))));
+            let many = islands().filter(|i| st.cfg.bar.order.contains(i)).count();
+            all.push((14, tr("Islands on the bar"), many.to_string(), many > 0));
+            all.push((15, tr("Open when the PC turns on"), yes(st.autostart).into(), st.autostart));
+            all.push((15, tr("Tell me about new versions"), yes(st.cfg.general.updates).into(), st.cfg.general.updates));
+            ui.p.fill(rect(right.x, right.y, 1.0, right.h), 0.0, c.line);
+            let mut q = right.inset(0.0, 18.0);
+            let h = q.h / all.len() as f32;
+            for (i, (n, name, what, on)) in all.into_iter().enumerate() {
+                let r = q.cut_top(h);
+                let line = rect(r.x + 28.0, r.y, r.w - 88.0, r.h);
+                if i > 0 {
+                    ui.p.fill(rect(line.x, line.y, line.w, 1.0), 0.0, c.line);
+                }
+                ui.text(name, line, 14.0, 400, c.text);
+                ui.right(&what, line, 14.0, 600, if on { c.text } else { c.dim });
+                ui.spot(rect(line.x - 12.0, r.y + 2.0, line.w + 24.0, r.h - 3.0), &format!("{name}: {what}"), 10.0, go(n));
+            }
+        }
+        GUIDE => {
+            title(ui, &mut a, tr("All set. Now try this"));
+            say(ui, &mut a, tr("Nothing here can break anything: press, look and close."), c.text);
+            say(ui, &mut a, tr("To see this again: settings of Vitral, About."), c.dim);
+            ui.button(foot.cut_left(132.0), None, tr("Let’s begin"), Kind::Primary, next(step, st.setup));
+            let all = [
+                ("home", tr("The capsule in the middle"), tr("Press it: your music, a timer, your to-do list, the messages and the calendar.")),
+                ("quick", tr("The icons at the top right"), tr("Press them for Wi-Fi, sound, Bluetooth, the brightness and turning the PC off.")),
+                ("start", tr("The button with four squares"), tr("It opens the search. Try an app, a sum, or “timer 10” to be told in ten minutes.")),
+                ("preview", tr("Rest the pointer on an app below"), tr("You see its windows. If it plays music, you can pause it right there.")),
+                ("app", tr("Right button on almost anything"), tr("On an app: keep it on the bar or close it. On something you do not want: take it off.")),
+                ("cpu", tr("Drag the islands"), tr("Hold one and take it along the bar; it stays where you let it go.")),
+            ];
+            rows(ui, right, 1.75, false, all.into_iter().map(|(pic, name, what)| Tile(pic, name, what, false, Act::None)).collect());
         }
         _ => {
-            head(ui, &mut a, tr("How deep should it go?"), tr("Everything here can be undone with one click."));
-            let g = &st.cfg.general;
-            type Row<'a> = (&'a str, &'a str, bool, Act);
-            let rows: [Row; 3] = [
-                (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
-                (tr("Windows key and Alt+Tab"), tr("Open Start and the window switcher from here"), g.win_key && g.alt_tab, {
-                    let on = !(g.win_key && g.alt_tab);
-                    Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
-                }),
-                (tr("Start with Windows"), tr("Be there right after signing in"), st.autostart, Act::Autostart(!st.autostart)),
-            ];
-            for (t, s, on, act) in rows {
-                let r = a.cut_top(60.0).inset(0.0, 4.0);
-                ui.card(r);
-                let pad = 16.0;
-                let q = r.inset(pad, 0.0);
-                ui.text(t, rect(q.x, q.y + 7.0, q.w - 60.0, 20.0), 13.5, 600, c.text);
-                ui.text(s, rect(q.x, q.y + 27.0, q.w - 60.0, 18.0), 12.0, 400, c.dim);
-                ui.toggle(r, pad, 16.0, on, t, act);
+            if let Some(q) = ask(st, step) {
+                question(ui, a, right, q);
             }
-            ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
-            ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
         }
     }
 }
-fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
-    ui.text(title, a.cut_top(36.0), 24.0, 600, ui.c.text);
-    ui.text(sub, a.cut_top(24.0), 13.5, 400, ui.c.dim);
-    a.cut_top(18.0);
+
+/// One thing to decide, told to somebody who has never heard of it.
+struct Ask {
+    name: &'static str,
+    /// How it looks with it, and without.
+    pic: &'static str,
+    was: &'static str,
+    title: &'static str,
+    /// What it is, what changes, and for whom.
+    is: &'static str,
+    does: &'static str,
+    good: &'static str,
+    yes: &'static str,
+    no: &'static str,
+    /// Windows has its own, which stays when the answer is no.
+    replaces: bool,
+    on: bool,
+    set: fn(&mut Config, bool),
+}
+
+fn ask(st: &State, step: u8) -> Option<Ask> {
+    let (cfg, g) = (&st.cfg, &st.cfg.general);
+    Some(match step {
+        5 => Ask {
+            name: tr("Taskbar"),
+            pic: "taskbar",
+            was: "win-taskbar",
+            title: tr("Do you want Vitral's bar?"),
+            is: tr("The taskbar is the strip at the bottom of the screen, with your apps and the clock."),
+            does: tr("The Windows one hides and two float in its place: your apps below, and the clock, the volume and the network above."),
+            good: tr("It is for you if you want your PC to look different: it is what you notice most. If you are used to yours, leave it."),
+            yes: tr("The Windows one hides while Vitral is open."),
+            no: tr("Your taskbar stays where it is."),
+            replaces: true,
+            on: g.replace_taskbar,
+            set: |c, on| c.general.replace_taskbar = on,
+        },
+        6 => Ask {
+            name: tr("Start button and search"),
+            pic: "start",
+            was: "win-start",
+            title: tr("Which menu should the Windows key open?"),
+            is: tr("The key with the Windows logo, next to the space bar, opens the menu where you look for your programs."),
+            does: tr("It opens Vitral's search. Type a few letters and press Enter to open an app, or write a sum and see the result."),
+            good: tr("It is for you if you would rather type a name than look for an icon. If you like the Start menu, leave it."),
+            yes: tr("The key opens Vitral's search."),
+            no: tr("The key opens the usual Start menu."),
+            replaces: true,
+            on: g.win_key,
+            set: |c, on| c.general.win_key = on,
+        },
+        7 => Ask {
+            name: tr("Find files"),
+            pic: "files",
+            was: "files-none",
+            title: tr("Should the search find your files too?"),
+            is: tr("Your files are your documents, photos, music and whatever you download."),
+            does: tr("When you type in Vitral's search, the files with that name appear below the apps, and a press opens them."),
+            good: tr("It is for you if you often forget where you saved something. The names are looked up on this PC and are not sent anywhere."),
+            yes: tr("Apps and files appear together."),
+            no: tr("Only apps appear."),
+            replaces: false,
+            on: cfg.search.files,
+            set: |c, on| c.search.files = on,
+        },
+        8 => Ask {
+            name: tr("Right click on the desktop"),
+            pic: "menu",
+            was: "win-menu",
+            title: tr("Which menu do you want on the desktop?"),
+            is: tr("The list that opens when you press the right button of the mouse on the wallpaper."),
+            does: tr("The same things, easier to read: new folder, paste, order the icons, change the wallpaper. The last line opens the rest of the Windows ones."),
+            good: tr("It is for you if you want it to match the rest. If you never use that button, it makes no difference."),
+            yes: tr("Vitral's menu opens."),
+            no: tr("The usual Windows menu opens."),
+            replaces: true,
+            on: g.desktop_menu,
+            set: |c, on| c.general.desktop_menu = on,
+        },
+        9 => Ask {
+            name: tr("Switch windows (Alt+Tab)"),
+            pic: "alttab",
+            was: "win-alttab",
+            title: tr("How do you want to jump between windows?"),
+            is: tr("With several things open, hold the Alt key and press Tab: you see them all and choose where to go."),
+            does: tr("You see the windows live, large and numbered. Type part of a name and only those are left, press the number to go, or Delete to close one."),
+            good: tr("It is for you if you usually have many windows open. If you change them with the mouse, it makes no difference."),
+            yes: tr("Live, and you can type to find one."),
+            no: tr("Live too, but you go one by one."),
+            replaces: true,
+            on: g.alt_tab,
+            set: |c, on| c.general.alt_tab = on,
+        },
+        10 => Ask {
+            name: tr("Volume"),
+            pic: "volume",
+            was: "win-volume",
+            title: tr("Which volume notice do you want?"),
+            is: tr("What appears on the screen when you turn the sound up or down with the keyboard."),
+            does: tr("You see it in the capsule at the top of the screen, for a moment. The keys and the sound are the same."),
+            good: tr("It is for you if the Windows box gets in your way. It is only a matter of looks."),
+            yes: tr("It appears at the top, in the capsule."),
+            no: tr("The usual Windows box appears."),
+            replaces: true,
+            on: g.media_keys,
+            set: |c, on| c.general.media_keys = on,
+        },
+        11 => Ask {
+            name: tr("What you copied (Win+V)"),
+            pic: "clips",
+            was: "win-clips",
+            title: tr("Should Vitral remember what you copy?"),
+            is: tr("When you copy something (Ctrl+C), the PC only remembers the last thing. This keeps the earlier ones too."),
+            does: tr("Hold the Windows key and press V: you see the texts and pictures you copied, and choose which one to paste."),
+            good: tr("It is for you if you copy and paste a lot. It stays on this PC, but if others use it with your account, they could see it."),
+            yes: tr("A list of what you copied is kept."),
+            no: tr("Win+V opens the Windows one, which comes turned off."),
+            replaces: false,
+            on: g.clips_key && cfg.feeds.clipboard,
+            set: |c, on| (c.general.clips_key, c.feeds.clipboard) = (on, on),
+        },
+        12 => Ask {
+            name: tr("Messages"),
+            pic: "messages",
+            was: "win-messages",
+            title: tr("Do you want your messages in the capsule?"),
+            is: tr("The notices of your apps: a WhatsApp message, an e-mail, a reminder."),
+            does: tr("They also appear in the capsule at the top of the screen, and a press opens them. Windows goes on showing its own in the corner, unless you turn them off in its settings."),
+            good: tr("It is for you if you miss notices in the corner. They are the same ones you get today."),
+            yes: tr("They appear at the top, in the capsule."),
+            no: tr("Only the Windows one, in the corner."),
+            replaces: false,
+            on: cfg.alerts.in_pill,
+            set: |c, on| c.alerts.in_pill = on,
+        },
+        13 => Ask {
+            name: tr("Music on the desktop"),
+            pic: "song",
+            was: "song-none",
+            title: tr("Do you want a music player on the desktop?"),
+            is: tr("A small box over the wallpaper with the song that is playing, on Spotify or in the browser, for example."),
+            does: tr("You see the cover and can pause or skip. If the song has lyrics, they appear too: Vitral asks lrclib.net for them with the name of the song. You can turn that off in the settings."),
+            good: tr("It is for you if you listen to music on the PC. If you do not, leave it out."),
+            yes: tr("It appears when something is playing."),
+            no: tr("The wallpaper stays clear."),
+            replaces: false,
+            on: cfg.widgets.music,
+            set: |c, on| c.widgets.music = on,
+        },
+        _ => return None,
+    })
+}
+
+/// With it and without, one over the other as large as they fit, and beside them what there is to know.
+fn question(ui: &mut Ui, mut a: Rect, right: Rect, q: Ask) {
+    let c = ui.c;
+    title(ui, &mut a, q.title);
+    say(ui, &mut a, q.is, c.dim);
+    say(ui, &mut a, q.does, c.text);
+    say(ui, &mut a, q.good, c.dim);
+    let (yes, no) = if q.replaces { (tr("Yes, use Vitral's"), tr("No, keep the Windows one")) } else { (tr("Yes, I want it"), tr("No, thanks")) };
+    for (i, (pic, name, what, answer)) in [(q.pic, yes, q.yes, true), (q.was, no, q.no, false)].into_iter().enumerate() {
+        let on = q.on == answer;
+        let half = rect(right.x, right.y + i as f32 * right.h / 2.0, right.w, right.h / 2.0);
+        let mut r = half;
+        let foot = r.cut_bottom(52.0);
+        shown(ui, pic, r, if on { 1.0 } else { 0.62 });
+        tick(ui, foot.x + 27.0, foot.cy(), 11.0, on);
+        let t = rect(foot.x + 50.0, foot.y + 5.0, foot.w - 66.0, 22.0);
+        ui.text(name, t, 15.0, 600, if on { c.text } else { c.dim });
+        ui.text(what, rect(t.x, t.y + 21.0, t.w, 18.0), 13.0, 400, c.dim);
+        let f = q.set;
+        ui.spot(half.inset(6.0, 6.0), &format!("{name}. {what}"), 20.0, set(move |c| f(c, answer))).role = Role::Radio(on);
+    }
+}
+fn title(ui: &Ui, a: &mut Rect, s: &str) {
+    const SIZE: f32 = 29.0;
+    let h = ui.p.shared().measure(s, SIZE, 600, Some(a.w)).1;
+    ui.p.text(s, a.cut_top(h + 1.0), TextStyle { wrap: true, ..Ui::style(SIZE, 600, ui.c.text, Align::Left) });
+    a.cut_top(16.0);
+}
+fn say(ui: &Ui, a: &mut Rect, s: &str, color: Color) {
+    let h = ui.para(s, *a, 14.5, color);
+    a.cut_top(h + 12.0);
+}
+/// Those one can do without. The gear is not among them: there would be no way to change one's mind.
+fn islands() -> impl Iterator<Item = Island> {
+    Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Gear)
+}
+/// What the cross does, and Escape. Leaving the installer half way leaves nothing behind.
+pub fn leave(step: u8, setup: bool) -> Act {
+    if setup && step != GUIDE { Act::Quit } else { Act::Close }
+}
+/// What the button on the right does, and Enter.
+pub fn next(step: u8, setup: bool) -> Act {
+    match step {
+        0..LAST => Act::Open(What::Welcome(step + 1)),
+        LAST if setup => Act::Install,
+        LAST => Act::Open(What::Welcome(GUIDE)),
+        _ => Act::Close,
+    }
+}
+fn set(f: impl Fn(&mut Config) + 'static) -> Act {
+    Act::Set(Rc::new(f))
+}
+/// What an island is for, and its picture.
+fn island(i: Island) -> (&'static str, &'static str) {
+    match i {
+        Island::Memory => ("memory", tr("How full the RAM is")),
+        Island::Cpu => ("cpu", tr("How hard the PC is working")),
+        Island::Disk => ("disk", tr("Room left on your disks")),
+        Island::Network => ("network", tr("Speed of the internet right now")),
+        Island::Ai => ("ai", tr("How much of your AI plan is used")),
+        Island::Github => ("github", tr("Your work on GitHub, day by day")),
+        Island::ScreenTime => ("screentime", tr("How long you used each app today")),
+        Island::Wallpaper => ("wallpaper", tr("Change the wallpaper from the bar")),
+        Island::User => ("user", tr("Your picture, folders and turning off")),
+        _ => ("clock", tr("The time; opens the calendar")),
+    }
+}
+/// Picture, name, what it is, whether it is chosen, and what a press does.
+struct Tile(&'static str, &'static str, &'static str, bool, Act);
+
+/// Pictures down the side of the window, each with its words. `one`: only one can be chosen.
+fn rows(ui: &mut Ui, area: Rect, shape: f32, one: bool, all: Vec<Tile>) {
+    let c = ui.c;
+    let h = area.h / all.len() as f32;
+    for (i, Tile(pic, name, what, on, act)) in all.into_iter().enumerate() {
+        let row = rect(area.x, area.y + i as f32 * h, area.w, h);
+        let to_choose = !matches!(act, Act::None);
+        let mut q = row;
+        shown(ui, pic, q.cut_left(h * shape), if on || !to_choose { 1.0 } else { 0.62 });
+        if i > 0 {
+            ui.p.fill(rect(q.x, q.y, q.w, 1.0), 0.0, c.line);
+        }
+        q.cut_left(18.0);
+        q.cut_right(18.0);
+        let (big, small) = if h < 70.0 { (14.0, 12.5) } else { (15.5, 13.0) };
+        let high = ui.p.shared().measure(what, small, 400, Some(q.w)).1;
+        let mut q = q.center(q.w, (high + 24.0).min(h));
+        let mut top = q.cut_top(23.0);
+        if to_choose {
+            tick(ui, top.x + 8.0, top.cy(), 8.0, on);
+            top.cut_left(25.0);
+        }
+        ui.text(name, top, big, 600, if on || !to_choose { c.text } else { c.dim });
+        ui.para(what, q, small, c.dim);
+        if to_choose {
+            ui.spot(row.inset(4.0, 4.0), name, 16.0, act).role = if one { Role::Radio(on) } else { Role::Toggle(on) };
+        }
+    }
+}
+/// A line to choose, with nothing to show.
+fn option(ui: &mut Ui, r: Rect, name: &str, what: &str, on: bool, act: Act) {
+    let c = ui.c;
+    ui.p.fill(rect(r.x, r.y, r.w, 1.0), 0.0, c.line);
+    tick(ui, r.x + 11.0, r.cy(), 11.0, on);
+    let y = if what.is_empty() { r.cy() - 11.0 } else { r.cy() - 21.0 };
+    ui.text(name, rect(r.x + 36.0, y, r.w - 36.0, 22.0), 15.5, 600, if on { c.text } else { c.dim });
+    ui.text(what, rect(r.x + 36.0, y + 22.0, r.w - 36.0, 20.0), 13.0, 400, c.dim);
+    ui.spot(rect(r.x - 10.0, r.y + 4.0, r.w + 20.0, r.h - 7.0), &format!("{name} {what}"), 14.0, act).role = Role::Radio(on);
+}
+/// What it costs, next to what it replaces, to scale. Only what was measured is said; the README tells how.
+fn fast(ui: &mut Ui, area: Rect) {
+    let (c, all) = (ui.c, ui.p.area());
+    let mut a = area;
+    a.cut_top(36.0);
+    let mut words = a.cut_top(150.0).inset(28.0, 0.0);
+    ui.text(tr("0.02 seconds"), words.cut_top(60.0), 50.0, 700, c.text);
+    words.cut_top(4.0);
+    ui.para(tr("is the most it takes to find a file by its name among 167,000. Measured on the PC where Vitral is made."), words, 14.5, c.dim);
+    ui.p.clip(a);
+    for (r, (mb, name, col, ink)) in a.columns(2, 0.0).into_iter().zip([(77.0, tr("of memory is what Vitral uses"), c.accent, c.on_accent), (140.0, tr("is what the bar, Start and search of Windows use"), c.track, c.text)]) {
+        let h = a.h * mb / 140.0;
+        let bar = rect(r.x, r.bottom() - h, r.w, h);
+        // As tall as the window, so that its corner is that of the window.
+        ui.p.clip(bar);
+        ui.p.fill(all, CORNER, col);
+        ui.p.unclip();
+        let t = bar.inset(22.0, 16.0);
+        ui.text(&format!("{mb} MB"), rect(t.x, t.y, t.w + 10.0, 60.0), 46.0, 700, ink);
+        ui.para(name, rect(t.x, t.y + 62.0, t.w, 60.0), 14.5, ink);
+    }
+    ui.p.unclip();
+}
+/// A picture that came with the program, up to the edge of the window; those with much to read are there in both languages.
+fn shown(ui: &mut Ui, pic: &str, r: Rect, opacity: f32) {
+    let own = format!("{pic}-{}", if spanish() { "es" } else { "en" });
+    let key = format!("{SHOW}{}", if crate::icons::comes_with(&own) { &own } else { pic });
+    let all = ui.p.area();
+    ui.p.clip(r);
+    ui.p.fill(all, CORNER, if opacity < 1.0 { Color::BLACK } else { ui.c.track });
+    if let Some(b) = ui.st.icon(&key) {
+        ui.p.image_in(&b, r, all, CORNER, opacity);
+    }
+    ui.p.unclip();
+}
+fn tick(ui: &Ui, x: f32, y: f32, radius: f32, on: bool) {
+    if !on {
+        return ui.p.ring(x, y, radius - 1.0, 1.5, 1.0, ui.c.faint, ui.c.faint);
+    }
+    ui.p.circle(x, y, radius, ui.c.accent);
+    ui.p.icon(g::CHECK, rect(x - radius, y - radius, radius * 2.0, radius * 2.0), radius * 1.15, ui.c.on_accent);
 }
 /// The mark of the app: four drops around a point.
 pub fn mark(ui: &Ui, r: Rect) {
@@ -86,5 +561,23 @@ pub fn mark(ui: &Ui, r: Rect) {
     let (s, gap) = (r.w * 0.46, r.w * 0.08);
     for (i, col) in [c.accent, c.accent.mix(c.text, 0.55), c.accent.mix(c.text, 0.55), c.accent].into_iter().enumerate() {
         ui.p.fill(rect(r.x + (i % 2) as f32 * (s + gap), r.y + (i / 2) as f32 * (s + gap), s, s), s * 0.38, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_question_remembers_both_answers() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        for step in ASKED {
+            for answer in [false, true, false] {
+                let q = ask(&st, step).expect("a question on every page");
+                (q.set)(&mut st.cfg, answer);
+                assert_eq!(ask(&st, step).unwrap().on, answer, "page {step}");
+            }
+        }
+        assert!([0, 1, 2, 3, 4, 14, 15, LAST, GUIDE].iter().all(|s| ask(&st, *s).is_none()));
     }
 }

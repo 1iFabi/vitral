@@ -238,8 +238,21 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
-/// Show a file selected in its folder.
+/// Arke, if the user has chosen it to open folders.
+pub fn arke() -> Option<String> {
+    let line = reg_text(HKEY_CURRENT_USER, r"Software\Classes\Folder\shell\open\command", "")?;
+    let exe = line.trim_start().strip_prefix('"')?.split('"').next()?;
+    (exe.to_lowercase().ends_with(r"\arke.exe") && std::path::Path::new(exe).is_file()).then(|| exe.into())
+}
+/// Show a file selected in its folder, in the program that opens the user's folders.
 pub fn reveal(path: &str) {
+    if let Some(exe) = arke() {
+        // Its documented way in for other programs. No path holds a quotation mark.
+        let ask = format!(r#"--api "{{\"v\":1,\"cmd\":\"open\",\"path\":\"{}\",\"new_tab\":true}}""#, path.replace('\\', r"\\"));
+        if run(&exe, &ask, false) {
+            return;
+        }
+    }
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 

@@ -28,8 +28,10 @@ use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "vitral-shell [option]
-  (nothing)     start, or open the settings of the running copy
+  (nothing)     start, or open the settings of the running copy; a downloaded file asks what to install
+  --setup       choose the pieces and install
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --guide       start, and show what can be done with it
   --home DIR    keep settings and lists there; goes before the others
   --quit        end the running copy
   --restore     bring the Windows taskbar back
@@ -62,7 +64,9 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_spanish(util::system_look().spanish);
     match first {
-        "" | "--try" => run(first == "--try"),
+        "" if install::is_setup() => run(true, true, false),
+        "" | "--try" | "--guide" => run(first == "--try", false, first == "--guide"),
+        "--setup" => run(true, true, false),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -92,7 +96,9 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+fn run(trial: bool, setup: bool, guide: bool) {
+    // The bar that is there makes room for the one being put together, and comes back if nothing is installed.
+    let had = setup && win::call(win::Call::Quit).is_some_and(|pid| guard::ended(pid, Duration::from_secs(10)));
     let since = Instant::now();
     while !guard::alone() {
         // The other copy may be about to end. Then this one takes its place.
@@ -104,7 +110,7 @@ fn run(trial: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("VITRAL_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("VITRAL_TEST").is_some(), screens };
+    let how = app::Run { trial, setup, guide, hands_off: var("VITRAL_TEST").is_some(), screens };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
@@ -117,6 +123,13 @@ fn run(trial: bool) {
         before(p);
     }));
     match std::panic::catch_unwind(|| app::start(how)) {
+        Ok(Ok(())) if install::wished() => {
+            if let Err(e) = install::install() {
+                install::failed(&e);
+                std::process::exit(1);
+            }
+        }
+        Ok(Ok(())) if had => install::start_installed(),
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);

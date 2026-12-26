@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::Duration;
 use windows::core::{w, Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
@@ -36,11 +37,14 @@ pub fn autostart() -> bool {
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
 pub fn set_autostart(on: bool) -> Done {
+    start_with_windows(on, &exe())
+}
+fn start_with_windows(on: bool, exe: &Path) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
         // The same settings after the computer has been restarted.
         let home = std::env::var("VITRAL_HOME").map_or(String::new(), |d| format!(" --home \"{}\"", d.trim_end_matches('\\')));
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"{home}", exe().display()))
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"{home}", exe.display()))
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
         Ok(())
@@ -69,6 +73,29 @@ fn stop(file: &Path) -> Done {
     Err(wrong(tr("Vitral is still running")))
 }
 
+/// The welcome ended with *Install*, and whether to start with Windows from then on.
+static WISH: OnceLock<bool> = OnceLock::new();
+pub fn wish(autostart: bool) {
+    let _ = WISH.set(autostart);
+}
+pub fn wished() -> bool {
+    WISH.get().is_some()
+}
+
+pub fn is_there() -> bool {
+    home().join("vitral-shell.exe").exists()
+}
+/// Whether opening this file means installing it. Not for the installed copy, nor for somebody who uses it from
+/// where it is: they have settings and nothing installed.
+pub fn is_setup() -> bool {
+    let to = home().join("vitral-shell.exe");
+    exe() != to && std::env::var_os("VITRAL_HOME").is_none() && (is_there() || !crate::app::file("config.toml").exists())
+}
+/// Start the installed copy, if there is one.
+pub fn start_installed() {
+    let _ = Command::new(home().join("vitral-shell.exe")).spawn();
+}
+
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
@@ -95,12 +122,16 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
-    if from != to {
+    if from != to || wished() {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
         }
-        Command::new(&to).spawn().map_err(wrong)?;
+        if let Some(on) = WISH.get() {
+            start_with_windows(*on, &to)?;
+        }
+        // Somebody who has just gone through the questions is shown what to try.
+        Command::new(&to).args(wished().then_some("--guide")).spawn().map_err(wrong)?;
     }
     Ok(())
 }

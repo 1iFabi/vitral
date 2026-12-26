@@ -387,6 +387,15 @@ impl App {
                     util::open(&u);
                 });
             }
+            Act::Arke(q) => {
+                self.expect();
+                self.close(false);
+                if let Some(exe) = self.st.arke.clone() {
+                    util::thread("open", move || {
+                        util::run(&exe, &format!("--search \"{}\"", q.replace(['"', '\\'], " ")), false);
+                    });
+                }
+            }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
@@ -467,6 +476,10 @@ impl App {
                 self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
+            Act::Autostart(on) if self.st.setup => {
+                self.st.autostart = on;
+                self.dirty |= topic::VIEW;
+            }
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -495,6 +508,13 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::Install => {
+                self.st.setup = false;
+                self.st.cfg.general.welcomed = true;
+                self.unsaved.config = true;
+                crate::install::wish(self.st.autostart);
+                self.quit();
+            }
             Act::Desktop => {
                 self.close(false);
                 taskbar::show_desktop();
