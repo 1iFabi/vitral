@@ -1,8 +1,0 @@
-svg { width: 100%; height: 100%; display: block; }
-.face { fill: oklch(from var(--ink) l c h / 0.08); }
-.dot { fill: oklch(from var(--ink) l c h / 0.4); }
-.dot.big, .hub { fill: var(--ink); }
-.win { fill: oklch(from var(--lc-accent) l c h / 0.18); }
-text { fill: var(--lc-label); font-size: 12px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
-.hour { stroke: var(--lc-accent); stroke-width: 11; stroke-linecap: round; }
-.min { stroke: var(--ink); stroke-width: 6; stroke-linecap: round; }

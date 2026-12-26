@@ -1,8 +1,0 @@
-// browser stand-in for @seelen-ui/lib, used by dist/preview only
-const q = new URLSearchParams(location.search);
-const session = { umid: "x", title: "Rather Be (feat. Jess Glynne)", author: "Clean Bandit", thumbnail: "cover", owner: { name: "Spotify" }, playing: q.get("paused") === null, default: true, availableControls: { previous: true, next: true, seek: true }, timeline: { end: 227e9, position: 159e9, lastUpdatedTime: (Date.now() + 11644473600000) * 1e4 } };
-export const SeelenCommand = new Proxy({}, { get: (_, k) => k }), SeelenEvent = SeelenCommand;
-export const invoke = async (c) => (c === "GetMediaSessions" ? (q.get("empty") !== null ? [] : [session]) : c === "GetMediaDevices" ? [[], [{ id: "d", name: "Altavoces", isDefaultMultimedia: true, volume: 1, muted: false, sessions: [{ instanceId: "s", name: "Spotify", volume: 0.62, muted: false }] }]] : undefined);
-export const subscribe = async (e, cb) => { if (e === "MediaWaveform") setInterval(() => { const t = Math.random() * 9; cb({ payload: { samples: Array.from({ length: 2048 }, (_, i) => 0.25 * Math.sin(i * 0.012 + t) + 0.12 * Math.sin(i * 0.05) + 0.05 * Math.sin(i * 0.31) + 0.03 * (Math.random() - 0.5)) } }); }, 50); };
-export const Settings = { getAsync: async () => ({ language: q.get("lang") || "es", getCurrentWidgetConfig: () => ({ city: "Santiago", units: "c" }) }), onChange: async () => {} };
-export const Widget = { self: { webview: { listen: async () => {} }, init: async () => {}, ready: async () => {}, onMoved() {}, setPosition: async (r) => { window.__rect = r; }, window: { startDragging() {}, setIgnoreCursorEvents: async () => {} } } };
