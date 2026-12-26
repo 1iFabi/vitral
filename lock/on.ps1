@@ -19,10 +19,6 @@ try {
     $text = @{ LibraryFileName = $name; Include = 'LockApp.exe'; Exclude = ''; Architecture = 'x86-64'; Version = $version }
     foreach ($k in $text.Keys) { New-ItemProperty -LiteralPath "$keys\$id" -Name $k -Value $text[$k] -PropertyType String -Force | Out-Null }
     New-ItemProperty -LiteralPath "$keys\$id" -Name Disabled -Value 0 -PropertyType DWord -Force | Out-Null
-    # Windows starts what is in its Run list some 40 s after sign-in; a task starts at once, in time to cover the screen while Seelen loads
-    $glass = "$env:LOCALAPPDATA\Vitral\vitral-glass.exe"; $me = "$env:USERDOMAIN\$env:USERNAME"
-    $how = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -Priority 4
-    Register-ScheduledTask -TaskName 'Vitral Glass' -Action (New-ScheduledTaskAction -Execute $glass -Argument '--logon') -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive) -Settings $how -Force | Out-Null
     # earlier copies of ours; one still loaded stays until the next time
     Get-ChildItem $mods -Filter 'local@vitral-lock*_*.dll' | Where-Object Name -ne $name | Remove-Item -ErrorAction SilentlyContinue
     "OK $name" | Out-File $Out -Encoding utf8

@@ -14,7 +14,7 @@ wall, photo, name, city, out = sys.argv[1:]
 wall, photo, out = Path(wall), Path(photo), Path(out)
 out.mkdir(parents=True, exist_ok=True)
 for w in (400, 500, 650):
-    f = instantiateVariableFont(TTFont(Path(__file__).parent.parent / "src/assets/gsf-lite.woff2"), {"wght": w, "ROND": 100})
+    f = instantiateVariableFont(TTFont(Path(__file__).parent / "gsf-lite.woff2"), {"wght": w, "ROND": 100})
     f.flavor = None
     del f["STAT"]  # with it XAML does not find the family
     family = f"Vitral Lock {w}"

@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              vitral-lock
 // @name            Vitral Lock
-// @description     Pantalla de bloqueo de Vitral: un candado de vidrio que se abre en un panel con la hora, tu foto, la música y su letra, el clima, tus notificaciones y los botones de apagado
-// @version         0.6
+// @description     Pantalla de bloqueo de Vitral: la hora y la letra de tu música sobre tu fondo, y una cápsula de vidrio que abre la música, el clima, tus notificaciones y los botones de apagado
+// @version         0.8
 // @author          iFabi
 // @include         LockApp.exe
 // @architecture    x86-64
@@ -10,10 +10,11 @@
 // ==/WindhawkMod==
 
 // Draws over the first page of the lock screen (LockApp.exe) and never enters the PIN screen (LogonUI.exe).
-// Only the music card, the power buttons and their question take clicks: anywhere else they reach Windows, which opens the PIN.
+// Only the glass at the bottom left takes the mouse: a click anywhere else reaches Windows, which opens the PIN.
 // It asks open-meteo.com for the weather of the place in vitral-place.txt and lrclib.net for the lyrics, with the artist, title and length.
 // Its colour is the one the desktop has at that moment: the cover's, or the user's own when that switch of Vitral is off.
-// That colour, the notifications and the power come through Vitral Glass (glass/src/lock.rs); without it the last two are not shown.
+// That colour, the notifications, the next event, which cards there are and the power come through Vitral Shell (shell/crates/platform/src/lock.rs); without it there are neither notifications nor power buttons.
+// Every card is a piece of liquid glass: the wallpaper bent at its edges as the desktop's glass does (shell/crates/compose/src/liquid.hlsl), worked out once.
 // Its files (lock/make.py) and its log are in LockApp's own folder, LocalState. lock/preview.cpp draws the same in a window.
 
 #include <windows.h>
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -31,11 +33,13 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.Numerics.h>
 #include <winrt/Windows.Data.Json.h>
+#include <winrt/Windows.Devices.Input.h>
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Composition.h>
+#include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Automation.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
@@ -93,7 +97,7 @@ st::IRandomAccessStream OpenFile(std::wstring const& path) {
     return s;
 }
 
-// ---- colour: the rules of src/cover-color.js and src/common.css
+// ---- colour: the same rules as the desktop
 Color SeedOf(st::IRandomAccessStream const& s, bool wall) {
     auto d = im::BitmapDecoder::CreateAsync(s).get();
     im::BitmapTransform t; t.ScaledWidth(96); t.ScaledHeight(96);
@@ -213,13 +217,14 @@ void ReadSong() {
 // ---- the weather, the lyrics and the notifications: read on a thread of their own, a slow network must not hold the song
 struct Weather { bool known = false, failed = false, day = true; double temp = 0, max = 0, min = 0; int code = 0; std::vector<double> hours; ULONGLONG when = 0; };
 struct Line { double at; std::wstring words; };
-struct App { std::wstring name, count, icon; };
+struct App { std::wstring name, count, icon; long long at = 0; };
 struct News {
     Weather sky; int skyTurn = 0;
     std::vector<Line> lines; int linesTurn = 0;
     std::vector<App> apps; int appsTurn = 0;
-    bool helper = false; // Vitral Glass answers
+    bool helper = false; // Vitral Shell answers
     std::wstring look; // "#main colour #text colour", the second only when the user chose one
+    std::wstring plan; // the lines of vitral-lock.txt
 } g_news;
 std::mutex g_newsLock;
 
@@ -275,7 +280,7 @@ Weather FetchWeather(std::wstring const& place) { // "latitude longitude"
     w.hours[0] = w.temp; w.known = true; w.when = GetTickCount64();
     return w;
 }
-// The rules of src/lyrics.js
+// Which song the words belong to
 std::vector<Line> ParseLrc(std::wstring const& text) {
     std::vector<Line> out;
     for (size_t i = 0; i < text.size();) {
@@ -313,7 +318,7 @@ std::vector<App> ReadApps() {
     std::wstring t = ReadText(L"vitral-notes.txt");
     for (size_t i = 0; i < t.size();) {
         size_t end = std::min(t.find(L'\n', i), t.size()), a = t.find(L'\t', i), b = a < end ? t.find(L'\t', a + 1) : a;
-        if (b < end) out.push_back({t.substr(i, a - i), t.substr(a + 1, b - a - 1), t.substr(b + 1, end - b - 1)});
+        if (b < end) { size_t c = std::min(t.find(L'\t', b + 1), end); out.push_back({t.substr(i, a - i), t.substr(a + 1, b - a - 1), t.substr(b + 1, c - b - 1), c < end ? _wtoi64(t.c_str() + c + 1) : 0}); }
         i = end + 1;
     }
     return out;
@@ -324,18 +329,18 @@ DWORD WINAPI Net(void*) {
     std::wstring sung, place = ReadText(L"vitral-place.txt");
     ULONGLONG skyNext = 0, songNext = 0, beat = 0;
     std::vector<App> had;
-    { auto look = ReadText(L"vitral-color.txt"); std::lock_guard lock(g_newsLock); g_news.look = look; }
+    { auto look = ReadText(L"vitral-color.txt"), plan = ReadText(L"vitral-lock.txt"); std::lock_guard lock(g_newsLock); g_news.look = look; g_news.plan = plan; }
     do {
         ULONGLONG now = GetTickCount64();
-        { // what Vitral Glass answered to the last beat
+        { // what Vitral Shell answered to the last beat
             WIN32_FILE_ATTRIBUTE_DATA d; FILETIME t; GetSystemTimeAsFileTime(&t);
             auto n = [](FILETIME f) { return (ULONGLONG)f.dwHighDateTime << 32 | f.dwLowDateTime; };
             bool helper = GetFileAttributesExW((g_dir + L"vitral-notes.txt").c_str(), GetFileExInfoStandard, &d) && n(t) - n(d.ftLastWriteTime) < 80000000ull;
             auto apps = helper ? ReadApps() : std::vector<App>();
-            auto look = ReadText(L"vitral-color.txt");
-            bool same = std::equal(apps.begin(), apps.end(), had.begin(), had.end(), [](auto& a, auto& b) { return a.name == b.name && a.count == b.count && a.icon == b.icon; });
+            auto look = ReadText(L"vitral-color.txt"), plan = ReadText(L"vitral-lock.txt");
+            bool same = std::equal(apps.begin(), apps.end(), had.begin(), had.end(), [](auto& a, auto& b) { return a.name == b.name && a.count == b.count && a.icon == b.icon && a.at == b.at; });
             std::lock_guard lock(g_newsLock);
-            g_news.helper = helper;
+            g_news.helper = helper; g_news.plan = plan;
             if (look != g_news.look) { g_news.look = look; Log(L"colour of the desktop: " + look); }
             if (!same) { had = apps; g_news.apps = apps; g_news.appsTurn++; }
         }
@@ -367,6 +372,120 @@ DWORD WINAPI Net(void*) {
 }
 #endif
 
+// ---- the glass: what the wallpaper looks like through each card. The shader of the desktop, on the processor, since here nothing moves behind it
+struct Pane {
+    std::wstring name; int x, y, w, h, r; // on the 2560x1440 the panel is drawn for
+    std::wstring Key() const { return name + L" " + std::to_wstring(x) + L" " + std::to_wstring(y) + L" " + std::to_wstring(w) + L" " + std::to_wstring(h); }
+};
+std::mutex g_paneLock;
+std::vector<Pane> g_want;
+std::map<std::wstring, st::IRandomAccessStream> g_panes;
+ULONGLONG g_paneWall = 0; // the wallpaper they were made from
+int g_paneTurn = 0;
+ULONGLONG WallTime() { // when the desktop's wallpaper was last put here
+    WIN32_FILE_ATTRIBUTE_DATA d{};
+    GetFileAttributesExW((g_dir + L"vitral-wall.jpg").c_str(), GetFileExInfoStandard, &d);
+    return (ULONGLONG)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime;
+}
+struct Rgb { float r, g, b; };
+struct Behind { // the wallpaper as it covers the screen, and a small blurred copy
+    int w, h, sw, sh, ox, oy;
+    com_array<uint8_t> clear;
+    std::vector<Rgb> soft;
+    Behind() {
+        double aspect = double(GetSystemMetrics(SM_CXSCREEN)) / std::max(1, GetSystemMetrics(SM_CYSCREEN));
+        w = std::max(2560, (int)std::lround(1440 * aspect)); h = std::max(1440, (int)std::lround(2560 / aspect));
+        ox = (w - 2560) / 2; oy = (h - 1440) / 2;
+        auto d = im::BitmapDecoder::CreateAsync(OpenFile(g_dir + L"vitral-wall.jpg")).get();
+        double k = std::max(double(w) / d.PixelWidth(), double(h) / d.PixelHeight());
+        im::BitmapTransform t; t.InterpolationMode(im::BitmapInterpolationMode::Fant);
+        uint32_t tw = std::max<uint32_t>(w, std::lround(d.PixelWidth() * k)), th = std::max<uint32_t>(h, std::lround(d.PixelHeight() * k));
+        t.ScaledWidth(tw); t.ScaledHeight(th); t.Bounds({(tw - w) / 2, (th - h) / 2, (uint32_t)w, (uint32_t)h});
+        clear = d.GetPixelDataAsync(im::BitmapPixelFormat::Bgra8, im::BitmapAlphaMode::Ignore, t, im::ExifOrientationMode::IgnoreExifOrientation, im::ColorManagementMode::DoNotColorManage).get().DetachPixelData();
+        if (clear.size() < (size_t)w * h * 4) throw hresult_error(E_FAIL, L"wallpaper too small");
+        sw = w / 4; sh = h / 4; soft.resize(sw * sh);
+        for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
+            int b = 0, g = 0, r = 0;
+            for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) { auto p = &clear[((y * 4 + j) * w + x * 4 + i) * 4]; b += p[0]; g += p[1]; r += p[2]; }
+            soft[y * sw + x] = {r / 4080.f, g / 4080.f, b / 4080.f};
+        }
+        std::vector<Rgb> line(std::max(sw, sh));
+        auto box = [&](int n, int start, int step) { // a running mean; three of them are close to a Gauss
+            const int R = 5; Rgb a{};
+            auto at = [&](int i) -> Rgb& { return soft[start + std::clamp(i, 0, n - 1) * step]; };
+            for (int i = -R; i <= R; i++) { auto& p = at(i); a.r += p.r; a.g += p.g; a.b += p.b; }
+            for (int i = 0; i < n; i++) { line[i] = {a.r / 11, a.g / 11, a.b / 11}; auto &p = at(i + R + 1), &q = at(i - R); a.r += p.r - q.r; a.g += p.g - q.g; a.b += p.b - q.b; }
+            for (int i = 0; i < n; i++) soft[start + i * step] = line[i];
+        };
+        for (int k = 0; k < 3; k++) { for (int y = 0; y < sh; y++) box(sw, y * sw, 1); for (int x = 0; x < sw; x++) box(sh, x, sw); }
+    }
+    template <class F> static Rgb Mix(float x, float y, int w, int h, F at) {
+        x = std::clamp(x - .5f, 0.f, w - 1.001f); y = std::clamp(y - .5f, 0.f, h - 1.001f);
+        int i = (int)x, j = (int)y; float u = x - i, v = y - j;
+        Rgb a = at(i, j), b = at(i + 1, j), c = at(i, j + 1), d = at(i + 1, j + 1);
+        auto m = [&](float a, float b, float c, float d) { return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v; };
+        return {m(a.r, b.r, c.r, d.r), m(a.g, b.g, c.g, d.g), m(a.b, b.b, c.b, d.b)};
+    }
+    Rgb Frost(float x, float y) const { return Mix(x / 4, y / 4, sw, sh, [&](int i, int j) { return soft[j * sw + i]; }); }
+    Rgb Clear(float x, float y) const { return Mix(x, y, w, h, [&](int i, int j) { auto p = &clear[(j * w + i) * 4]; return Rgb{p[2] / 255.f, p[1] / 255.f, p[0] / 255.f}; }); }
+};
+st::IRandomAccessStream Bend(Behind const& b, Pane const& p) {
+    constexpr float S = 1.7f; // this screen is drawn larger than the desktop
+    auto lum = [](Rgb c) { return c.r * .2126f + c.g * .7152f + c.b * .0722f; };
+    auto step = [](float a, float b, float x) { x = std::clamp((x - a) / (b - a), 0.f, 1.f); return x * x * (3 - 2 * x); };
+    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+    auto vivid = [&](Rgb c, float s) { float l = lum(c); return Rgb{std::clamp(lerp(l, c.r, s), 0.f, 1.f), std::clamp(lerp(l, c.g, s), 0.f, 1.f), std::clamp(lerp(l, c.b, s), 0.f, 1.f)}; };
+    float hx = p.w / 2.f, hy = p.h / 2.f, r = std::min<float>(p.r, std::min(hx, hy));
+    auto edge = [&](float x, float y) { float qx = std::abs(x - hx) - hx + r, qy = std::abs(y - hy) - hy + r; return std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) + std::min(std::max(qx, qy), 0.f) - r; };
+    BITMAPFILEHEADER fh{0x4D42, DWORD(54 + p.w * p.h * 4), 0, 0, 54};
+    BITMAPINFOHEADER ih{sizeof ih, p.w, p.h, 1, 32};
+    std::vector<uint8_t> out(fh.bfSize);
+    memcpy(out.data(), &fh, 14); memcpy(out.data() + 14, &ih, 40);
+    for (int y = 0; y < p.h; y++) for (int x = 0; x < p.w; x++) {
+        float lx = x + .5f, ly = y + .5f, px = lx + p.x + b.ox, py = ly + p.y + b.oy, d = edge(lx, ly);
+        Rgb soft = b.Frost(px, py), c = soft;
+        float nx = 0, ny = 1;
+        if (d > -22 * S) {
+            float gx = edge(lx + S, ly) - edge(lx - S, ly), gy = edge(lx, ly + S) - edge(lx, ly - S), len = std::hypot(gx, gy);
+            if (len > 1e-4f) { nx = gx / len; ny = gy / len; }
+            float in = std::clamp(-d / (22 * S), 0.f, 1.f), rim = 1 - std::sqrt(std::max(0.f, 1 - (1 - in) * (1 - in)));
+            float bend = std::pow(rim, 1.85f) * 24 * S, split = 3 * S * step(-6 * S, 0, d), sharp = std::pow(rim, .8f), qx = px - nx * bend, qy = py - ny * bend;
+            auto see = [&](float k) { Rgb f = b.Frost(qx + nx * split * k, qy + ny * split * k), e = b.Clear(qx + nx * split * k, qy + ny * split * k); return Rgb{lerp(f.r, e.r, sharp), lerp(f.g, e.g, sharp), lerp(f.b, e.b, sharp)}; };
+            c = {see(1).r, see(0).g, see(-1).b};
+        }
+        c = vivid(c, 1.35f);
+        float hold = lerp(1, .46f, step(.25f, .95f, lum(soft)));
+        c.r *= hold; c.g *= hold; c.b *= hold;
+        if (d > -6 * S) {
+            Rgb round = b.Frost(px + nx * 3 * S, py + ny * 3 * S), v = vivid(round, 1.65f), shine{lerp(1, v.r, .35f), lerp(1, v.g, .35f), lerp(1, v.b, .35f)};
+            float light = lum(round), top = 1 - step(-.85f, .2f, ny), on = lerp(.22f, lerp(.78f, 1, top), step(.15f, .85f, std::abs(ny)));
+            float line = step(-2 * S, -.5f * S, d), halo = step(-5.5f * S, -.5f * S, d);
+            for (float k : {halo * halo * (1 - line) * (.03f + .02f * top + .16f * light) * on, line * (.14f + .04f * top + .52f * light) * on}) c = {lerp(c.r, shine.r, k), lerp(c.g, shine.g, k), lerp(c.b, shine.b, k)};
+        }
+        auto q = &out[54 + ((p.h - 1 - y) * p.w + x) * 4];
+        q[0] = (uint8_t)std::lround(c.b * 255); q[1] = (uint8_t)std::lround(c.g * 255); q[2] = (uint8_t)std::lround(c.r * 255); q[3] = 255;
+    }
+    st::InMemoryRandomAccessStream mem;
+    st::DataWriter w(mem);
+    w.WriteBytes(out); w.StoreAsync().get(); w.DetachStream();
+    return mem;
+}
+void MakePanes() { // on a worker thread: those that are wanted and not there yet
+    ULONGLONG wall = WallTime(); std::vector<Pane> todo;
+    {
+        std::lock_guard lock(g_paneLock);
+        for (auto& p : g_want) if (wall != g_paneWall || !g_panes.count(p.Key())) todo.push_back(p);
+    }
+    if (todo.empty()) return;
+    ULONGLONG from = GetTickCount64();
+    std::map<std::wstring, st::IRandomAccessStream> made;
+    { Behind b; for (auto& p : todo) made[p.Key()] = Bend(b, p); }
+    Log(L"glass: " + std::to_wstring(made.size()) + L" panes in " + std::to_wstring(GetTickCount64() - from) + L" ms");
+    std::lock_guard lock(g_paneLock);
+    if (wall != g_paneWall || g_panes.size() > 40) g_panes.clear();
+    g_paneWall = wall; g_panes.merge(made); g_paneTurn++;
+}
+
 // ---- the panel (only the lock screen's thread touches these). Sizes are those of a 2560x1440 screen
 const std::map<std::wstring, const wchar_t*> kIcons = { // Material Symbols
     {L"clear_day", L"F1 M12 5Q11.575 5 11.288 4.713T11 4L11 2Q11 1.575 11.288 1.288T12 1Q12.425 1 12.713 1.288T13 2L13 4Q13 4.425 12.713 4.713T12 5Z M16.95 7.05Q16.675 6.775 16.675 6.363T16.95 5.65L18.35 4.225Q18.65 3.925 19.062 3.925T19.775 4.225Q20.05 4.5 20.05 4.925T19.775 5.625L18.35 7.05Q18.075 7.325 17.65 7.325T16.95 7.05Z M20 13Q19.575 13 19.288 12.713T19 12Q19 11.575 19.288 11.288T20 11L22 11Q22.425 11 22.713 11.288T23 12Q23 12.425 22.713 12.713T22 13L20 13Z M12 23Q11.575 23 11.288 22.713T11 22L11 20Q11 19.575 11.288 19.288T12 19Q12.425 19 12.713 19.288T13 20L13 22Q13 22.425 12.713 22.713T12 23Z M5.65 7.05L4.225 5.65Q3.925 5.35 3.925 4.925T4.225 4.225Q4.5 3.95 4.925 3.95T5.625 4.225L7.05 5.65Q7.325 5.925 7.325 6.35T7.05 7.05Q6.75 7.325 6.35 7.325T5.65 7.05Z M18.35 19.775L16.95 18.35Q16.675 18.05 16.675 17.637T16.95 16.95Q17.225 16.675 17.637 16.675T18.35 16.95L19.775 18.35Q20.075 18.625 20.062 19.05T19.775 19.775Q19.475 20.075 19.05 20.075T18.35 19.775Z M2 13Q1.575 13 1.288 12.713T1 12Q1 11.575 1.288 11.288T2 11L4 11Q4.425 11 4.713 11.288T5 12Q5 12.425 4.713 12.713T4 13L2 13Z M4.225 19.775Q3.95 19.5 3.95 19.075T4.225 18.375L5.65 16.95Q5.925 16.675 6.338 16.675T7.05 16.95Q7.35 17.25 7.35 17.663T7.05 18.375L5.65 19.775Q5.35 20.075 4.925 20.075T4.225 19.775Z M12 18Q9.5 18 7.75 16.25T6 12Q6 9.5 7.75 7.75T12 6Q14.5 6 16.25 7.75T18 12Q18 14.5 16.25 16.25T12 18Z"},
@@ -381,31 +500,26 @@ const std::map<std::wstring, const wchar_t*> kIcons = { // Material Symbols
     {L"bedtime", L"F1 M13.1 23q-2.1 0 -3.938 -0.8t-3.2 -2.163Q4.6 18.675 3.8 16.838T3 12.9q0 -3.2 1.8 -5.8t4.825 -3.65q0.55 -0.2 1.025 0.138t0.45 0.913q-0.075 2.125 0.675 4.05t2.25 3.425q1.5 1.5 3.425 2.25t4.05 0.675q0.65 -0.025 0.963 0.438T22.575 16.375q-1.1 3 -3.688 4.812T13.1 23Z"},
     {L"restart_alt", L"F1 M9.825 20.7q-2.575 -0.725 -4.2 -2.838T4 13q0 -1.425 0.475 -2.713t1.35 -2.363q0.275 -0.3 0.675 -0.312t0.725 0.312q0.275 0.275 0.288 0.675T7.25 9.35q-0.6 0.775 -0.925 1.7t-0.325 1.95q0 2.025 1.188 3.613T10.25 18.775q0.325 0.1 0.537 0.375t0.213 0.6q0 0.5 -0.35 0.788t-0.825 0.163ZM14.175 20.7q-0.475 0.125 -0.825 -0.175t-0.35 -0.8q0 -0.3 0.213 -0.575t0.537 -0.375q1.875 -0.6 3.062 -2.175T18 13q0 -2.5 -1.75 -4.25t-4.25 -1.75h-0.075l0.4 0.4q0.275 0.275 0.275 0.7t-0.275 0.7q-0.275 0.275 -0.7 0.275t-0.7 -0.275l-2.1 -2.1q-0.15 -0.15 -0.213 -0.325t-0.062 -0.375q0 -0.2 0.062 -0.375t0.213 -0.325l2.1 -2.1q0.275 -0.275 0.7 -0.275t0.7 0.275q0.275 0.275 0.275 0.7t-0.275 0.7l-0.4 0.4h0.075q3.35 0 5.675 2.325t2.325 5.675q0 2.725 -1.625 4.85T14.175 20.7Z"},
     {L"power_settings_new", L"F1 M11 12v-8q0 -0.425 0.288 -0.713T12 3q0.425 0 0.713 0.288T13 4v8q0 0.425 -0.288 0.713T12 13q-0.425 0 -0.713 -0.288T11 12ZM12 21q-1.85 0 -3.488 -0.713T5.65 18.35q-1.225 -1.225 -1.938 -2.863T3 12q0 -1.725 0.625 -3.275t1.75 -2.8q0.3 -0.35 0.738 -0.363T6.875 5.875q0.275 0.275 0.25 0.688T6.825 7.3q-0.875 0.95 -1.35 2.15t-0.475 2.55q0 2.9 2.05 4.95t4.95 2.05q2.925 0 4.963 -2.05T19 12q0 -1.35 -0.463 -2.55T17.2 7.3q-0.3 -0.325 -0.325 -0.738t0.25 -0.688q0.325 -0.325 0.775 -0.312t0.75 0.363q1.125 1.25 1.738 2.8T21 12q0 1.85 -0.713 3.488t-1.925 2.863q-1.213 1.225 -2.85 1.938T12 21Z"},
-    {L"battery_0_bar", L"F1 M8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v16q0 0.425 -0.288 0.713T16 22H8ZM9 20h6v-14H9v14Z"},
-    {L"battery_1_bar", L"F1 M8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v16q0 0.425 -0.288 0.713T16 22H8ZM9 18h6v-12H9v12Z"},
-    {L"battery_2_bar", L"F1 M8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v16q0 0.425 -0.288 0.713T16 22H8ZM9 16h6v-10H9v10Z"},
-    {L"battery_3_bar", L"F1 M8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v16q0 0.425 -0.288 0.713T16 22H8ZM9 14h6v-8H9v8Z"},
-    {L"battery_4_bar", L"F1 M9 12h6v-6H9v6ZM8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v16q0 0.425 -0.288 0.713T16 22H8Z"},
-    {L"battery_5_bar", L"F1 M8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v16q0 0.425 -0.288 0.713T16 22H8ZM9 10h6v-4H9v4Z"},
-    {L"battery_6_bar", L"F1 M8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v16q0 0.425 -0.288 0.713T16 22H8ZM9 8h6v-2H9v2Z"},
-    {L"battery_full", L"F1 M8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v16q0 0.425 -0.288 0.713T16 22H8Z"},
-    {L"battery_charging_full", L"F1 M16.5 19h-1.55q-0.3 0 -0.438 -0.263T14.55 18.225l2.5 -3.575q0.125 -0.15 0.288 -0.1t0.163 0.25v2.2h1.55q0.3 0 0.438 0.263T19.45 17.775L16.95 21.35q-0.125 0.15 -0.288 0.1t-0.163 -0.25v-2.2ZM8 22q-0.425 0 -0.713 -0.288T7 21v-16q0 -0.425 0.288 -0.713T8 4h2v-1q0 -0.425 0.288 -0.713T11 2h2q0.425 0 0.713 0.288T14 3v1h2q0.425 0 0.713 0.288T17 5v6.325q0 0.275 -0.2 0.475t-0.475 0.25q-1.05 0.125 -1.95 0.562T12.775 13.75q-0.8 0.8 -1.288 1.888T11 18q0 0.75 0.175 1.45t0.525 1.35q0.2 0.425 0 0.812T11.075 22H8Z"},
 };
-#define COOKIE L"M99.19 50.00C98.95 50.71 98.64 51.42 98.30 52.11C97.96 52.80 97.49 53.46 97.14 54.12C96.80 54.79 96.48 55.43 96.22 56.09C95.96 56.74 95.77 57.38 95.61 58.04C95.44 58.70 95.33 59.36 95.25 60.03C95.18 60.71 95.14 61.39 95.16 62.10C95.17 62.81 95.26 63.54 95.36 64.30C95.46 65.06 95.68 65.87 95.76 66.66C95.85 67.44 95.89 68.23 95.86 69.00C95.84 69.77 95.75 70.53 95.61 71.27C95.48 72.01 95.29 72.75 95.05 73.45C94.81 74.16 94.52 74.85 94.19 75.51C93.86 76.17 93.47 76.82 93.05 77.43C92.63 78.03 92.16 78.62 91.65 79.16C91.14 79.71 90.59 80.22 90.00 80.70C89.42 81.17 88.79 81.61 88.13 82.00C87.47 82.39 86.76 82.72 86.04 83.03C85.32 83.33 84.52 83.53 83.83 83.83C83.13 84.12 82.49 84.43 81.87 84.78C81.26 85.14 80.70 85.52 80.15 85.94C79.61 86.35 79.10 86.80 78.61 87.29C78.12 87.78 77.66 88.29 77.22 88.88C76.78 89.46 76.40 90.12 75.98 90.78C75.57 91.44 75.19 92.20 74.74 92.85C74.28 93.49 73.78 94.10 73.24 94.65C72.71 95.21 72.14 95.72 71.54 96.19C70.94 96.65 70.30 97.07 69.65 97.44C69.00 97.81 68.31 98.13 67.62 98.40C66.92 98.68 66.20 98.90 65.47 99.07C64.74 99.24 63.99 99.36 63.24 99.42C62.49 99.49 61.73 99.50 60.96 99.45C60.20 99.41 59.43 99.30 58.67 99.14C57.90 98.98 57.13 98.72 56.38 98.48C55.63 98.24 54.89 97.90 54.17 97.70C53.45 97.50 52.76 97.37 52.06 97.27C51.37 97.18 50.69 97.14 50.00 97.14C49.31 97.14 48.63 97.18 47.94 97.27C47.24 97.37 46.55 97.50 45.83 97.70C45.11 97.90 44.37 98.24 43.62 98.48C42.87 98.72 42.10 98.98 41.33 99.14C40.57 99.30 39.80 99.41 39.04 99.45C38.27 99.50 37.51 99.49 36.76 99.42C36.01 99.36 35.26 99.24 34.53 99.07C33.80 98.90 33.08 98.68 32.38 98.40C31.69 98.13 31.00 97.81 30.35 97.44C29.70 97.07 29.06 96.65 28.46 96.19C27.86 95.72 27.29 95.21 26.76 94.65C26.22 94.10 25.72 93.49 25.26 92.85C24.81 92.20 24.43 91.44 24.02 90.78C23.60 90.12 23.22 89.46 22.78 88.88C22.34 88.29 21.88 87.78 21.39 87.29C20.90 86.80 20.39 86.35 19.85 85.94C19.30 85.52 18.74 85.14 18.13 84.78C17.51 84.43 16.87 84.12 16.17 83.83C15.48 83.53 14.68 83.33 13.96 83.03C13.24 82.72 12.53 82.39 11.87 82.00C11.21 81.61 10.58 81.17 10.00 80.70C9.41 80.22 8.86 79.71 8.35 79.16C7.84 78.62 7.37 78.03 6.95 77.43C6.53 76.82 6.14 76.17 5.81 75.51C5.48 74.85 5.19 74.16 4.95 73.45C4.71 72.75 4.52 72.01 4.39 71.27C4.25 70.53 4.16 69.77 4.14 69.00C4.11 68.23 4.15 67.44 4.24 66.66C4.32 65.87 4.54 65.06 4.64 64.30C4.74 63.54 4.83 62.81 4.84 62.10C4.86 61.39 4.82 60.71 4.75 60.03C4.67 59.36 4.56 58.70 4.39 58.04C4.23 57.38 4.04 56.74 3.78 56.09C3.52 55.43 3.20 54.79 2.86 54.12C2.51 53.46 2.04 52.80 1.70 52.11C1.36 51.42 1.05 50.71 0.81 50.00C0.57 49.29 0.39 48.56 0.25 47.83C0.12 47.10 0.04 46.36 0.01 45.63C-0.02 44.89 0.01 44.16 0.08 43.43C0.15 42.70 0.28 41.97 0.45 41.26C0.63 40.55 0.85 39.85 1.13 39.17C1.40 38.48 1.72 37.81 2.09 37.16C2.46 36.52 2.88 35.89 3.35 35.29C3.82 34.70 4.35 34.13 4.91 33.59C5.47 33.05 6.15 32.58 6.71 32.07C7.27 31.56 7.79 31.06 8.26 30.54C8.73 30.01 9.13 29.48 9.51 28.92C9.88 28.37 10.21 27.80 10.51 27.20C10.81 26.61 11.08 26.00 11.30 25.35C11.53 24.70 11.71 24.02 11.87 23.30C12.03 22.58 12.09 21.78 12.26 21.04C12.43 20.30 12.64 19.57 12.90 18.87C13.16 18.17 13.47 17.50 13.83 16.85C14.18 16.21 14.57 15.59 15.01 15.01C15.44 14.42 15.92 13.87 16.42 13.36C16.93 12.84 17.47 12.36 18.05 11.92C18.62 11.48 19.23 11.08 19.86 10.72C20.49 10.36 21.15 10.04 21.83 9.77C22.51 9.50 23.22 9.27 23.94 9.10C24.66 8.92 25.41 8.80 26.17 8.73C26.93 8.66 27.74 8.70 28.49 8.68C29.24 8.65 29.98 8.66 30.68 8.58C31.38 8.50 32.04 8.37 32.69 8.21C33.34 8.05 33.96 7.85 34.57 7.61C35.19 7.37 35.78 7.10 36.37 6.77C36.96 6.45 37.54 6.09 38.12 5.66C38.70 5.24 39.26 4.69 39.85 4.23C40.45 3.77 41.06 3.29 41.69 2.89C42.33 2.49 42.99 2.15 43.66 1.85C44.33 1.55 45.03 1.31 45.72 1.11C46.42 0.91 47.13 0.77 47.85 0.67C48.56 0.57 49.28 0.52 50.00 0.52C50.72 0.52 51.44 0.57 52.15 0.67C52.87 0.77 53.58 0.91 54.28 1.11C54.97 1.31 55.67 1.55 56.34 1.85C57.01 2.15 57.67 2.49 58.31 2.89C58.94 3.29 59.55 3.77 60.15 4.23C60.74 4.69 61.30 5.24 61.88 5.66C62.46 6.09 63.04 6.45 63.63 6.77C64.22 7.10 64.81 7.37 65.43 7.61C66.04 7.85 66.66 8.05 67.31 8.21C67.96 8.37 68.62 8.50 69.32 8.58C70.02 8.66 70.76 8.65 71.51 8.68C72.26 8.70 73.07 8.66 73.83 8.73C74.59 8.80 75.34 8.92 76.06 9.10C76.78 9.27 77.49 9.50 78.17 9.77C78.85 10.04 79.51 10.36 80.14 10.72C80.77 11.08 81.38 11.48 81.95 11.92C82.53 12.36 83.07 12.84 83.58 13.36C84.08 13.87 84.56 14.42 84.99 15.01C85.43 15.59 85.82 16.21 86.17 16.85C86.53 17.50 86.84 18.17 87.10 18.87C87.36 19.57 87.57 20.30 87.74 21.04C87.91 21.78 87.97 22.58 88.13 23.30C88.29 24.02 88.47 24.70 88.70 25.35C88.92 26.00 89.19 26.61 89.49 27.20C89.79 27.80 90.12 28.37 90.49 28.92C90.87 29.48 91.27 30.01 91.74 30.54C92.21 31.06 92.73 31.56 93.29 32.07C93.85 32.58 94.53 33.05 95.09 33.59C95.65 34.13 96.18 34.70 96.65 35.29C97.12 35.89 97.54 36.52 97.91 37.16C98.28 37.81 98.60 38.48 98.87 39.17C99.15 39.85 99.37 40.55 99.55 41.26C99.72 41.97 99.85 42.70 99.92 43.43C99.99 44.16 100.02 44.89 99.99 45.63C99.96 46.36 99.88 47.10 99.75 47.83C99.61 48.56 99.43 49.29 99.19 50.00Z"
-constexpr double kRing = 318.52, kRingWidth = 2.2; // the length of COOKIE
-constexpr float kTall = 1070, kWide = 1900, kShut = 170;
 const wchar_t* kPlayIcon = L"M8 17.175v-10.35q0 -0.425 0.3 -0.713t0.7 -0.288q0.125 0 0.263 0.038T9.525 5.975l8.15 5.175q0.225 0.15 0.338 0.375t0.113 0.475q0 0.25 -0.113 0.475T17.675 12.85L9.525 18.025q-0.125 0.075 -0.263 0.113T9 18.175q-0.4 0 -0.7 -0.288T8 17.175Z";
 const wchar_t* kPauseIcon = L"M16 19q-0.825 0 -1.413 -0.588T14 17v-10q0 -0.825 0.588 -1.413T16 5q0.825 0 1.413 0.588T18 7v10q0 0.825 -0.588 1.413T16 19ZM8 19q-0.825 0 -1.413 -0.588T6 17v-10q0 -0.825 0.588 -1.413T8 5q0.825 0 1.413 0.588T10 7v10q0 0.825 -0.588 1.413T8 19Z";
 #define LOCK_ICON L"M6 22q-0.825 0 -1.413 -0.588T4 20v-10q0 -0.825 0.588 -1.413T6 8h1v-2q0 -2.075 1.463 -3.538T12 1q2.075 0 3.538 1.463T17 6v2h1q0.825 0 1.413 0.588T20 10v10q0 0.825 -0.588 1.413T18 22H6ZM12 17q0.825 0 1.413 -0.588T14 15q0 -0.825 -0.588 -1.413T12 13q-0.825 0 -1.413 0.588T10 15q0 0.825 0.588 1.413T12 17ZM9 8h6v-2q0 -1.25 -0.875 -2.125t-2.125 -0.875q-1.25 0 -2.125 0.875t-0.875 2.125v2Z"
+#define NOTE_ICON L"F1 M10 21q-1.65 0 -2.825 -1.175t-1.175 -2.825q0 -1.65 1.175 -2.825t2.825 -1.175q0.575 0 1.062 0.138T12 13.55v-9.55q0 -0.425 0.288 -0.713T13 3h4q0.425 0 0.713 0.288T18 4v2q0 0.425 -0.288 0.713T17 7H14v10q0 1.65 -1.175 2.825t-2.825 1.175Z"
+#define BELL_ICON L"F1 M5 19q-0.425 0 -0.713 -0.288T4 18q0 -0.425 0.288 -0.713T5 17h1v-7q0 -2.075 1.25 -3.688T10.5 4.2v-0.7q0 -0.625 0.438 -1.062T12 2q0.625 0 1.062 0.438T13.5 3.5v0.7q2 0.5 3.25 2.113T18 10v7h1q0.425 0 0.713 0.288T20 18q0 0.425 -0.288 0.713T19 19H5ZM12 22q-0.825 0 -1.413 -0.588T10 20h4q0 0.825 -0.588 1.413T12 22Z"
 #define PREV_ICON L"M5.5 17v-10q0 -0.425 0.288 -0.713T6.5 6q0.425 0 0.713 0.288T7.5 7v10q0 0.425 -0.288 0.713T6.5 18q-0.425 0 -0.713 -0.288T5.5 17ZM16.95 16.975L10.75 12.825q-0.225 -0.15 -0.338 -0.363T10.3 12q0 -0.25 0.113 -0.463T10.75 11.175l6.2 -4.15q0.125 -0.1 0.275 -0.125t0.275 -0.025q0.4 0 0.7 0.275t0.3 0.725v8.25q0 0.45 -0.3 0.725t-0.7 0.275q-0.125 0 -0.275 -0.025t-0.275 -0.125Z"
 #define NEXT_ICON L"M16.5 17v-10q0 -0.425 0.288 -0.713T17.5 6q0.425 0 0.713 0.288T18.5 7v10q0 0.425 -0.288 0.713T17.5 18q-0.425 0 -0.713 -0.288T16.5 17ZM5.5 16.125v-8.25q0 -0.45 0.3 -0.725t0.7 -0.275q0.125 0 0.275 0.025t0.275 0.125l6.2 4.15q0.225 0.15 0.338 0.363T13.7 12q0 0.25 -0.113 0.463T13.25 12.825L7.05 16.975q-0.125 0.1 -0.275 0.125t-0.275 0.025q-0.4 0 -0.7 -0.275t-0.3 -0.725Z"
 #define FONT(w) L"FontFamily='@" w L"'"
-#define RING L"<Path.RenderTransform><TransformGroup><ScaleTransform ScaleX='1.1' ScaleY='1.1'/><TranslateTransform X='-5' Y='-5'/><RotateTransform Angle='-80' CenterX='50' CenterY='50'/></TransformGroup></Path.RenderTransform>"
 #define ICON(size, attrs) L"<Viewbox Width='" size L"' Height='" size L"' IsHitTestVisible='False'><Canvas Width='24' Height='24'><Path " attrs L"/></Canvas></Viewbox>"
 
+// The colour and the rim over a pane's glass. `out`: as far as its own padding
+#define GLASS(out, round, tint) L"<Border Grid.RowSpan='9' Grid.ColumnSpan='9' Margin='" out L"' CornerRadius='" round L"' Background='{StaticResource " tint L"}' BorderThickness='2' BorderBrush='{StaticResource rim}' IsHitTestVisible='False'/>"
+#define CARD(name) L"<Grid x:Name='" name L"' Width='680' Padding='44' CornerRadius='56' Margin='0,0,0,136' VerticalAlignment='Bottom' IsHitTestVisible='False'>" GLASS(L"-44", L"56", L"sheet") L"<StackPanel>"
+#define TAB(name, say) L"<Button x:Name='" name L"' Style='{StaticResource key}' Width='88' Height='88' CornerRadius='44' Background='Transparent' AutomationProperties.Name='" say L"'>"
+#define ORDER(name, icon) L"<Button x:Name='" name L"' Style='{StaticResource key}' Width='186' Height='152' CornerRadius='36' Background='Transparent'><StackPanel Spacing='12'>" ICON(L"48", L"x:Name='" name L"Icon' Data='" icon L"' Fill='{StaticResource ink}'") L"<TextBlock x:Name='" name L"Text' " FONT(L"500") L" FontSize='28' HorizontalAlignment='Center' Foreground='{StaticResource ink}'/></StackPanel></Button>"
 const wchar_t kMarkup[] =
 L"<Grid xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'><Grid.Resources>"
-L"<SolidColorBrush x:Key='ink'/><SolidColorBrush x:Key='dim'/><SolidColorBrush x:Key='accent'/><SolidColorBrush x:Key='label'/><SolidColorBrush x:Key='onaccent'/><SolidColorBrush x:Key='card'/><SolidColorBrush x:Key='soft'/><SolidColorBrush x:Key='faint'/><SolidColorBrush x:Key='hill'/><SolidColorBrush x:Key='sheet'/><SolidColorBrush x:Key='alarm' Color='#F97A6F'/>"
+L"<SolidColorBrush x:Key='ink'/><SolidColorBrush x:Key='dim'/><SolidColorBrush x:Key='accent'/><SolidColorBrush x:Key='label'/><SolidColorBrush x:Key='onaccent'/><SolidColorBrush x:Key='card'/><SolidColorBrush x:Key='soft'/><SolidColorBrush x:Key='faint'/><SolidColorBrush x:Key='sheet'/>"
+L"<LinearGradientBrush x:Key='rim' StartPoint='0,0' EndPoint='0,1'><GradientStop Offset='0' Color='#66FFFFFF'/><GradientStop Offset='.14' Color='#22FFFFFF'/><GradientStop Offset='.86' Color='#16FFFFFF'/><GradientStop Offset='1' Color='#3CFFFFFF'/></LinearGradientBrush>"
 L"<Style x:Key='key' TargetType='Button'>"
 L"<Setter Property='IsTabStop' Value='False'/><Setter Property='AllowFocusOnInteraction' Value='False'/><Setter Property='Height' Value='72'/><Setter Property='Width' Value='72'/>"
 L"<Setter Property='CornerRadius' Value='36'/><Setter Property='Background' Value='{StaticResource soft}'/><Setter Property='Foreground' Value='{StaticResource ink}'/>"
@@ -418,98 +532,65 @@ L"<VisualState x:Name='Pressed'><Storyboard><DoubleAnimation Storyboard.TargetNa
 L"</VisualStateGroup></VisualStateManager.VisualStateGroups>"
 L"<Rectangle x:Name='over' Fill='White' Opacity='0'/><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' Foreground='{TemplateBinding Foreground}'/></Grid>"
 L"</ControlTemplate></Setter.Value></Setter></Style></Grid.Resources>"
-L"<Image x:Name='wall' Stretch='UniformToFill' HorizontalAlignment='Center' VerticalAlignment='Center' IsHitTestVisible='False'/><Image x:Name='blur' Stretch='UniformToFill' HorizontalAlignment='Center' VerticalAlignment='Center' IsHitTestVisible='False'/>"
-L"<Viewbox Stretch='Uniform'><Grid Width='2560' Height='1440'><Grid Height='1070' Width='1900' Margin='0,0,0,40' HorizontalAlignment='Center' VerticalAlignment='Center'>"
-L"<Canvas x:Name='glass' IsHitTestVisible='False'/>"
-L"<Grid x:Name='shut' IsHitTestVisible='False' HorizontalAlignment='Center' VerticalAlignment='Center'>" ICON(L"76", L"Data='" LOCK_ICON L"' Fill='{StaticResource accent}'") L"</Grid>"
-L"<StackPanel x:Name='panel' Orientation='Horizontal' Spacing='24' Padding='24' HorizontalAlignment='Center'>"
+L"<Image x:Name='wall' Stretch='UniformToFill' HorizontalAlignment='Center' VerticalAlignment='Center' IsHitTestVisible='False'/>"
+L"<Grid x:Name='shade' IsHitTestVisible='False'><Rectangle><Rectangle.Fill><LinearGradientBrush StartPoint='0,0' EndPoint='1,0'><GradientStop Offset='0' Color='#B8040817'/><GradientStop Offset='.62' Color='#00040817'/></LinearGradientBrush></Rectangle.Fill></Rectangle>"
+L"<Rectangle><Rectangle.Fill><LinearGradientBrush StartPoint='0,1' EndPoint='0,0'><GradientStop Offset='0' Color='#A0040817'/><GradientStop Offset='.34' Color='#00040817'/></LinearGradientBrush></Rectangle.Fill></Rectangle></Grid>"
+L"<Viewbox Stretch='Uniform'><Grid x:Name='stage' Width='2560' Height='1440'>"
+L"<Grid x:Name='shut' Width='170' Height='170' CornerRadius='54' IsHitTestVisible='False' HorizontalAlignment='Center' VerticalAlignment='Center'>" GLASS(L"0", L"54", L"card") ICON(L"76", L"Data='" LOCK_ICON L"' Fill='{StaticResource accent}'") L"</Grid>"
+L"<Grid x:Name='panel'>"
+L"<StackPanel IsHitTestVisible='False' Margin='130,150,0,0'><TextBlock x:Name='clock' " FONT(L"400") L" FontSize='300' LineHeight='240' LineStackingStrategy='BlockLineHeight' CharacterSpacing='-20' Margin='-14,0,0,0' Typography.NumeralAlignment='Tabular' Foreground='{StaticResource ink}'/>"
+L"<TextBlock x:Name='date' " FONT(L"500") L" FontSize='40' Margin='0,44,0,0' Foreground='{StaticResource ink}'/></StackPanel>"
+L"<Grid x:Name='line' IsHitTestVisible='False' HorizontalAlignment='Left' VerticalAlignment='Bottom' Margin='130,0,0,248'><TextBlock x:Name='now' " FONT(L"650") L" Width='1000' FontSize='52' LineHeight='62' LineStackingStrategy='BlockLineHeight' MaxLines='3' TextWrapping='Wrap' TextTrimming='CharacterEllipsis' Foreground='{StaticResource ink}'/></Grid>"
+L"<StackPanel IsHitTestVisible='False' Orientation='Horizontal' Spacing='24' Height='112' HorizontalAlignment='Right' VerticalAlignment='Bottom' Margin='0,0,130,80'><TextBlock Text='Presiona una tecla para entrar' " FONT(L"500") L" FontSize='30' VerticalAlignment='Center' Foreground='{StaticResource ink}'/><Ellipse x:Name='face' Width='76' Height='76'/></StackPanel>"
 
-L"<Grid x:Name='left' Width='590' RowSpacing='24'><Grid.RowDefinitions><RowDefinition Height='274'/><RowDefinition Height='Auto'/><RowDefinition Height='*'/></Grid.RowDefinitions>"
-L"<Grid x:Name='weather' IsHitTestVisible='False' CornerRadius='38' Background='{StaticResource card}'>"
-L"<StackPanel Orientation='Horizontal' Spacing='26' Margin='32,30,0,0' VerticalAlignment='Top'>" ICON(L"84", L"x:Name='skyIcon' Fill='{StaticResource accent}'")
-L"<TextBlock x:Name='temp' " FONT(L"400") L" FontSize='76' LineHeight='84' LineStackingStrategy='BlockLineHeight' Foreground='{StaticResource ink}'/>"
-L"<StackPanel VerticalAlignment='Center'><TextBlock x:Name='skyWord' " FONT(L"650") L" FontSize='30' MaxWidth='310' TextTrimming='CharacterEllipsis' Foreground='{StaticResource ink}'/><TextBlock x:Name='range' " FONT(L"500") L" FontSize='25' Foreground='{StaticResource dim}'/></StackPanel></StackPanel>"
-L"<Canvas x:Name='curve' Width='590' Height='150' VerticalAlignment='Bottom'/></Grid>"
-L"<Grid x:Name='week' IsHitTestVisible='False' CornerRadius='38' Background='{StaticResource card}' Grid.Row='1' Padding='24'>"
-L"</Grid>"
-L"<Grid x:Name='month' IsHitTestVisible='False' CornerRadius='38' Background='{StaticResource card}' Grid.Row='1' Grid.RowSpan='2' Padding='32' Visibility='Collapsed'>"
-L"<Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='*'/></Grid.RowDefinitions><TextBlock x:Name='monthName' " FONT(L"650") L" FontSize='30' Foreground='{StaticResource ink}'/><Grid x:Name='days' Grid.Row='1' Margin='0,16,0,0'/></Grid>"
-L"<Grid x:Name='music' Grid.Row='2' CornerRadius='38' Background='{StaticResource card}'>"
-L"<Image x:Name='cover' Stretch='UniformToFill' HorizontalAlignment='Center' VerticalAlignment='Center'/>"
-L"<Rectangle><Rectangle.Fill><LinearGradientBrush StartPoint='0,0' EndPoint='0,1'><GradientStop x:Name='g0' Offset='.4'/><GradientStop x:Name='g1' Offset='.76'/></LinearGradientBrush></Rectangle.Fill></Rectangle>"
-L"<StackPanel VerticalAlignment='Bottom' Padding='36'>"
-L"<TextBlock x:Name='song' " FONT(L"650") L" FontSize='42' Foreground='{StaticResource ink}' TextTrimming='CharacterEllipsis' TextWrapping='NoWrap'/>"
-L"<TextBlock x:Name='artist' " FONT(L"500") L" FontSize='30' Foreground='{StaticResource dim}' TextTrimming='CharacterEllipsis' TextWrapping='NoWrap'/>"
-L"<StackPanel Orientation='Horizontal' Spacing='18' Margin='0,24,0,0'>"
-L"<Button x:Name='previous' Style='{StaticResource key}' AutomationProperties.Name='Anterior'>" ICON(L"40", L"Data='" PREV_ICON L"' Fill='{StaticResource ink}'") L"</Button>"
-L"<Button x:Name='play' Style='{StaticResource key}' Width='132' Background='{StaticResource accent}' AutomationProperties.Name='Pausar'><Grid>" ICON(L"40", L"x:Name='pauseIcon' Data='@pause' Fill='{StaticResource onaccent}'") ICON(L"40", L"x:Name='playIcon' Data='@play' Fill='{StaticResource onaccent}'") L"</Grid></Button>"
-L"<Button x:Name='next' Style='{StaticResource key}' AutomationProperties.Name='Siguiente'>" ICON(L"40", L"Data='" NEXT_ICON L"' Fill='{StaticResource ink}'") L"</Button>"
-L"</StackPanel></StackPanel></Grid></Grid>"
+L"<Grid x:Name='deck' HorizontalAlignment='Left' VerticalAlignment='Bottom' Margin='130,0,0,80'>"
+CARD(L"c0") L"<Grid ColumnSpacing='24' Height='150'><Grid.ColumnDefinitions><ColumnDefinition Width='150'/><ColumnDefinition/></Grid.ColumnDefinitions>"
+L"<Grid CornerRadius='24' Background='{StaticResource soft}'>" ICON(L"64", L"Data='" NOTE_ICON L"' Fill='{StaticResource dim}'") L"<Image x:Name='cover' Stretch='UniformToFill' HorizontalAlignment='Center' VerticalAlignment='Center'/></Grid>"
+L"<StackPanel Grid.Column='1' VerticalAlignment='Center' Spacing='4'><TextBlock x:Name='song' " FONT(L"650") L" FontSize='40' LineHeight='48' LineStackingStrategy='BlockLineHeight' MaxLines='2' TextWrapping='Wrap' TextTrimming='CharacterEllipsis' Foreground='{StaticResource ink}'/><TextBlock x:Name='artist' " FONT(L"500") L" FontSize='28' TextTrimming='CharacterEllipsis' Foreground='{StaticResource dim}'/></StackPanel></Grid>"
+L"<Canvas x:Name='lyrics' Width='592' Height='204' Margin='0,30,0,0'><Canvas.Clip><RectangleGeometry Rect='0,0,592,204'/></Canvas.Clip><StackPanel x:Name='lines' Canvas.Top='51' Width='592'/></Canvas>"
+L"<Canvas Width='592' Height='28' Margin='0,28,0,0'><Path x:Name='rail' Stroke='{StaticResource soft}' StrokeThickness='7' StrokeStartLineCap='Round' StrokeEndLineCap='Round'/><Path x:Name='wave' Stroke='{StaticResource accent}' StrokeThickness='7' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/></Canvas>"
+L"<StackPanel Orientation='Horizontal' Spacing='20' Margin='0,28,0,0' HorizontalAlignment='Center'>"
+L"<Button x:Name='previous' Style='{StaticResource key}' Width='80' Height='80' CornerRadius='40' Background='Transparent' AutomationProperties.Name='Anterior'>" ICON(L"46", L"Data='" PREV_ICON L"' Fill='{StaticResource ink}'") L"</Button>"
+L"<Button x:Name='play' Style='{StaticResource key}' Width='80' Height='80' CornerRadius='40' Background='{StaticResource accent}' AutomationProperties.Name='Pausar'><Grid>" ICON(L"46", L"x:Name='pauseIcon' Data='@pause' Fill='{StaticResource onaccent}'") ICON(L"46", L"x:Name='playIcon' Data='@play' Fill='{StaticResource onaccent}'") L"</Grid></Button>"
+L"<Button x:Name='next' Style='{StaticResource key}' Width='80' Height='80' CornerRadius='40' Background='Transparent' AutomationProperties.Name='Siguiente'>" ICON(L"46", L"Data='" NEXT_ICON L"' Fill='{StaticResource ink}'") L"</Button>"
+L"</StackPanel></StackPanel></Grid>"
 
-L"<StackPanel Width='624' VerticalAlignment='Center'>"
-L"<TextBlock x:Name='clock' IsHitTestVisible='False' " FONT(L"400") L" FontSize='196' LineHeight='186' LineStackingStrategy='BlockLineHeight' CharacterSpacing='-20' Typography.NumeralAlignment='Tabular' HorizontalAlignment='Center' Foreground='{StaticResource label}'/>"
-L"<TextBlock x:Name='date' IsHitTestVisible='False' " FONT(L"500") L" FontSize='34' Margin='0,16,0,0' HorizontalAlignment='Center' Foreground='{StaticResource ink}'/>"
-L"<Viewbox IsHitTestVisible='False' Width='410' Height='410' Margin='0,32,0,26'><Canvas Width='116' Height='116'><Canvas Canvas.Left='8' Canvas.Top='8'>"
-L"<Path Data='" COOKIE L"' Stroke='{StaticResource soft}' StrokeThickness='2.2'>" RING L"</Path>"
-L"<Path x:Name='done' Data='" COOKIE L"' Stroke='{StaticResource accent}' StrokeThickness='2.2' StrokeDashCap='Round' StrokeStartLineCap='Round' Opacity='0'>" RING L"</Path>"
-L"<Path x:Name='face' Data='" COOKIE L"'/></Canvas></Canvas></Viewbox>"
-L"<TextBlock IsHitTestVisible='False' " FONT(L"500") L" FontSize='36' HorizontalAlignment='Center' Foreground='{StaticResource ink}'><Run x:Name='hello'/><Run x:Name='name' " FONT(L"650") L" Foreground='{StaticResource label}'/></TextBlock>"
-L"<Border IsHitTestVisible='False' Margin='0,22,0,0' Height='72' Padding='36,0' CornerRadius='36' HorizontalAlignment='Center' Background='{StaticResource card}'><StackPanel Orientation='Horizontal' Spacing='16'>" ICON(L"32", L"Data='" LOCK_ICON L"' Fill='{StaticResource accent}'")
-L"<TextBlock Text='Presiona una tecla para entrar' " FONT(L"500") L" FontSize='26' VerticalAlignment='Center' Foreground='{StaticResource ink}'/></StackPanel></Border>"
-L"<StackPanel x:Name='power' Orientation='Horizontal' Spacing='12' Height='64' Margin='0,20,0,0' HorizontalAlignment='Center'>"
-L"<StackPanel x:Name='battery' IsHitTestVisible='False' Orientation='Horizontal' Spacing='6' Margin='0,0,14,0'>" ICON(L"34", L"x:Name='cell'") L"<TextBlock x:Name='percent' " FONT(L"650") L" FontSize='25' VerticalAlignment='Center' Typography.NumeralAlignment='Tabular'/></StackPanel>"
-L"<Button x:Name='suspend' Style='{StaticResource key}' Height='64' Width='64' CornerRadius='32' Background='{StaticResource card}' AutomationProperties.Name='Suspender'>" ICON(L"34", L"Data='@bedtime' Fill='{StaticResource ink}'") L"</Button>"
-L"<Button x:Name='restart' Style='{StaticResource key}' Height='64' Width='64' CornerRadius='32' Background='{StaticResource card}' AutomationProperties.Name='Reiniciar'>" ICON(L"34", L"Data='@restart_alt' Fill='{StaticResource ink}'") L"</Button>"
-L"<Button x:Name='shutdown' Style='{StaticResource key}' Height='64' Width='64' CornerRadius='32' Background='{StaticResource card}' AutomationProperties.Name='Apagar'>" ICON(L"34", L"Data='@power_settings_new' Fill='{StaticResource ink}'") L"</Button>"
-L"</StackPanel></StackPanel>"
+CARD(L"c1") L"<TextBlock x:Name='skyWord' " FONT(L"650") L" FontSize='40' Foreground='{StaticResource ink}'/><TextBlock x:Name='range' " FONT(L"500") L" FontSize='28' Margin='0,4,0,0' Foreground='{StaticResource dim}'/><Grid x:Name='hours' Margin='0,36,0,0'/><Grid x:Name='week' Margin='0,36,0,0'/></StackPanel></Grid>"
+CARD(L"c2") L"<StackPanel x:Name='apps' Spacing='28'/></StackPanel></Grid>"
+CARD(L"c3") L"<TextBlock x:Name='charge' " FONT(L"650") L" FontSize='40' Foreground='{StaticResource ink}'/><TextBlock x:Name='plug' " FONT(L"500") L" FontSize='28' Margin='0,4,0,0' Foreground='{StaticResource dim}'/>"
+L"<StackPanel x:Name='orders' Orientation='Horizontal' Spacing='17' Margin='0,36,0,0'>" ORDER(L"suspend", L"@bedtime") ORDER(L"restart", L"@restart_alt") ORDER(L"shutdown", L"@power_settings_new") L"</StackPanel></StackPanel></Grid>"
 
-L"<Grid x:Name='right' Width='590'><Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='*'/></Grid.RowDefinitions>"
-L"<Grid x:Name='lyrics' IsHitTestVisible='False' CornerRadius='38' Background='{StaticResource card}' Height='430' Margin='0,0,0,24' Visibility='Collapsed'>"
-L"<Canvas><StackPanel x:Name='lines' Canvas.Left='36' Canvas.Top='150' Width='518'/></Canvas></Grid>"
-L"<Grid x:Name='notes' IsHitTestVisible='False' CornerRadius='38' Background='{StaticResource card}' Grid.Row='1' Padding='32'>"
-L"<Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/><RowDefinition Height='*'/></Grid.RowDefinitions>"
-L"<TextBlock Text='Notificaciones' " FONT(L"650") L" FontSize='30' Foreground='{StaticResource ink}'/><StackPanel x:Name='apps' Grid.Row='1' Spacing='14' Margin='0,24,0,0'/>"
-L"<StackPanel x:Name='cat' Grid.Row='2' Spacing='18' VerticalAlignment='Center' HorizontalAlignment='Center'><Viewbox Width='290'><Canvas Width='24' Height='15'>"
-L"<Canvas RenderTransformOrigin='.5,1' Width='24' Height='15'><Canvas.RenderTransform><ScaleTransform x:Name='breath'/></Canvas.RenderTransform><Path x:Name='fur' Fill='{StaticResource accent}'/><Path x:Name='stripes' Fill='{StaticResource accent}' Opacity='.6'/><Path x:Name='eyes' Fill='{StaticResource onaccent}'/></Canvas>"
-L"<TextBlock x:Name='z1' Text='z' Canvas.Left='3' Opacity='0' " FONT(L"650") L" FontSize='4' Foreground='{StaticResource accent}'><TextBlock.RenderTransform><TranslateTransform x:Name='m1'/></TextBlock.RenderTransform></TextBlock>"
-L"<TextBlock x:Name='z2' Text='z' Canvas.Left='5' Canvas.Top='-1' Opacity='0' " FONT(L"650") L" FontSize='4' Foreground='{StaticResource accent}'><TextBlock.RenderTransform><TranslateTransform x:Name='m2'/></TextBlock.RenderTransform></TextBlock>"
-L"</Canvas></Viewbox><TextBlock x:Name='calm' Text='Todo al día' " FONT(L"650") L" FontSize='30' HorizontalAlignment='Center' Foreground='{StaticResource ink}'/></StackPanel></Grid></Grid>"
-L"</StackPanel></Grid>"
-
-L"<Grid x:Name='ask' Width='6000' Height='4000' Margin='-1720,-1280' Background='#99000000' Visibility='Collapsed'><StackPanel x:Name='sheet' Width='760' Padding='52' CornerRadius='54' Background='{StaticResource sheet}' BorderThickness='2' BorderBrush='#3CFFFFFF' HorizontalAlignment='Center' VerticalAlignment='Center'>"
-ICON(L"84", L"x:Name='askIcon' Fill='{StaticResource accent}'")
-L"<TextBlock x:Name='askTitle' " FONT(L"650") L" FontSize='46' Margin='0,18,0,12' TextAlignment='Center' TextWrapping='Wrap' Foreground='{StaticResource ink}'/><TextBlock x:Name='askText' " FONT(L"500") L" FontSize='29' LineHeight='40' TextAlignment='Center' TextWrapping='Wrap' Foreground='{StaticResource dim}'/>"
-L"<Grid x:Name='answers' ColumnSpacing='18' Margin='0,40,0,0'><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>"
-L"<Button x:Name='no' Style='{StaticResource key}' Width='319' Height='88' CornerRadius='44'><TextBlock Text='Cancelar' " FONT(L"650") L" FontSize='31' Foreground='{StaticResource ink}'/></Button>"
-L"<Button x:Name='yes' Grid.Column='1' Style='{StaticResource key}' Width='319' Height='88' CornerRadius='44' Background='{StaticResource accent}'><TextBlock x:Name='yesText' " FONT(L"650") L" FontSize='31' Foreground='{StaticResource onaccent}'/></Button></Grid></StackPanel></Grid>"
-L"</Grid></Viewbox></Grid>";
+L"<Grid x:Name='dock' Height='112' CornerRadius='56' HorizontalAlignment='Left' VerticalAlignment='Bottom'>" GLASS(L"0", L"56", L"card") L"<StackPanel Orientation='Horizontal' Spacing='8' Margin='12'>"
+TAB(L"t0", L"Música") L"<Grid>" ICON(L"42", L"x:Name='i0' Data='" NOTE_ICON L"' Fill='{StaticResource ink}'") L"<Ellipse x:Name='disc' Width='60' Height='60'/></Grid></Button>"
+TAB(L"t1", L"Clima y calendario") ICON(L"42", L"x:Name='i1' Fill='{StaticResource ink}'") L"</Button>"
+TAB(L"t2", L"Notificaciones") L"<Grid>" ICON(L"42", L"x:Name='i2' Data='" BELL_ICON L"' Fill='{StaticResource ink}'") L"<Ellipse x:Name='dot' Width='16' Height='16' Margin='0,-2,-4,0' HorizontalAlignment='Right' VerticalAlignment='Top' Fill='{StaticResource accent}'/></Grid></Button>"
+TAB(L"t3", L"Energía") ICON(L"42", L"x:Name='i3' Data='@power_settings_new' Fill='{StaticResource ink}'") L"</Button>"
+L"</StackPanel></Grid></Grid></Grid></Grid></Viewbox></Grid>";
 
 struct Drawn {
-    Grid all{nullptr};
-    FrameworkElement glassHost{nullptr}, shut{nullptr}, panel{nullptr}, left{nullptr}, right{nullptr}, music{nullptr}, playIcon{nullptr}, pauseIcon{nullptr}, blur{nullptr}, week{nullptr}, month{nullptr}, lyrics{nullptr}, power{nullptr}, battery{nullptr}, cat{nullptr}, calm{nullptr}, ask{nullptr}, answers{nullptr};
-    Grid days{nullptr};
-    Canvas curve{nullptr};
+    Grid all{nullptr}, hours{nullptr}, week{nullptr};
+    FrameworkElement shut{nullptr}, panel{nullptr}, shade{nullptr}, line{nullptr}, deck{nullptr}, dock{nullptr}, lyrics{nullptr}, orders{nullptr}, playIcon{nullptr}, pauseIcon{nullptr};
+    FrameworkElement card[4]{nullptr, nullptr, nullptr, nullptr};
+    Button tab[4]{nullptr, nullptr, nullptr, nullptr};
+    Shapes::Path icon[4]{nullptr, nullptr, nullptr, nullptr};
+    TextBlock clock{nullptr}, date{nullptr}, now{nullptr}, song{nullptr}, artist{nullptr}, skyWord{nullptr}, range{nullptr}, charge{nullptr}, plug{nullptr};
     StackPanel lines{nullptr}, apps{nullptr};
-    Shapes::Path skyIcon{nullptr}, cell{nullptr}, askIcon{nullptr};
-    TextBlock temp{nullptr}, skyWord{nullptr}, range{nullptr}, monthName{nullptr}, percent{nullptr}, askTitle{nullptr}, askText{nullptr}, yesText{nullptr};
-    Animation::Storyboard asleep{nullptr};
-    event_token outside;
     Image cover{nullptr};
-    TextBlock song{nullptr}, artist{nullptr}, clock{nullptr}, date{nullptr};
-    Documents::Run hello{nullptr};
-    GradientStop g0{nullptr}, g1{nullptr};
-    Shapes::Path done{nullptr};
-    std::vector<std::pair<Button, event_token>> buttons;
-    wc::CompositionRoundedRectangleGeometry shape{nullptr};
-    wc::CompositionColorBrush tint{nullptr};
-    wc::CompositionEasingFunction ease{nullptr};
-    int turn = -1, skyTurn = -1, linesTurn = -1, appsTurn = -1, today = 0, line = -2, cells = -1, asked = 0;
-    size_t shownApps = 99;
-    bool quiet = true, first = true;
+    Shapes::Ellipse disc{nullptr}, dot{nullptr};
+    Shapes::Path wave{nullptr}, rail{nullptr};
+    std::vector<std::function<void()>> undo; // every handler of ours, taken off before the code goes
+    DispatcherTimer wait{nullptr};
+    int open = -1, next = -1, fixed = -1; // the card that is open, the one about to be, the one that never closes
+    bool pinned = false, has[4]{};
+    std::map<std::wstring, std::wstring> glazed; // pane: the glass it shows
+    int panes = -1, turn = -1, skyTurn = -1, linesTurn = -1, today = 0, sung = -2, asked = -1;
+    double waved = -1;
+    bool first = true;
     ULONGLONG opened = 0, sent = 0, wall = 0;
     std::vector<Line> words;
     std::vector<double> tops;
-    std::wstring painted;
+    std::wstring painted, told, plan = L"?", name;
+    struct { bool on[4]{true, true, true, true}; int open = -1; std::vector<std::pair<long long, std::wstring>> next; } wish; // vitral-lock.txt
 } ui;
 bool g_broken = false;
 
@@ -521,26 +602,57 @@ void Fade(UIElement const& e, float to, int ms, int delay = 0) {
     a.InsertKeyFrame(1, to); a.Duration(Ms(ms)); a.DelayTime(Ms(delay));
     v.StartAnimation(L"Opacity", a);
 }
-void Glass(float2 size, float radius, int delay) {
-    auto c = ui.shape.Compositor();
-    auto move = [&](const wchar_t* what, float2 to) { auto a = c.CreateVector2KeyFrameAnimation(); a.InsertKeyFrame(1, to, ui.ease); a.Duration(Ms(600)); a.DelayTime(Ms(delay)); ui.shape.StartAnimation(what, a); };
-    move(L"Size", size); move(L"Offset", {(1900 - size.x) / 2, (kTall - size.y) / 2}); move(L"CornerRadius", {radius, radius});
+void Slide(UIElement const& e, float to, int ms, int delay = 0) {
+    Hosting::ElementCompositionPreview::SetIsTranslationEnabled(e, true);
+    auto v = VisualOf(e);
+    auto a = v.Compositor().CreateVector3KeyFrameAnimation();
+    a.InsertKeyFrame(1, {0, to, 0}, v.Compositor().CreateCubicBezierEasingFunction({.25f, .1f}, {.1f, 1})); a.Duration(Ms(ms)); a.DelayTime(Ms(delay));
+    v.StartAnimation(L"Translation", a);
 }
-constexpr int kRest = 700, kLock = 350; // the wallpaper alone, then blurred, then the padlock opens
-void Close();
+Brush Ink(const wchar_t* key) { return ui.all.Resources().Lookup(box_value(key)).as<Brush>(); }
+void Show(UIElement const& e, bool on) { if (auto v = on ? Visibility::Visible : Visibility::Collapsed; e.Visibility() != v) e.Visibility(v); }
+template <class T> void Set(T const& t, std::wstring const& s) { if (t.Text() != s) t.Text(s); }
+
+// ---- the cards: a glance with the mouse, and a click keeps one open until the next click
+void Calm();
+void Turn(int i) { // to that card, or -1: to the one that never closes, if any
+    if (i < 0 || !ui.has[i]) i = ui.fixed;
+    ui.next = i;
+    if (i == ui.open) return;
+    ui.open = i;
+    Calm();
+    for (int j = 0; j < 4; j++) {
+        bool on = j == i;
+        ui.card[j].IsHitTestVisible(on);
+        Fade(ui.card[j], on ? 1 : 0, on ? 250 : 200, on ? 60 : 0); Slide(ui.card[j], on ? 0 : 24, 380);
+        ui.tab[j].Background(on ? Ink(L"accent") : SolidColorBrush(Color{0, 0, 0, 0})); ui.icon[j].Fill(Ink(on ? L"onaccent" : L"ink"));
+    }
+    ui.dot.Fill(Ink(i == 2 ? L"onaccent" : L"accent"));
+    Fade(ui.line, i < 0 ? 1 : 0, 300);
+}
+void Later(int i, int ms) { ui.wait.Stop(); ui.next = i; ui.wait.Interval(Ms(ms)); ui.wait.Start(); }
+void Pin(int i) {
+    ui.wait.Stop();
+    ui.pinned = !(ui.pinned && ui.open == i);
+    Turn(ui.pinned ? i : -1);
+}
+bool Over(in::PointerRoutedEventArgs const& e) { // still on the glass, or in the gap between the two panes
+    auto in = [&](FrameworkElement const& f, double below) { auto p = e.GetCurrentPoint(f).Position(); return p.X >= 0 && p.Y >= 0 && p.X < f.ActualWidth() && p.Y < f.ActualHeight() + below; };
+    return in(ui.dock, 0) || (ui.open >= 0 && in(ui.card[ui.open], 24));
+}
+
+constexpr int kRest = 500, kLock = 350; // the wallpaper with the padlock, then everything else
 void Open() { // everything from the start, on the compositor's own clock
     ui.opened = GetTickCount64();
-    Close();
-    ui.shape.Size({kShut, kShut}); ui.shape.Offset({(1900 - kShut) / 2, (kTall - kShut) / 2}); ui.shape.CornerRadius({54, 54});
-    VisualOf(ui.blur).Opacity(0); VisualOf(ui.shut).Opacity(1); VisualOf(ui.panel).Opacity(0); VisualOf(ui.panel).Scale({.94f, .94f, 1});
-    Fade(ui.blur, 1, 700, kRest);
-    Glass({kWide, kTall}, 60, kRest + kLock);
-    Fade(ui.shut, 0, 200, kRest + kLock);
-    Fade(ui.panel, 1, 350, kRest + kLock + 380);
+    ui.wait.Stop(); ui.pinned = false; ui.open = -2; Turn(-1);
+    VisualOf(ui.shade).Opacity(0); VisualOf(ui.shut).Opacity(1); VisualOf(ui.panel).Opacity(0);
+    Slide(ui.panel, 28, 1);
+    Fade(ui.shade, 1, 600, kRest); Fade(ui.shut, 0, 250, kRest + kLock);
+    Fade(ui.panel, 1, 450, kRest + kLock + 100);
     auto v = VisualOf(ui.panel);
     auto a = v.Compositor().CreateVector3KeyFrameAnimation();
-    a.InsertKeyFrame(1, {1, 1, 1}, ui.ease); a.Duration(Ms(600)); a.DelayTime(Ms(kRest + kLock));
-    v.StartAnimation(L"Scale", a);
+    a.InsertKeyFrame(0, {0, 28, 0}); a.InsertKeyFrame(1, {0, 0, 0}, v.Compositor().CreateCubicBezierEasingFunction({.25f, .1f}, {.1f, 1})); a.Duration(Ms(700)); a.DelayTime(Ms(kRest + kLock + 100));
+    v.StartAnimation(L"Translation", a);
 }
 
 bool Hex(std::wstring const& s, size_t from, Color& out) {
@@ -553,7 +665,7 @@ void Paint(Color seed, Color const* own) { // own: the user's colour for the tex
     auto res = ui.all.Resources();
     Animation::Storyboard all;
     auto to = [&](DependencyObject const& o, Color c) {
-        if (ui.first) { if (auto b = o.try_as<SolidColorBrush>()) b.Color(c); else o.as<GradientStop>().Color(c); return; }
+        if (ui.first) { o.as<SolidColorBrush>().Color(c); return; }
         Animation::ColorAnimation a; a.To(c); a.Duration(DurationHelper::FromTimeSpan(Ms(500))); a.EnableDependentAnimation(true);
         Animation::Storyboard::SetTarget(a, o); Animation::Storyboard::SetTargetProperty(a, L"Color");
         all.Children().Append(a);
@@ -561,107 +673,68 @@ void Paint(Color seed, Color const* own) { // own: the user's colour for the tex
     auto brush = [&](const wchar_t* key, Color c) { to(res.Lookup(box_value(key)).as<DependencyObject>(), c); };
     auto ink = [&](double alpha) { Color c = own ? *own : Tone(seed, .9, .03); c.A = (uint8_t)std::lround(alpha * 255); return c; };
     brush(L"ink", ink(1)); brush(L"dim", ink(.78)); brush(L"soft", ink(.16)); brush(L"faint", ink(.08)); brush(L"label", own ? *own : Tone(seed, .765, .16));
-    brush(L"accent", Tone(seed, .765, .16)); brush(L"onaccent", Tone(seed, .29, .06)); brush(L"card", Tone(seed, .3, .045, .62));
-    brush(L"hill", Tone(seed, .5, .09, .4)); brush(L"sheet", Tone(seed, .24, .04, .95));
-    to(ui.g0, Tone(seed, .17, .04, 0)); to(ui.g1, Tone(seed, .17, .04, .93));
+    brush(L"accent", Tone(seed, .765, .16)); brush(L"onaccent", Tone(seed, .29, .06)); brush(L"card", Tone(seed, .23, .07, .42));
+    brush(L"sheet", Tone(seed, .23, .07, .64));
     if (!ui.first) all.Begin();
-    auto a = ui.tint.Compositor().CreateColorKeyFrameAnimation();
-    a.InsertKeyFrame(1, Tone(seed, .2, .03, .42)); a.Duration(Ms(500));
-    ui.tint.StartAnimation(L"Color", a);
 }
 
 Imaging::BitmapImage Picture(st::IRandomAccessStream const& s) { Imaging::BitmapImage b; b.SetSourceAsync(s); return b; }
 
 // ---- the cards
-Brush Ink(const wchar_t* key) { return ui.all.Resources().Lookup(box_value(key)).as<Brush>(); }
 Geometry Shape(std::wstring const& d) { return Markup::XamlBindingHelper::ConvertValue(xaml_typename<Geometry>(), box_value(d)).as<Geometry>(); }
-void Show(UIElement const& e, bool on) { e.Visibility(on ? Visibility::Visible : Visibility::Collapsed); }
 TextBlock Text(std::wstring const& text, double size, const wchar_t* weight, const wchar_t* ink) {
     TextBlock t; t.Text(text); t.FontSize(size); t.Foreground(Ink(ink));
     t.FontFamily(FontFamily(g_fonts + weight + L".ttf#Vitral Lock " + weight + L", Segoe UI Variable Display"));
     return t;
 }
-template <class T> void Set(T const& t, std::wstring const& s) { if (t.Text() != s) t.Text(s); }
 std::wstring Degrees(double v) { return std::to_wstring(std::lround(v)) + L"°"; }
 
+void Columns(Grid const& g, int n) { g.Children().Clear(); g.ColumnDefinitions().Clear(); for (int i = 0; i < n; i++) g.ColumnDefinitions().Append(ColumnDefinition()); }
+void Under(Grid const& g, int i, std::wstring const& head, FrameworkElement const& what) {
+    StackPanel s; s.Spacing(8);
+    auto t = Text(head, 27, L"500", L"dim"); t.HorizontalAlignment(HorizontalAlignment::Center); what.HorizontalAlignment(HorizontalAlignment::Center);
+    s.Children().Append(t); s.Children().Append(what); Grid::SetColumn(s, i); g.Children().Append(s);
+}
 void DrawSky(Weather const& w, int hour) {
     int c = w.code;
     const wchar_t* icon = !w.known ? L"cloud" : c == 0 ? (w.day ? L"clear_day" : L"clear_night") : c <= 3 ? (w.day ? L"partly_cloudy_day" : L"partly_cloudy_night") : c <= 48 ? L"foggy" : c <= 67 ? L"rainy" : c <= 77 ? L"weather_snowy" : c <= 82 ? L"rainy" : c <= 86 ? L"weather_snowy" : L"thunderstorm";
     const wchar_t* word = L"Tormenta";
     for (auto [upTo, name] : {std::pair{0, L"Despejado"}, {1, L"Casi despejado"}, {2, L"Algo nublado"}, {3, L"Nublado"}, {48, L"Niebla"}, {57, L"Llovizna"}, {67, L"Lluvia"}, {77, L"Nieve"}, {82, L"Chubascos"}, {86, L"Nevadas"}}) if (c <= upTo) { word = name; break; }
-    ui.skyIcon.Data(Shape(kIcons.at(icon)));
-    Set(ui.temp, w.known ? Degrees(w.temp) : L"–");
-    Set(ui.skyWord, w.known ? word : w.failed ? L"Clima no disponible" : L"Buscando el clima");
-    Set(ui.range, w.known ? L"Máx. " + Degrees(w.max) + L" Mín. " + Degrees(w.min) : L"");
-    Show(ui.range, w.known);
-    ui.curve.Children().Clear();
-    if (!w.known) return;
-    // the next hours: one smooth line with its temperatures
-    double low = *std::min_element(w.hours.begin(), w.hours.end()), span = std::max(5., *std::max_element(w.hours.begin(), w.hours.end()) - low);
-    auto Y = [&](double v) { return 92 - (v - low) / span * 40; };
-    std::vector<std::pair<double, double>> pts{{-20, Y(w.hours[0])}};
-    for (int i = 0; i < 6; i++) pts.push_back({49 + i * 98.4, Y(w.hours[i])});
-    pts.push_back({610, pts.back().second});
-    std::wstring d; wchar_t b[160];
-    for (size_t i = 1; i < pts.size(); i++) { auto [x0, y0] = pts[i - 1]; auto [x, y] = pts[i]; double m = (x0 + x) / 2; swprintf_s(b, L"C%.1f %.1f %.1f %.1f %.1f %.1f", m, y0, m, y, x, y); d += b; }
-    swprintf_s(b, L"M-20 %.1f", pts[0].second); d = b + d;
-    Shapes::Path hill, line;
-    hill.Data(Shape(d + L"V150H-20Z")); hill.Fill(Ink(L"hill"));
-    line.Data(Shape(d)); line.Stroke(Ink(L"accent")); line.StrokeThickness(4);
-    RectangleGeometry clip; clip.Rect({0, 0, 590, 150}); ui.curve.Clip(clip);
-    ui.curve.Children().Append(hill); ui.curve.Children().Append(line);
-    for (int i = 0; i < 6; i++) for (bool hr : {false, true}) {
+    ui.icon[1].Data(Shape(kIcons.at(icon)));
+    std::wstring say = word;
+    CharLowerBuffW(say.data(), 1);
+    Set(ui.skyWord, w.known ? Degrees(w.temp) + L", " + say : w.failed ? L"Clima no disponible" : L"Buscando el clima");
+    Set(ui.range, w.known ? L"Máx. " + Degrees(w.max) + L", mín. " + Degrees(w.min) : L"");
+    Show(ui.range, w.known); Show(ui.hours, w.known);
+    Columns(ui.hours, 6);
+    if (w.known) for (int i = 0; i < 6; i++) {
         int h = (hour + i) % 12;
-        auto t = Text(hr ? i ? std::to_wstring(h ? h : 12) : L"Ahora" : Degrees(w.hours[i]), hr ? 21 : 23, L"500", hr ? L"dim" : L"ink");
-        t.Width(98); t.TextAlignment(TextAlignment::Center);
-        Canvas::SetLeft(t, i * 98.4); Canvas::SetTop(t, hr ? 114 : Y(w.hours[i]) - 42);
-        ui.curve.Children().Append(t);
+        Under(ui.hours, i, i ? std::to_wstring(h ? h : 12) : L"Ahora", Text(Degrees(w.hours[i]), 32, L"650", L"ink"));
     }
 }
 int DaysIn(int y, int m) { return m == 2 ? 28 + (y % 4 == 0 && (y % 100 || y % 400 == 0)) : 30 + (m + (m > 7)) % 2; }
-Border Day(int n, double size, bool now) {
-    Border b; b.Width(size); b.Height(size); b.CornerRadius({size / 2, size / 2, size / 2, size / 2});
-    auto t = Text(std::to_wstring(n), size > 60 ? 27 : 25, L"650", now ? L"onaccent" : L"ink");
-    t.HorizontalAlignment(HorizontalAlignment::Center); t.VerticalAlignment(VerticalAlignment::Center);
-    if (now) b.Background(Ink(L"accent"));
-    b.Child(t);
-    return b;
-}
 void DrawDays(SYSTEMTIME const& t) {
-    auto week = ui.week.as<Grid>();
-    for (auto const& g : {week, ui.days}) { g.Children().Clear(); g.ColumnDefinitions().Clear(); g.RowDefinitions().Clear(); for (int i = 0; i < 7; i++) g.ColumnDefinitions().Append(ColumnDefinition()); }
-    int today = (t.wDayOfWeek + 6) % 7, first = ((today - t.wDay + 1) % 7 + 7) % 7, count = DaysIn(t.wYear, t.wMonth), before = DaysIn(t.wYear, t.wMonth == 1 ? 12 : t.wMonth - 1);
+    Columns(ui.week, 7);
+    int today = (t.wDayOfWeek + 6) % 7, count = DaysIn(t.wYear, t.wMonth), before = DaysIn(t.wYear, t.wMonth == 1 ? 12 : t.wMonth - 1);
     for (int i = 0; i < 7; i++) {
-        std::wstring letter(1, L"LMMJVSD"[i]);
-        StackPanel s; s.Spacing(10);
-        auto l = Text(letter, 25, L"500", L"dim"); l.HorizontalAlignment(HorizontalAlignment::Center);
         int n = t.wDay - today + i;
-        s.Children().Append(l); s.Children().Append(Day(n < 1 ? n + before : n > count ? n - count : n, 58, i == today));
-        Grid::SetColumn(s, i); week.Children().Append(s);
-        auto m = Text(letter, 27, L"500", L"dim"); m.HorizontalAlignment(HorizontalAlignment::Center); m.VerticalAlignment(VerticalAlignment::Center);
-        Grid::SetColumn(m, i); ui.days.Children().Append(m);
+        Border b; b.Width(60); b.Height(60); b.CornerRadius({30, 30, 30, 30});
+        auto d = Text(std::to_wstring(n < 1 ? n + before : n > count ? n - count : n), 28, L"650", i == today ? L"onaccent" : L"ink");
+        d.HorizontalAlignment(HorizontalAlignment::Center); d.VerticalAlignment(VerticalAlignment::Center);
+        if (i == today) b.Background(Ink(L"accent"));
+        b.Child(d);
+        Under(ui.week, i, std::wstring(1, L"LMMJVSD"[i]), b);
     }
-    for (int i = 0; i <= (first + count - 1) / 7 + 1; i++) ui.days.RowDefinitions().Append(RowDefinition());
-    for (int n = 1; n <= count; n++) {
-        auto b = Day(n, 66, n == t.wDay);
-        if (n < t.wDay) b.Opacity(.45);
-        Grid::SetColumn(b, (first + n - 1) % 7); Grid::SetRow(b, (first + n - 1) / 7 + 1);
-        ui.days.Children().Append(b);
-    }
-    wchar_t name[40]; GetDateFormatEx(L"es-ES", 0, &t, L"MMMM 'de' yyyy", name, 40, nullptr);
-    CharUpperBuffW(name, 1); Set(ui.monthName, name);
 }
 void DrawLines() {
-    ui.lines.Children().Clear(); ui.tops.clear(); ui.line = -2;
+    ui.lines.Children().Clear(); ui.tops.clear(); ui.sung = -2;
     TranslateTransform still; ui.lines.RenderTransform(still);
     double y = 0;
     for (auto& l : ui.words) {
-        auto t = Text(l.words.empty() ? L"♪" : l.words, 42, L"650", L"ink");
-        t.TextWrapping(TextWrapping::Wrap); t.LineHeight(51); t.LineStackingStrategy(LineStackingStrategy::BlockLineHeight); t.Padding({0, 12, 0, 12}); t.Opacity(0);
-        t.Measure({518, 9999});
-        double h = t.DesiredSize().Height;
-        ScaleTransform small; small.ScaleX(.9); small.ScaleY(.9); small.CenterY(h / 2); t.RenderTransform(small);
-        ui.tops.push_back(y); y += h;
+        auto t = Text(l.words.empty() ? L"♪" : l.words, 32, L"650", L"ink");
+        t.TextWrapping(TextWrapping::Wrap); t.LineHeight(43); t.LineStackingStrategy(LineStackingStrategy::BlockLineHeight); t.Padding({0, 4, 0, 4}); t.Opacity(0);
+        t.Measure({592, 9999});
+        ui.tops.push_back(y); y += t.DesiredSize().Height;
         ui.lines.Children().Append(t);
     }
     ui.tops.push_back(y);
@@ -675,95 +748,83 @@ void Move(Animation::Storyboard const& all, DependencyObject const& what, const 
 void Sing(double second) { // the line being sung, lit and in its place
     int at = -1, n = (int)ui.words.size();
     while (at + 1 < n && ui.words[at + 1].at <= second) at++;
-    if (at == ui.line || !n) return;
-    int was = ui.line; ui.line = at;
+    if (at == ui.sung || !n) return;
+    int was = ui.sung; ui.sung = at;
     Animation::Storyboard all;
-    Move(all, ui.lines.RenderTransform(), L"Y", -ui.tops[std::max(at, 0)], 550);
+    double from = ui.tops[std::max(at, 0)];
+    Move(all, ui.lines.RenderTransform(), L"Y", -from, 550);
     for (int i = 0; i < n; i++) {
-        if (std::min(std::abs(i - at), std::abs(i - was)) > 6 && was != -2) continue; // far from both: not seen
-        auto t = ui.lines.Children().GetAt(i).as<TextBlock>();
-        int off = i - at;
-        t.Foreground(Ink(off ? L"ink" : L"label"));
-        double top = 150 + ui.tops[i] - ui.tops[std::max(at, 0)];
-        bool cut = top < 0 || top + ui.tops[i + 1] - ui.tops[i] > 430; // half a line at the edge
-        Move(all, t, L"Opacity", cut ? 0 : off == 0 ? 1 : off == -1 ? .3 : off == -2 ? .12 : off == 1 ? .5 : off == 2 ? .3 : off == 3 ? .12 : 0, 400);
-        Move(all, t.RenderTransform(), L"ScaleX", off ? .9 : 1, 550); Move(all, t.RenderTransform(), L"ScaleY", off ? .9 : 1, 550);
+        if (std::min(std::abs(i - at), std::abs(i - was)) > 4 && was != -2) continue; // far from both: not seen
+        bool cut = 51 + ui.tops[i] - from < 0 || 51 + ui.tops[i + 1] - from > 204; // half a line at the edge
+        Move(all, ui.lines.Children().GetAt(i), L"Opacity", cut ? 0 : i == at ? 1 : .5, 400);
     }
     all.Begin();
 }
-void DrawApps(std::vector<App> const& all, size_t most, bool known) {
+std::wstring Ago(long long at, long long now) {
+    long long m = std::max(0ll, now - at) / 60, h = m / 60, d = h / 24;
+    return m < 1 ? L"Recién" : h < 1 ? L"Hace " + std::to_wstring(m) + L" min" : d < 1 ? L"Hace " + std::to_wstring(h) + L" h" : L"Hace " + std::to_wstring(d) + (d == 1 ? L" día" : L" días");
+}
+void DrawApps(std::vector<App> const& all, long long now) {
     ui.apps.Children().Clear();
-    for (size_t i = 0; i < std::min(all.size(), most); i++) {
+    for (size_t i = 0; i < std::min<size_t>(all.size(), 6); i++) {
         auto& a = all[i];
-        Grid row; row.CornerRadius({26, 26, 26, 26}); row.Padding({20, 16, 20, 16}); row.ColumnSpacing(20); row.Background(Ink(L"faint"));
-        for (auto w : {GridLength{68, GridUnitType::Pixel}, GridLength{1, GridUnitType::Star}, GridLength{0, GridUnitType::Auto}}) { ColumnDefinition c; c.Width(w); row.ColumnDefinitions().Append(c); }
+        Grid row; row.ColumnSpacing(24);
+        for (auto w : {GridLength{68, GridUnitType::Pixel}, GridLength{1, GridUnitType::Star}, GridLength{1, GridUnitType::Auto}}) { ColumnDefinition c; c.Width(w); row.ColumnDefinitions().Append(c); }
         Image pic; pic.Width(68); pic.Height(68);
         if (a.icon.empty() || !Try(L"icon", [&] { pic.Source(Picture(OpenFile(g_dir + a.icon))); })) { // its letter
-            Border b; b.Width(68); b.Height(68); b.CornerRadius({20, 20, 20, 20}); b.Background(Ink(L"soft"));
+            Border b; b.Width(68); b.Height(68); b.CornerRadius({34, 34, 34, 34}); b.Background(Ink(L"soft"));
             auto t = Text(a.name.substr(0, 1), 32, L"650", L"ink"); t.HorizontalAlignment(HorizontalAlignment::Center); t.VerticalAlignment(VerticalAlignment::Center); b.Child(t); row.Children().Append(b);
         } else row.Children().Append(pic);
         StackPanel s; s.VerticalAlignment(VerticalAlignment::Center); Grid::SetColumn(s, 1);
         auto name = Text(a.name, 30, L"650", L"ink"); name.TextTrimming(TextTrimming::CharacterEllipsis);
-        s.Children().Append(name); s.Children().Append(Text(a.count == L"1" ? L"Notificación nueva" : L"Notificaciones nuevas", 25, L"500", L"dim"));
-        Border n; n.MinWidth(46); n.Height(46); n.Padding({12, 0, 12, 0}); n.CornerRadius({23, 23, 23, 23}); n.Background(Ink(L"accent")); n.VerticalAlignment(VerticalAlignment::Center); Grid::SetColumn(n, 2);
-        auto t = Text(a.count, 25, L"650", L"onaccent"); t.HorizontalAlignment(HorizontalAlignment::Center); t.VerticalAlignment(VerticalAlignment::Center); n.Child(t);
+        s.Children().Append(name); if (a.at) s.Children().Append(Text(Ago(a.at, now), 26, L"500", L"dim"));
+        auto n = Text(a.count, 30, L"650", L"ink"); n.VerticalAlignment(VerticalAlignment::Center); Grid::SetColumn(n, 2);
         row.Children().Append(s); row.Children().Append(n);
         ui.apps.Children().Append(row);
     }
-    Show(ui.calm, all.empty() && known);
-}
-void DrawCat() { // asleep, one letter per pixel: # fur, o stripe, - closed eye
-    const wchar_t* rows[] = {L"..#....#", L"..##..##....####", L"..########oo######", L".#########oo##oo###", L".#--##--##oo##oo####", L".####o############o##", L"..#######o##########o#", L"...######oo#########o#", L".oooooooooooooooooooo#", L".####################"};
-    for (auto [name, kind] : {std::pair{L"fur", L'#'}, {L"stripes", L'o'}, {L"eyes", L'-'}}) {
-        std::wstring d = L"F1 "; wchar_t b[64];
-        for (int y = 0; y < 10; y++) for (int x = 0; rows[y][x]; x++) if (rows[y][x] == kind) { swprintf_s(b, L"M%d %dh1.02v1.02h-1.02Z", x + 1, y + 5); d += b; }
-        ui.all.FindName(name).as<Shapes::Path>().Data(Shape(d));
-    }
-    Animation::Storyboard all; all.RepeatBehavior(Animation::RepeatBehaviorHelper::Forever());
-    auto keys = [&](const wchar_t* name, const wchar_t* prop, std::initializer_list<std::pair<int, double>> k, int from) {
-        Animation::DoubleAnimationUsingKeyFrames a;
-        for (auto [ms, v] : k) { Animation::EasingDoubleKeyFrame f; f.KeyTime(Animation::KeyTimeHelper::FromTimeSpan(Ms(ms))); f.Value(v); a.KeyFrames().Append(f); }
-        a.BeginTime(TimeSpan(Ms(from))); a.RepeatBehavior(Animation::RepeatBehaviorHelper::Forever());
-        Animation::Storyboard::SetTarget(a, ui.all.FindName(name).as<DependencyObject>()); Animation::Storyboard::SetTargetProperty(a, prop); all.Children().Append(a);
-    };
-    keys(L"breath", L"ScaleY", {{0, 1}, {1800, 1.05}, {3600, 1}}, 0);
-    for (auto [z, m, from] : {std::tuple{L"z1", L"m1", 0}, {L"z2", L"m2", 1800}}) { keys(z, L"Opacity", {{0, 0}, {720, .9}, {3600, 0}}, from); keys(m, L"X", {{0, 0}, {3600, 4}}, from); keys(m, L"Y", {{0, 0}, {3600, -7}}, from); }
-    ui.asleep = all;
-    all.Begin();
 }
 
-// ---- sleep, restart and shut down: nothing happens until the second, clearly named button
-struct Power { const wchar_t *button, *name, *verb, *doing, *icon, *text; const char* order; };
+// ---- sleep, restart and shut down. The last two lose what is not saved: the first click only asks
+struct Power { const wchar_t *button, *name, *ask, *doing, *icon; const char* order; };
 const Power kPower[] = {
-    {L"suspend", L"Suspender", L"suspender", L"Suspendiendo…", L"bedtime", L"Tus programas quedan abiertos.", "suspend"},
-    {L"restart", L"Reiniciar", L"reiniciar", L"Reiniciando…", L"restart_alt", L"Se cierran tus programas y se pierde lo que no hayas guardado.", "restart"},
-    {L"shutdown", L"Apagar", L"apagar", L"Apagando…", L"power_settings_new", L"Se cierran tus programas y se pierde lo que no hayas guardado.", "shutdown"}};
-bool Asking() { return ui.asked != 0; }
-void Close() { ui.asked = 0; ui.sent = 0; Show(ui.ask, false); }
-void Ask(int i) {
-    auto& p = kPower[i];
-    ui.asked = i + 1; ui.sent = 0;
-    ui.askIcon.Data(Shape(kIcons.at(p.icon)));
-    ui.askTitle.Text(std::wstring(L"¿Seguro que quieres ") + p.verb + L"?"); ui.askText.Text(p.text); ui.yesText.Text(std::wstring(L"Sí, ") + p.verb);
-    Show(ui.askText, true); Show(ui.answers, true); Show(ui.ask, true);
-    VisualOf(ui.ask).Opacity(0); Fade(ui.ask, 1, 200);
+    {L"suspend", L"Suspender", nullptr, L"Suspendiendo…", L"bedtime", "suspend"},
+    {L"restart", L"Reiniciar", L"¿Reiniciar?", L"Reiniciando…", L"restart_alt", "restart"},
+    {L"shutdown", L"Apagar", L"¿Apagar?", L"Apagando…", L"power_settings_new", "shutdown"}};
+void Charge() { // the words of the last card
+    SYSTEM_POWER_STATUS p{};
+    bool has = GetSystemPowerStatus(&p) && p.BatteryLifePercent <= 100 && !(p.BatteryFlag & 128);
+    Set(ui.charge, ui.sent ? kPower[ui.asked].doing : has ? L"Batería al " + std::to_wstring(p.BatteryLifePercent) + L"%" : L"Energía");
+    Set(ui.plug, ui.sent ? L"" : ui.asked >= 0 ? L"Se pierde lo que no hayas guardado" : p.ACLineStatus == 1 ? L"Conectado" : L"Con batería");
+    ui.has[3] = has;
 }
-void Confirm() {
-    if (!ui.asked || ui.sent) return; // a second click does not send it again
-    auto& p = kPower[ui.asked - 1];
-    bool ok = WriteText(L"ask\\do", p.order);
-    Log(ok ? L"asked for " + std::wstring(p.verb) : L"FAILED to ask for " + std::wstring(p.verb));
-    ui.sent = GetTickCount64();
-    ui.askTitle.Text(ok ? p.doing : L"No se pudo"); Show(ui.askText, false); Show(ui.answers, false);
+void Mark() {
+    for (int i = 0; i < 3; i++) {
+        bool on = i == ui.asked; std::wstring b = kPower[i].button;
+        ui.all.FindName(b).as<Button>().Background(on ? Ink(L"accent") : SolidColorBrush(Color{0, 0, 0, 0}));
+        ui.all.FindName(b + L"Icon").as<Shapes::Path>().Fill(Ink(on ? L"onaccent" : L"ink"));
+        auto t = ui.all.FindName(b + L"Text").as<TextBlock>(); t.Foreground(Ink(on ? L"onaccent" : L"ink")); t.Text(on && kPower[i].ask ? kPower[i].ask : kPower[i].name);
+        Automation::AutomationProperties::SetName(ui.all.FindName(b).as<Button>(), t.Text());
+    }
+    Charge();
+}
+void Calm() { if (ui.asked >= 0) { ui.asked = -1; ui.sent = 0; Mark(); } }
+void Order(int i) {
+    if (ui.sent) return; // another click does not send it again
+    bool sure = !kPower[i].ask || ui.asked == i;
+    ui.asked = i;
+    if (sure) {
+        bool ok = WriteText(L"ask\\do", kPower[i].order);
+        Log((ok ? L"asked for " : L"FAILED to ask for ") + std::wstring(kPower[i].name));
+        if (ok) ui.sent = GetTickCount64(); else ui.asked = -1;
+    }
+    Mark();
 }
 
 void Remove() {
     if (!ui.all) return;
     Try(L"remove", [] {
-        for (auto& [b, t] : ui.buttons) b.Click(t);
-        ui.ask.Tapped(ui.outside);
-        if (ui.asleep) ui.asleep.Stop();
-        Hosting::ElementCompositionPreview::SetElementChildVisual(ui.glassHost, nullptr);
+        ui.wait.Stop();
+        for (auto& f : ui.undo) f();
         if (auto up = VisualTreeHelper::GetParent(ui.all).try_as<Panel>()) { uint32_t i; if (up.Children().IndexOf(ui.all, i)) up.Children().RemoveAt(i); }
     });
     ui = {};
@@ -777,64 +838,112 @@ void Build(Grid const& root) {
     put(L"@pause", kPauseIcon); put(L"@play", kPlayIcon);
     for (auto& p : kPower) put(std::wstring(L"@") + p.icon, kIcons.at(p.icon));
     ui.all = Markup::XamlReader::Load(xaml).as<Grid>();
-    auto get = [](const wchar_t* n) { auto o = ui.all.FindName(n); if (!o) throw hresult_error(E_FAIL, hstring(L"no element ") + n); return o; };
-    ui.glassHost = get(L"glass").as<FrameworkElement>(); ui.shut = get(L"shut").as<FrameworkElement>(); ui.panel = get(L"panel").as<FrameworkElement>(); ui.music = get(L"music").as<FrameworkElement>();
-    ui.left = get(L"left").as<FrameworkElement>(); ui.right = get(L"right").as<FrameworkElement>();
-    ui.playIcon = get(L"playIcon").as<FrameworkElement>(); ui.pauseIcon = get(L"pauseIcon").as<FrameworkElement>(); ui.blur = get(L"blur").as<FrameworkElement>();
-    ui.cover = get(L"cover").as<Image>(); ui.song = get(L"song").as<TextBlock>(); ui.artist = get(L"artist").as<TextBlock>(); ui.clock = get(L"clock").as<TextBlock>(); ui.date = get(L"date").as<TextBlock>();
-    ui.hello = get(L"hello").as<Documents::Run>(); ui.g0 = get(L"g0").as<GradientStop>(); ui.g1 = get(L"g1").as<GradientStop>(); ui.done = get(L"done").as<Shapes::Path>();
-    ui.week = get(L"week").as<FrameworkElement>(); ui.month = get(L"month").as<FrameworkElement>(); ui.lyrics = get(L"lyrics").as<FrameworkElement>(); ui.power = get(L"power").as<FrameworkElement>(); ui.battery = get(L"battery").as<FrameworkElement>(); ui.cat = get(L"cat").as<FrameworkElement>(); ui.calm = get(L"calm").as<FrameworkElement>(); ui.ask = get(L"ask").as<FrameworkElement>(); ui.answers = get(L"answers").as<FrameworkElement>();
-    ui.days = get(L"days").as<Grid>(); ui.curve = get(L"curve").as<Canvas>(); ui.lines = get(L"lines").as<StackPanel>(); ui.apps = get(L"apps").as<StackPanel>(); ui.skyIcon = get(L"skyIcon").as<Shapes::Path>(); ui.cell = get(L"cell").as<Shapes::Path>(); ui.askIcon = get(L"askIcon").as<Shapes::Path>();
-    ui.temp = get(L"temp").as<TextBlock>(); ui.skyWord = get(L"skyWord").as<TextBlock>(); ui.range = get(L"range").as<TextBlock>(); ui.monthName = get(L"monthName").as<TextBlock>(); ui.percent = get(L"percent").as<TextBlock>(); ui.askTitle = get(L"askTitle").as<TextBlock>(); ui.askText = get(L"askText").as<TextBlock>(); ui.yesText = get(L"yesText").as<TextBlock>();
-    Try(L"photo", [&] { ImageBrush b; b.ImageSource(Picture(OpenFile(g_dir + L"vitral-face.jpg"))); b.Stretch(Stretch::UniformToFill); get(L"face").as<Shapes::Path>().Fill(b); });
-    get(L"name").as<Documents::Run>().Text(ReadText(L"vitral-name.txt"));
+    auto get = [](auto& to, std::wstring const& n) { auto o = ui.all.FindName(n); if (!o) throw hresult_error(E_FAIL, L"no element " + n); to = o.as<std::decay_t<decltype(to)>>(); };
+    get(ui.hours, L"hours"); get(ui.week, L"week"); get(ui.shut, L"shut"); get(ui.panel, L"panel"); get(ui.shade, L"shade"); get(ui.line, L"line"); get(ui.deck, L"deck"); get(ui.dock, L"dock"); get(ui.lyrics, L"lyrics"); get(ui.orders, L"orders");
+    get(ui.playIcon, L"playIcon"); get(ui.pauseIcon, L"pauseIcon"); get(ui.clock, L"clock"); get(ui.date, L"date"); get(ui.now, L"now"); get(ui.song, L"song"); get(ui.artist, L"artist"); get(ui.skyWord, L"skyWord"); get(ui.range, L"range"); get(ui.charge, L"charge"); get(ui.plug, L"plug");
+    get(ui.lines, L"lines"); get(ui.apps, L"apps"); get(ui.cover, L"cover"); get(ui.disc, L"disc"); get(ui.dot, L"dot"); get(ui.wave, L"wave"); get(ui.rail, L"rail");
+    for (int i = 0; i < 4; i++) { auto n = std::to_wstring(i); get(ui.card[i], L"c" + n); get(ui.tab[i], L"t" + n); get(ui.icon[i], L"i" + n); VisualOf(ui.card[i]).Opacity(0); }
+    Try(L"photo", [&] { ImageBrush b; b.ImageSource(Picture(OpenFile(g_dir + L"vitral-face.jpg"))); b.Stretch(Stretch::UniformToFill); ui.all.FindName(L"face").as<Shapes::Ellipse>().Fill(b); });
+    ui.name = ReadText(L"vitral-name.txt");
     { TextBlock a, b; a.FontFamily(ui.song.FontFamily()); b.FontFamily(FontFamily(L"Segoe UI Variable Display")); for (auto t : {a, b}) { t.FontSize(100); t.Text(L"Clarity"); t.Measure({9999, 9999}); } if (a.DesiredSize().Width == b.DesiredSize().Width) Log(L"FAILED font: Windows' own is used"); }
+
+    auto click = [](Button const& b, auto f) { auto t = b.Click([f](auto&&, auto&&) { Try(L"click", f); }); ui.undo.push_back([b, t] { b.Click(t); }); };
     for (auto [n, k] : {std::pair{L"previous", kPrevious}, {L"play", kToggle}, {L"next", kNext}}) {
-        auto b = get(n).as<Button>();
-        ui.buttons.push_back({b, b.Click([k](auto&&, auto&&) {
+        click(ui.all.FindName(n).as<Button>(), [k = k] {
             if (k == kToggle) {
                 { std::lock_guard lock(g_songLock); g_song.at = g_song.Second(); g_song.when = GetTickCount64(); g_song.playing = !g_song.playing; g_hold = g_song.when + 2000; }
-                Try(L"toggle", Refresh);
+                Refresh();
             }
             g_key = k; SetEvent(g_wake);
-        })});
+        });
     }
-
-    for (int i = 0; i < 3; i++) { auto b = get(kPower[i].button).as<Button>(); ui.buttons.push_back({b, b.Click([i](auto&&, auto&&) { Try(L"ask", [&] { Ask(i); }); })}); }
-    { auto b = get(L"no").as<Button>(); ui.buttons.push_back({b, b.Click([](auto&&, auto&&) { Close(); })}); }
-    { auto b = get(L"yes").as<Button>(); ui.buttons.push_back({b, b.Click([](auto&&, auto&&) { Try(L"confirm", Confirm); })}); }
-    ui.outside = ui.ask.Tapped([](auto&&, in::TappedRoutedEventArgs const& e) { if (e.OriginalSource() == ui.ask && !ui.sent) Close(); });
-    DrawCat();
-
-    auto c = VisualOf(ui.glassHost).Compositor();
-    ui.ease = c.CreateCubicBezierEasingFunction({.3f, 0}, {.1f, 1});
-    ui.shape = c.CreateRoundedRectangleGeometry();
-    ui.tint = c.CreateColorBrush(Tone(g_wallSeed, .2, .03, .42));
-    auto edge = c.CreateLinearGradientBrush();
-    edge.StartPoint({0, 0}); edge.EndPoint({0, 1});
-    for (auto [at, alpha] : {std::pair{0.f, 95}, {.12f, 26}, {.85f, 16}, {1.f, 46}}) edge.ColorStops().Append(c.CreateColorGradientStop(at, {(uint8_t)alpha, 255, 255, 255}));
-    auto sprite = c.CreateSpriteShape(ui.shape);
-    sprite.FillBrush(ui.tint); sprite.StrokeBrush(edge); sprite.StrokeThickness(2);
-    auto v = c.CreateShapeVisual();
-    v.Size({1900, kTall}); v.Shapes().Append(sprite);
-    Hosting::ElementCompositionPreview::SetElementChildVisual(ui.glassHost, v);
-    auto mid = c.CreateExpressionAnimation(L"Vector3(this.Target.Size.X / 2, this.Target.Size.Y / 2, 0)");
-    VisualOf(ui.panel).StartAnimation(L"CenterPoint", mid);
+    auto mouse = [](in::PointerRoutedEventArgs const& e) { return e.Pointer().PointerDeviceType() == winrt::Windows::Devices::Input::PointerDeviceType::Mouse; };
+    for (int i = 0; i < 3; i++) {
+        auto b = ui.all.FindName(kPower[i].button).as<Button>();
+        click(b, [i] { Order(i); });
+        auto t = b.PointerExited([mouse](auto&&, auto const& e) { if (mouse(e) && !ui.sent) Try(L"calm", Calm); }); // the question goes with the mouse
+        ui.undo.push_back([b, t] { b.PointerExited(t); });
+    }
+    ui.wait = DispatcherTimer();
+    { auto w = ui.wait; auto t = w.Tick([w](auto&&, auto&&) { w.Stop(); Try(L"card", [] { Turn(ui.next); }); }); ui.undo.push_back([w, t] { w.Tick(t); }); }
+    for (int i = 0; i < 4; i++) {
+        auto b = ui.tab[i];
+        click(b, [i] { Pin(i); });
+        auto t = b.PointerEntered([mouse, i](auto&&, auto const& e) { if (mouse(e)) Later(i, ui.open < 0 ? 160 : 70); });
+        ui.undo.push_back([b, t] { b.PointerEntered(t); });
+    }
+    auto d = ui.deck;
+    auto out = d.PointerExited([mouse](auto&&, auto const& e) { if (mouse(e) && !Over(e)) { if (ui.pinned) ui.wait.Stop(); else Later(-1, 320); } });
+    auto in = d.PointerMoved([mouse](auto&&, auto const& e) { if (mouse(e) && ui.next == -1 && ui.open >= 0) { ui.wait.Stop(); ui.next = ui.open; } }); // back before it closed
+    auto down = d.PointerPressed([](auto&&, auto const& e) { e.Handled(true); });
+    ui.undo.push_back([d, out, in, down] { d.PointerExited(out); d.PointerMoved(in); d.PointerPressed(down); });
+    Mark();
 
     // over every row and column of the lock screen's grid
     Grid::SetRowSpan(ui.all, 99); Grid::SetColumnSpan(ui.all, 99); Canvas::SetZIndex(ui.all, 1000);
     root.Children().Append(ui.all);
 }
 
-ULONGLONG WallTime() { // when Vitral Glass last put the desktop's wallpaper here
-    WIN32_FILE_ATTRIBUTE_DATA d{};
-    GetFileAttributesExW((g_dir + L"vitral-wall.jpg").c_str(), GetFileExInfoStandard, &d);
-    return (ULONGLONG)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime;
+void DrawWave(Song const& s) { // what has been played as a wave that dies out at both ends, as on the desktop
+    double v = s.Now(), end = v * 592 - 12; wchar_t b[64];
+    double key = std::round(v * 1184) + (s.playing ? 0 : .25);
+    if (key == ui.waved) return;
+    ui.waved = key;
+    auto soft = [](double t) { t = std::clamp(t, 0., 1.); return t * t * (3 - 2 * t); };
+    std::wstring d;
+    for (double x = 4; x <= end; x += 4) {
+        swprintf_s(b, L"%c%.1f %.2f", d.empty() ? L'M' : L'L', x, 14 + (s.playing ? 6 : 0) * std::sin(x / 45 * 6.2832) * std::min(soft((x - 4) / 63), soft((end - x) / 63)));
+        d += b;
+    }
+    double at = std::clamp(v * 592, 4., 588.);
+    swprintf_s(b, L"M%.1f 3V25", at); d += b;
+    ui.wave.Data(Shape(d));
+    if (at < 570) { swprintf_s(b, L"M%.1f 14H588", at + 14); ui.rail.Data(Shape(b)); }
+    Show(ui.rail, at < 570);
+}
+void Wish(std::wstring const& plan) { // which cards there are, the one that stays open, the next events
+    ui.wish = {};
+    const wchar_t* names[] = {L"music", L"sky", L"news", L"power"};
+    for (size_t i = 0; i < plan.size();) {
+        size_t end = std::min(plan.find(L'\n', i), plan.size()); auto l = plan.substr(i, end - i) + L" "; i = end + 1;
+        for (int k = 0; k < 4; k++) {
+            bool has = l.find(std::wstring(L" ") + names[k] + L" ") != std::wstring::npos;
+            if (l.starts_with(L"show ")) ui.wish.on[k] = has; else if (l.starts_with(L"open ") && has) ui.wish.open = k;
+        }
+        if (size_t a = l.find(L' ', 5); l.starts_with(L"next ") && a != std::wstring::npos) ui.wish.next.push_back({_wtoi64(l.c_str() + 5), l.substr(a + 1, l.size() - a - 2)});
+    }
+}
+std::wstring Event(long long now) { // "Dentista, hoy a las 16:00"
+    for (auto& [at, title] : ui.wish.next) if (long long days = at / 86400 - now / 86400; at > now - 300 && days < 2) {
+        wchar_t b[48]; int h = at / 3600 % 24; swprintf_s(b, L", %ls a la%ls %d:%02d", days ? L"mañana" : L"hoy", h == 1 ? L"" : L"s", h, int(at / 60 % 60));
+        return title + b;
+    }
+    return L"";
+}
+void Glaze() { // asks for the glass of every card where it stands, and puts it on when it has been made
+    auto stage = ui.all.FindName(L"stage").as<UIElement>();
+    std::vector<Pane> want;
+    for (auto [name, r] : {std::pair{L"shut", 54}, {L"dock", 56}, {L"c0", 56}, {L"c1", 56}, {L"c2", 56}, {L"c3", 56}}) {
+        auto e = ui.all.FindName(name).as<FrameworkElement>();
+        if (e.Visibility() != Visibility::Visible || e.ActualWidth() < 1) continue;
+        auto at = e.TransformToVisual(stage).TransformPoint({0, 0});
+        want.push_back({name, (int)std::lround(at.X), (int)std::lround(at.Y), (int)std::lround(e.ActualWidth()), (int)std::lround(e.ActualHeight()), r});
+    }
+    std::lock_guard lock(g_paneLock);
+    g_want = want;
+    if (ui.panes != g_paneTurn) { ui.panes = g_paneTurn; ui.glazed.clear(); }
+    for (auto& p : want) {
+        auto key = p.Key(); auto it = g_panes.find(key);
+        if (it == g_panes.end() || ui.glazed[p.name] == key) continue;
+        ui.glazed[p.name] = key;
+        ImageBrush b; b.Stretch(Stretch::Fill); b.ImageSource(Picture(it->second.CloneStream()));
+        ui.all.FindName(p.name).as<Grid>().Background(b);
+    }
 }
 void Refresh() {
     if (auto at = WallTime(); at && at != ui.wall) {
         ui.wall = at;
-        Try(L"wallpaper", [&] { ui.all.FindName(L"wall").as<Image>().Source(Picture(OpenFile(g_dir + L"vitral-wall.jpg"))); ui.blur.as<Image>().Source(Picture(OpenFile(g_dir + L"vitral-blur.jpg"))); });
+        Try(L"wallpaper", [&] { ui.all.FindName(L"wall").as<Image>().Source(Picture(OpenFile(g_dir + L"vitral-wall.jpg"))); });
     }
     SYSTEMTIME t; GetLocalTime(&t);
     wchar_t time[16], date[80];
@@ -842,33 +951,28 @@ void Refresh() {
     GetDateFormatEx(L"es-ES", 0, &t, L"dddd, d 'de' MMMM", date, 80, nullptr);
     CharUpperBuffW(date, 1);
     Set(ui.clock, time); Set(ui.date, date);
-    Set(ui.hello, t.wHour < 6 || t.wHour >= 20 ? L"Buenas noches, " : t.wHour < 12 ? L"Buenos días, " : L"Buenas tardes, ");
+    FILETIME f; SystemTimeToFileTime(&t, &f);
+    long long local = ((long long)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10000000 - 11644473600ll;
+    GetSystemTimeAsFileTime(&f);
+    long long world = ((long long)f.dwHighDateTime << 32 | f.dwLowDateTime) / 10000000 - 11644473600ll;
 
     Song s; { std::lock_guard lock(g_songLock); s = g_song; }
     News news; { std::lock_guard lock(g_newsLock); news = g_news; }
-    bool quiet = s.title.empty(), change = quiet != ui.quiet;
-    int today = t.wYear * 10000 + t.wMonth * 100 + t.wDay;
-    if (today != ui.today) { ui.today = today; DrawDays(t); }
+    bool quiet = s.title.empty();
+    if (news.plan != ui.plan) { ui.plan = news.plan; Wish(ui.plan); }
+    if (int today = t.wYear * 10000 + t.wMonth * 100 + t.wDay; today != ui.today) { ui.today = today; DrawDays(t); }
     if (int turn = news.skyTurn * 24 + t.wHour; turn != ui.skyTurn) { ui.skyTurn = turn; DrawSky(news.sky, t.wHour); }
-    if (news.linesTurn != ui.linesTurn) { change = true; ui.linesTurn = news.linesTurn; ui.words = news.lines; DrawLines(); }
+    if (news.linesTurn != ui.linesTurn) { ui.linesTurn = news.linesTurn; ui.words = news.lines; DrawLines(); }
+    if (auto told = std::to_wstring(news.appsTurn) + L" " + std::to_wstring(t.wMinute); told != ui.told) { ui.told = told; DrawApps(news.apps, world); }
     bool words = !quiet && !ui.words.empty();
-    if (change || ui.first) { // no music: the month takes the place of the week and the cover. No lyrics: the notifications take theirs
-        bool had = ui.lyrics.Visibility() == Visibility::Visible;
-        Show(ui.music, !quiet); Show(ui.week, !quiet); Show(ui.month, quiet); Show(ui.lyrics, words);
-        if (!ui.first && GetTickCount64() - ui.opened > kRest + kLock) {
-            if (quiet != ui.quiet) { VisualOf(ui.left).Opacity(0); Fade(ui.left, 1, 500); }
-            if (words != had) { VisualOf(ui.right).Opacity(0); Fade(ui.right, 1, 500); }
-        }
-        ui.quiet = quiet;
-    }
-    size_t most = words ? 3 : 7;
-    if (int turn = news.appsTurn * 2 + news.helper; turn != ui.appsTurn || most != ui.shownApps) { ui.appsTurn = turn; ui.shownApps = most; DrawApps(news.apps, most, news.helper); Show(ui.cat, news.apps.size() < (words ? 2 : 5)); }
+    Show(ui.lyrics, words);
     if (words) Sing(s.Second() + .3); // it looks four times a second
     if (s.turn != ui.turn || ui.first) {
         ui.turn = s.turn;
-        if (!quiet) { if (s.cover) ui.cover.Source(Picture(s.cover.CloneStream())); else ui.cover.Source(nullptr); }
+        if (!quiet && s.cover) { auto p = Picture(s.cover.CloneStream()); ui.cover.Source(p); ImageBrush b; b.Stretch(Stretch::UniformToFill); b.ImageSource(p); ui.disc.Fill(b); }
+        else { ui.cover.Source(nullptr); ui.disc.Fill(nullptr); }
     }
-    Color seed = quiet ? g_wallSeed : s.seed, text; // only until Vitral Glass has told the desktop's
+    Color seed = quiet ? g_wallSeed : s.seed, text; // only until Vitral Shell has told the desktop's
     if (std::wstring key = news.look.empty() ? std::to_wstring(seed.R << 16 | seed.G << 8 | seed.B) : news.look; key != ui.painted) {
         ui.painted = key;
         Hex(news.look, 0, seed);
@@ -877,29 +981,27 @@ void Refresh() {
     if (!quiet) {
         Set(ui.song, s.title); Set(ui.artist, s.artist);
         ui.playIcon.Opacity(s.playing ? 0 : 1); ui.pauseIcon.Opacity(s.playing ? 1 : 0);
-        Automation::AutomationProperties::SetName(ui.buttons[1].first, s.playing ? L"Pausar" : L"Reproducir");
+        Automation::AutomationProperties::SetName(ui.all.FindName(L"play").as<Button>(), s.playing ? L"Pausar" : L"Reproducir");
+        DrawWave(s);
     }
-    SYSTEM_POWER_STATUS p{};
-    bool has = GetSystemPowerStatus(&p) && p.BatteryLifePercent <= 100 && !(p.BatteryFlag & 128), charging = p.ACLineStatus == 1, low = has && p.BatteryLifePercent <= 20 && !charging;
-    if (int cells = has ? p.BatteryLifePercent * 2 + charging : -1; cells != ui.cells || ui.first) {
-        ui.cells = cells;
-        Show(ui.battery, has);
-        if (has) {
-            int n = (int)std::lround(p.BatteryLifePercent / 100. * 7);
-            ui.cell.Data(Shape(kIcons.at(charging ? L"battery_charging_full" : n == 7 ? L"battery_full" : L"battery_" + std::to_wstring(n) + L"_bar")));
-            ui.cell.Fill(Ink(low ? L"alarm" : L"accent")); ui.percent.Foreground(Ink(low ? L"alarm" : L"ink"));
-            ui.percent.Text(std::to_wstring(p.BatteryLifePercent) + L"%");
-        }
-    }
-    for (int i = 3; i < 6; i++) Show(ui.buttons[i].first, news.helper);
-    if (ui.sent && GetTickCount64() - ui.sent > 10000) Close();
-    double done = !quiet ? s.Now() : has ? p.BatteryLifePercent / 100. : 0; // with no song the ring is the battery
-    ui.done.Stroke(Ink(quiet && low ? L"alarm" : L"accent"));
-    DoubleCollection dash;
-    dash.Append(done * kRing / kRingWidth); dash.Append(1000);
-    ui.done.StrokeDashArray(dash);
-    ui.done.Opacity(done > 0 ? 1 : 0);
-    if (ui.first) { ui.first = false; Open(); }
+
+    // one line over the wallpaper: what is being sung, or the song, or the next event, or a greeting
+    auto event = Event(local);
+    std::wstring say = words ? (ui.sung < 0 || ui.words[ui.sung].words.empty() ? L"♪" : ui.words[ui.sung].words) : !quiet && s.playing ? s.title + (s.artist.empty() ? L"" : L", " + s.artist) : !event.empty() ? event
+        : (t.wHour < 6 || t.wHour >= 20 ? L"Buenas noches" : t.wHour < 12 ? L"Buenos días" : L"Buenas tardes") + (ui.name.empty() ? L"" : L", " + ui.name);
+    if (say != ui.now.Text()) { ui.now.Text(say); if (!ui.first) { VisualOf(ui.now).Opacity(0); Fade(ui.now, 1, 300); } }
+
+    if (ui.sent && GetTickCount64() - ui.sent > 10000) Calm();
+    Charge();
+    Show(ui.orders, news.helper);
+    bool has[] = {!quiet, true, !news.apps.empty(), ui.has[3] || news.helper};
+    for (int i = 0; i < 4; i++) { ui.has[i] = has[i] && ui.wish.on[i]; Show(ui.tab[i], ui.has[i]); Show(ui.card[i], ui.has[i]); }
+    Show(ui.dock, ui.has[0] || ui.has[1] || ui.has[2] || ui.has[3]);
+    int fixed = ui.wish.open >= 0 && ui.has[ui.wish.open] ? ui.wish.open : -1;
+    bool other = std::exchange(ui.fixed, fixed) != fixed;
+    if (ui.first) { ui.first = false; ui.all.UpdateLayout(); Open(); }
+    else if ((other && !ui.pinned) || (ui.open >= 0 && !ui.has[ui.open])) { ui.pinned = false; Turn(-1); }
+    Glaze();
 }
 
 #ifndef VITRAL_PREVIEW
@@ -938,11 +1040,7 @@ std::atomic<HHOOK> g_hook{nullptr};
 UINT g_leave = 0;
 LRESULT CALLBACK OnMessage(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION) {
-        MSG* m = (MSG*)l;
-        if (Asking() && m->message >= WM_KEYFIRST && m->message <= WM_KEYLAST) { // Escape and Enter cancel, the rest do nothing: none opens the PIN
-            if (w == PM_REMOVE && m->message == WM_KEYDOWN && (m->wParam == VK_ESCAPE || m->wParam == VK_RETURN) && !ui.sent) Try(L"close", Close);
-            m->message = WM_NULL;
-        } else Try(L"tick", Tick);
+        Try(L"tick", Tick);
     }
     return CallNextHookEx(nullptr, code, w, l);
 }
@@ -970,6 +1068,7 @@ DWORD WINAPI Work(void*) {
     for (int i = 0;; i++) {
         if (auto at = WallTime(); at && at != wall) { wall = at; Try(L"wallpaper colour", [] { g_wallSeed = SeedOf(OpenFile(g_dir + L"vitral-wall.jpg"), true); }); }
         if ((i % 4 == 0 || g_key) && !Try(L"song", ReadSong)) { g_media = nullptr; g_key = kNone; }
+        Try(L"glass", MakePanes);
         HWND h = g_window;
         if (!h || !IsWindow(h)) {
             g_window = h = FindWindowHere();
