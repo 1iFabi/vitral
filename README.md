@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/vitral-logo.png" width="104" alt="Vitral app logo">
+
 # Vitral
 
 ### A liquid glass desktop for Windows 11, written in Rust.
