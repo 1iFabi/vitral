@@ -501,6 +501,9 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
+    if smooth_core::i18n::french() {
+        return format!("{} {}", s.replace('.', ","), u.replace('B', "o"));
+    }
     format!("{} {u}", if smooth_core::i18n::spanish() { s.replace('.', ",") } else { s })
 }
 

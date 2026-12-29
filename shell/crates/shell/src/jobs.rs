@@ -383,7 +383,13 @@ pub fn lyrics(link: &Link, song: String, t: &os::media::Track) {
     });
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::spanish() { "es" } else { "en" };
+    let lang = if smooth_core::i18n::french() {
+        "fr"
+    } else if smooth_core::i18n::spanish() {
+        "es"
+    } else {
+        "en"
+    };
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));

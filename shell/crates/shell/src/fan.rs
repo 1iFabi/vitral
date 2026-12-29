@@ -774,6 +774,7 @@ pub fn run(args: &[String]) -> Result<()> {
     match cfg.general.language {
         Lang::Es => smooth_core::i18n::set_spanish(true),
         Lang::En => smooth_core::i18n::set_spanish(false),
+        Lang::Fr => smooth_core::i18n::set_french(),
         _ => {}
     }
     let (tx, rx) = channel();

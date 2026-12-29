@@ -1,15 +1,24 @@
 //! English is the source language; the key is the English text itself.
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
-static SPANISH: AtomicBool = AtomicBool::new(false);
+const ENGLISH: u8 = 0;
+const SPANISH: u8 = 1;
+const FRENCH: u8 = 2;
+static LANGUAGE: AtomicU8 = AtomicU8::new(ENGLISH);
 
 pub fn set_spanish(on: bool) {
-    SPANISH.store(on, Ordering::Relaxed);
+    LANGUAGE.store(if on { SPANISH } else { ENGLISH }, Ordering::Relaxed);
+}
+pub fn set_french() {
+    LANGUAGE.store(FRENCH, Ordering::Relaxed);
 }
 pub fn spanish() -> bool {
-    SPANISH.load(Ordering::Relaxed)
+    LANGUAGE.load(Ordering::Relaxed) == SPANISH
+}
+pub fn french() -> bool {
+    LANGUAGE.load(Ordering::Relaxed) == FRENCH
 }
 
 fn table() -> &'static HashMap<&'static str, &'static str> {
@@ -17,8 +26,15 @@ fn table() -> &'static HashMap<&'static str, &'static str> {
     T.get_or_init(|| include_str!("es.txt").lines().filter_map(|l| l.split_once(" = ")).collect())
 }
 
+fn french_table() -> &'static HashMap<&'static str, &'static str> {
+    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    T.get_or_init(|| include_str!("fr.txt").lines().filter_map(|l| l.split_once(" = ")).collect())
+}
+
 pub fn tr(en: &'static str) -> &'static str {
-    if spanish() {
+    if french() {
+        french_table().get(en).copied().unwrap_or(en)
+    } else if spanish() {
         table().get(en).copied().unwrap_or(en)
     } else {
         en
@@ -30,6 +46,11 @@ pub fn known(en: &str) -> bool {
 
 /// `n` of something: `plural(5, "app", "apps", ["aplicación", "aplicaciones"])`.
 pub fn plural(n: u64, one: &str, many: &str, es: [&str; 2]) -> String {
+    if french() {
+        // In French nought is singular too.
+        let word = if n < 2 { one } else { many };
+        return format!("{n} {}", french_table().get(word).copied().unwrap_or(word));
+    }
     let [one, many] = if spanish() { es } else { [one, many] };
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -40,15 +61,23 @@ const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
 const DAYS_ES: [&str; 7] = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 const SHORT_ES: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
 
+const MONTHS_FR: [&str; 12] = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+const DAYS_FR: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const SHORT_FR: [&str; 7] = ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"];
+
 pub fn weekday(w: usize) -> &'static str {
-    if spanish() {
+    if french() {
+        DAYS_FR[w % 7]
+    } else if spanish() {
         DAYS_ES[w % 7]
     } else {
         DAYS[w % 7]
     }
 }
 pub fn weekday_short(w: usize) -> &'static str {
-    if spanish() {
+    if french() {
+        SHORT_FR[w % 7]
+    } else if spanish() {
         SHORT_ES[w % 7]
     } else {
         &DAYS[w % 7][..3]
@@ -56,7 +85,9 @@ pub fn weekday_short(w: usize) -> &'static str {
 }
 pub fn month(m: u8) -> &'static str {
     let i = (m.max(1) as usize - 1) % 12;
-    if spanish() {
+    if french() {
+        MONTHS_FR[i]
+    } else if spanish() {
         MONTHS_ES[i]
     } else {
         MONTHS[i]
@@ -69,7 +100,9 @@ pub fn capital(s: &str) -> String {
 }
 /// `Thursday, December 24` / `jueves, 24 de diciembre`.
 pub fn long_date(d: crate::date::Date) -> String {
-    if spanish() {
+    if french() {
+        format!("{} {} {}", weekday(d.weekday()), d.d, month(d.m).to_lowercase())
+    } else if spanish() {
         format!("{}, {} de {}", weekday(d.weekday()), d.d, month(d.m).to_lowercase())
     } else {
         format!("{}, {} {}", weekday(d.weekday()), month(d.m), d.d)
@@ -86,6 +119,9 @@ mod tests {
         set_spanish(true);
         assert_eq!([f(1), f(3)], ["1 archivo", "3 archivos"].map(String::from));
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "jueves, 24 de diciembre");
+        set_french();
+        assert_eq!([f(0), f(2)], ["0 file", "2 files"].map(String::from));
+        assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "jeudi 24 décembre");
         set_spanish(false);
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
     }
