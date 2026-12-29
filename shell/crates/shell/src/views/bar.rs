@@ -196,7 +196,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Players)),
+            Pill::Media => (st.track.as_ref().map_or(tr("Nothing playing").into(), |t| format!("{} – {}", t.title, t.artist)), Act::Toggle(What::Players)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -779,8 +779,20 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             f.gap(18.0);
         }
         Pill::Media => {
-            let Some(t) = &st.track else { return };
             let (pad, pic) = (6.0, if f.h < STRIP_H { 26.0 } else { 28.0 });
+            let Some(t) = &st.track else {
+                let (title, sub, up) = (tr("Nothing playing"), tr("Spotify, YouTube and more"), (f.h - 34.0) / 2.0);
+                let w = f.sh.measure(title, 13.0, 650, None).0.max(f.sh.measure(sub, 11.0, 500, None).0).ceil() + 2.0;
+                f.gap(pad);
+                f.add(pic, |ui, r| ui.p.icon(g::MUSIC_NOTE, r.center(pic, pic), 20.0, c.text));
+                f.gap(9.0);
+                f.add(w, |ui, r| {
+                    lit(ui, title, rect(r.x, up + 1.0, r.w, 18.0), 13.0, 650, c.text);
+                    lit(ui, sub, rect(r.x, up + 18.0, r.w, 15.0), 11.0, 500, c.text.alpha(0.72));
+                });
+                f.gap(18.0);
+                return;
+            };
             f.gap(pad);
             f.add(pic, |ui, r| {
                 let r = r.center(pic, pic);

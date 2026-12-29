@@ -494,11 +494,12 @@ mod tests {
             let (mut ctx, st) = screen(w, h);
             let at = places(&st, &mut ctx);
             assert_eq!(ctx.apps, 7);
-            let (user, clock, menu, apps) = (at(Island::User).unwrap(), at(Island::Clock).unwrap(), at(Island::Status).unwrap(), at(Island::Apps).unwrap());
+            let (user, music, cpu) = (at(Island::User).unwrap(), at(Island::Pill).unwrap(), at(Island::Cpu).unwrap());
+            let (clock, menu, apps) = (at(Island::Clock).unwrap(), at(Island::Status).unwrap(), at(Island::Apps).unwrap());
             assert_eq!((user.x, user.y, user.h), (18.0, 10.0, 36.0));
-            assert!((clock.cx() - w / 2.0).abs() <= 1.0 && at(Island::Gear).unwrap().right() == w - 18.0 && menu.right() == w - 18.0 - 36.0 - GAP);
+            assert!((music.cx() - w / 2.0).abs() <= 1.0 && at(Island::Gear).unwrap().right() == w - 18.0 && menu.right() == w - 18.0 - 36.0 - 23.0);
             assert_eq!(apps.y, h - 56.0);
-            assert!(at(Island::Pill).unwrap().x > user.right());
+            assert!(clock.x == user.right() + 23.0 && cpu.x == clock.right() + 23.0 && music.x > cpu.right());
         }
     }
     #[test]
@@ -509,7 +510,7 @@ mod tests {
         assert!(at(Island::User).is_none() && at(Island::Cpu).is_none());
         let (music, clock, menu) = (at(Island::Pill).unwrap(), at(Island::Clock).unwrap(), at(Island::Status).unwrap());
         assert_eq!(music, rect(18.0, 1392.0, 228.0, 40.0));
-        assert!(clock.right() + GAP == menu.x && menu.right() == 2542.0 && menu.bottom() == 1432.0);
+        assert!(menu.right() + GAP == clock.x && clock.right() == 2542.0 && menu.bottom() == 1432.0);
         // Another screen has its clock at the very end, and nothing else as long as the tray is empty.
         ctx.monitor = 2;
         let at = places(&st, &mut ctx);
@@ -520,6 +521,7 @@ mod tests {
         let sh = Gfx::fonts().unwrap();
         for wide in [false, true] {
             let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            st.cfg.bar.places.clear();
             st.wide = if wide { vec![1] } else { vec![] };
             let mode = mode(&st, 1);
             let before = islands(&st, &sh, &mut ctx, None);
@@ -628,8 +630,10 @@ mod tests {
         st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: format!("app{i}"), windows: vec![], pinned: true }).collect();
         let at = places(&st, &mut ctx);
         assert!(ctx.apps < 40 && at(Island::Pill).is_some() && at(Island::Status).is_some());
-        // Without music there is nothing on the left.
+        // Without music its island stays, unless it was taken off the bar.
         st.track = None;
+        assert!(places(&st, &mut ctx)(Island::Pill).is_some());
+        st.cfg.bar.without = vec![smooth_core::config::Part::Music];
         assert!(places(&st, &mut ctx)(Island::Pill).is_none());
     }
     #[test]

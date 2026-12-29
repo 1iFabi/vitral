@@ -653,8 +653,9 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Symmetry"), "", &balances().map(|(b, label)| (label, cfg.bar.balance == b, Rc::new(move |c: &mut Config| c.bar.balance = b) as Change)));
             l.toggle(tr("Keep them where they are"), if cfg.bar.locked { tr("They cannot be dragged by accident") } else { tr("Drag any island along the bar; it stays where you let it go.") }, cfg.bar.locked, |c| c.bar.locked ^= true);
             l.toggle(tr("Shadow of the islands"), tr("The dark edge around them; without it they lie flat on the wallpaper"), cfg.look.shadow, |c| c.look.shadow ^= true);
-            if !cfg.bar.places.is_empty() {
-                l.button(tr("Islands you moved"), "", tr("Put the islands back"), Act::Set(Rc::new(|c| c.bar.places.clear())));
+            let usual = Config::default().bar.places;
+            if !cfg.bar.places.is_empty() && cfg.bar.places != usual {
+                l.button(tr("Islands you moved"), "", tr("Put the islands back"), Act::Set(Rc::new(move |c| c.bar.places = usual.clone())));
             }
             l.section(tr("Always there"));
             l.note(tr("Right-click anything on the bar to take it off. Here it comes back."));

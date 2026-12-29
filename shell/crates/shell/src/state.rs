@@ -926,7 +926,8 @@ impl State {
             Pill::Next(i)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if music && self.track.is_some() {
+        } else if music {
+            // Also with nothing playing: whoever has just installed Vitral would never learn that it is there.
             Pill::Media
         } else {
             Pill::Idle

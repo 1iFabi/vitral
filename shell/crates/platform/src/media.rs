@@ -389,7 +389,15 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("media", move || {
-        let Ok(m) = Manager::RequestAsync().and_then(|a| a.join()) else { return };
+        // Right after signing in, or on a slow PC, Windows may not be ready for this yet.
+        let ready = (0..10).find_map(|n| {
+            let m = Manager::RequestAsync().and_then(|a| a.join()).ok();
+            if m.is_none() {
+                std::thread::sleep(Duration::from_secs(1 << n));
+            }
+            m
+        });
+        let Some(m) = ready else { return };
         let send = own.clone();
         let _ = m.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
             let _ = send.send(Cmd::Sessions);
@@ -421,7 +429,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                         if let Some(old) = transports.iter().find(|o| o.app == t.app) {
                             t.song = old.song.clone();
                         }
-                        t.song = t.ask()?;
+                        // One that has no title to give yet tells when it has.
+                        if let Some(s) = t.ask() {
+                            t.song = s;
+                        }
                         Some(t)
                     })
                     .collect();
@@ -485,7 +496,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 picked = transports.iter().find(|t| t.key == key).map(|t| t.app.clone()).or(picked);
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other | Cmd::Follow(_)) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok()).or_else(|| all.first().cloned());
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());

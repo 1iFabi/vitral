@@ -688,11 +688,9 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
             on: g.fan,
             set: |c, on| {
                 c.general.fan = on;
-                c.bar.order.retain(|i| *i != Island::Wallpaper);
-                if on {
-                    let usual = Config::default().bar.order;
-                    let at = usual.iter().position(|i| *i == Island::Wallpaper).unwrap_or(0);
-                    c.bar.order.insert(at.min(c.bar.order.len()), Island::Wallpaper);
+                // Its island is only for whoever adds it in the settings.
+                if !on {
+                    c.bar.order.retain(|i| *i != Island::Wallpaper);
                 }
             },
         },

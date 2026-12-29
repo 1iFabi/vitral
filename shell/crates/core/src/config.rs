@@ -435,6 +435,10 @@ impl Default for Look {
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
+        let at = |end, list: &[(Island, f32)]| list.iter().map(|(island, gap)| Place { island: *island, end, gap: *gap }).collect::<Vec<_>>();
+        // The music in the middle, the clock on the left; over a maximised window the clock at the very end.
+        let top = [at(End::Middle, &[(Pill, 0.0)]), at(End::Left, &[(User, 18.0), (Clock, 23.0), (Cpu, 23.0)]), at(End::Right, &[(Gear, 18.0), (Status, 23.0)])].concat();
+        let strip = [at(End::Left, &[(Pill, 18.0)]), at(End::Right, &[(Clock, 18.0), (Status, 8.0)])].concat();
         Self {
             order: vec![User, Cpu, Pill, Clock, Apps, Status, Gear],
             all_screens: true,
@@ -453,7 +457,7 @@ impl Default for Bar {
             tray_pins: None,
             balance: Balance::Free,
             without: vec![],
-            places: BTreeMap::new(),
+            places: BTreeMap::from([("top".into(), top), ("strip".into(), strip)]),
             locked: false,
         }
     }
@@ -645,6 +649,12 @@ mod tests {
         (g.search_key, g.peek, g.clips_key, g.alt_tab, g.desktop_menu) = (true, true, true, true, true);
         c.only_tools(false);
         assert_eq!(c, new);
+    }
+    #[test]
+    fn who_never_moved_an_island_keeps_them_where_they_were() {
+        let mut c = Config::default();
+        c.bar.places.clear();
+        assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.places.is_empty());
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {

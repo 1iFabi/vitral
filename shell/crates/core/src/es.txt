@@ -515,6 +515,7 @@ Restart the PC? = ¿Reiniciar el PC?
 Shut down the PC? = ¿Apagar el PC?
 Sign out? = ¿Cerrar la sesión?
 Nothing playing = Nada sonando
+Spotify, YouTube and more = Spotify, YouTube y más
 Play something and it shows up here = Pon algo y aparece aquí
 Remove this widget = Quitar este widget
 On the desktop = En el escritorio
