@@ -68,6 +68,9 @@ fn main() {
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_spanish(util::system_look().spanish);
+    if util::french_windows() {
+        smooth_core::i18n::set_french();
+    }
     match first {
         "" if install::is_setup() => run(true, true, false),
         "" | "--try" | "--guide" => run(first == "--try", false, first == "--guide"),

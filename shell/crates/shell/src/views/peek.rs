@@ -179,7 +179,7 @@ fn about(p: &Peek) -> String {
     if p.changed > 0 {
         let d = Date::of(p.changed);
         let m = smooth_core::i18n::month(d.m);
-        v.push(if smooth_core::i18n::spanish() { format!("{} de {} de {}", d.d, m.to_lowercase(), d.y) } else { format!("{m} {}, {}", d.d, d.y) });
+        v.push(if smooth_core::i18n::french() { format!("{} {} {}", d.d, m.to_lowercase(), d.y) } else if smooth_core::i18n::spanish() { format!("{} de {} de {}", d.d, m.to_lowercase(), d.y) } else { format!("{m} {}, {}", d.d, d.y) });
     }
     if p.away {
         v.push(tr("Only in the cloud").into());

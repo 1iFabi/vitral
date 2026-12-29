@@ -317,7 +317,7 @@ fn hour(st: &State) -> (String, Option<String>, String, String) {
     let day = Date::of(st.now);
     let time = st.clock(minutes(st.now));
     let (h, half) = time.split_once(' ').map_or((time.as_str(), None), |t| (t.0, Some(t.1.to_string())));
-    let dot = if smooth_core::i18n::spanish() { "." } else { "" };
+    let dot = if smooth_core::i18n::spanish() || smooth_core::i18n::french() { "." } else { "" };
     (h.into(), half, format!("{}{dot}", weekday_short(day.weekday())), day.d.to_string())
 }
 

@@ -64,7 +64,7 @@ fn shortcut() -> PathBuf {
     menu(APP)
 }
 /// The tools that open by themselves, for whoever has only those: name in both languages, and the option.
-const TOOLS: [([&str; 2], &str); 2] = [(["Vitral Wallpapers", "Fondos Vitral"], crate::fan::FLAG), (["Vitral Task Manager", "Administrador de tareas Vitral"], winrust_tasks::FLAG)];
+const TOOLS: [([&str; 3], &str); 2] = [(["Vitral Wallpapers", "Fondos Vitral", "Fonds Vitral"], crate::fan::FLAG), (["Vitral Task Manager", "Administrador de tareas Vitral", "Gestionnaire des tâches Vitral"], winrust_tasks::FLAG)];
 /// Shortcuts for them, those that were chosen.
 fn tools(exe: &str, on: [bool; 2]) -> Done {
     for ((names, how), on) in TOOLS.into_iter().zip(on) {
@@ -72,7 +72,7 @@ fn tools(exe: &str, on: [bool; 2]) -> Done {
             let _ = std::fs::remove_file(menu(n));
         }
         if on {
-            apps::write_link(&menu(names[smooth_core::i18n::spanish() as usize]), exe, how, tr("A tool of Vitral"))?;
+            apps::write_link(&menu(names[if smooth_core::i18n::french() { 2 } else { smooth_core::i18n::spanish() as usize }]), exe, how, tr("A tool of Vitral"))?;
         }
     }
     Ok(())

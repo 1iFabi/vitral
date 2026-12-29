@@ -1325,9 +1325,12 @@ impl App {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
         smooth_core::i18n::set_spanish(match cfg.general.language {
             Lang::Auto => sys.spanish,
-            Lang::En => false,
+            Lang::En | Lang::Fr => false,
             Lang::Es => true,
         });
+        if cfg.general.language == Lang::Fr || (cfg.general.language == Lang::Auto && os::util::french_windows()) {
+            smooth_core::i18n::set_french();
+        }
         let dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
