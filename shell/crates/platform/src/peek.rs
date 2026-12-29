@@ -177,8 +177,16 @@ pub fn list() -> Option<Option<HWND>> {
         match desktop::class(g.hwndFocus).as_str() {
             "SysListView32" => matches!(desktop::class(GetAncestor(g.hwndFocus, GA_ROOT)).as_str(), "WorkerW" | "Progman").then_some(None),
             "DirectUIHWND" => desktop::folder_view(g.hwndFocus).map(Some),
-            _ => None,
+            _ => desktop::island_view(g.hwndFocus).map(Some),
         }
+    }
+}
+/// In an island everything shares one window: whether a name is being typed or a button has the keyboard, and space
+/// is for that.
+fn needs_space() -> bool {
+    unsafe {
+        let kind = || CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?.GetFocusedElement()?.CurrentControlType();
+        kind().is_ok_and(|k| [UIA_EditControlTypeId, UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_CheckBoxControlTypeId].contains(&k))
     }
 }
 
@@ -218,7 +226,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 Ok(Cmd::Open(w, h)) => {
                     let mut o = Open { room: (w, h), from: None, shown: None, pdf: None, missed: None };
                     match o.look() {
-                        Now::File(p) => {
+                        Now::File(p) if aside(needs_space) != Some(true) => {
                             o.load(p, &post);
                             open = Some(o);
                         }

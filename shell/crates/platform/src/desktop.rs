@@ -194,6 +194,18 @@ pub(crate) fn folder_view(list: HWND) -> Option<HWND> {
         (class(v) == "SHELLDLL_DefView" && class(GetAncestor(v, GA_ROOT)) == "CabinetWClass").then_some(v)
     }
 }
+/// The same for Home and the Gallery of Windows 11, whose files are drawn in an island inside the view.
+pub(crate) fn island_view(focus: HWND) -> Option<HWND> {
+    let mut h = focus;
+    // The island is two or three windows up.
+    for _ in 0..4 {
+        if class(h) == "FileExplorer_FolderViewIsland" {
+            return folder_view(h);
+        }
+        h = unsafe { GetParent(h) }.ok()?;
+    }
+    None
+}
 
 /// Listen to the right button. Does nothing if that is so already.
 pub fn start(post: Post<Event>) {
@@ -840,6 +852,30 @@ mod tests {
             wait(800);
             let _ = std::fs::remove_dir_all(&d);
             assert_eq!(made, (true, true));
+        }
+    }
+    /// `cargo test -- --ignored --nocapture in_the_islands`: what is picked in every open Home and Gallery.
+    #[test]
+    #[ignore = "needs a folder window at Home or in the Gallery"]
+    fn in_the_islands() {
+        unsafe {
+            OleInitialize(None).unwrap();
+            unsafe extern "system" fn all(h: HWND, to: LPARAM) -> BOOL {
+                unsafe { (*(to.0 as *mut Vec<HWND>)).push(h) };
+                true.into()
+            }
+            let mut found = vec![];
+            let mut top = None;
+            while let Ok(w) = FindWindowExW(None, top, w!("CabinetWClass"), None) {
+                top = Some(w);
+                let _ = EnumChildWindows(Some(w), Some(all), LPARAM(&mut found as *mut Vec<HWND> as isize));
+            }
+            found.retain(|h| class(*h) == "InputSiteWindowClass");
+            let views: Vec<HWND> = found.iter().filter_map(|h| island_view(*h)).collect();
+            assert!(!views.is_empty());
+            for v in views {
+                println!("{:?}", view(Some(v)).and_then(|v| picked(&v.1)).map(|p| p.len()));
+            }
         }
     }
     /// `cargo test -- --ignored windows_own_menu`: it comes up at that point of the screen, and leaves again.
