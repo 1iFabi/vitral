@@ -114,6 +114,12 @@ fn list(ui: &mut Ui, mut a: Rect, k: f32) {
             (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
             _ => Act::None,
         };
+        // Down to the dock, to stay there.
+        s.drag = match (&h.act, &h.icon) {
+            (Act::Launch(id), _) => Some(id.clone()),
+            (_, IconRef::File(p)) => Some(p.clone()),
+            _ => None,
+        };
         let mut r = r.inset(10.0 * k, 0.0);
         let tile = r.cut_left(28.0 * k).center(28.0 * k, 28.0 * k);
         r.cut_left(12.0 * k);

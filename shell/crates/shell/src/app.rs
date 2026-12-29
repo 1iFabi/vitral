@@ -64,6 +64,8 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    /// The film that is looked at goes on.
+    Peek,
     /// The pointer has rested on a line of a menu.
     Sub,
     Apps,
@@ -92,7 +94,11 @@ pub enum Tick {
     Save,
     Restyle,
     Display,
+    /// The screens are on and have stopped changing: is everything in its place?
+    Settle,
     Trim,
+    /// Nothing has been open for a while.
+    Rest,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
@@ -110,7 +116,10 @@ struct TrayMenu {
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
+/// Longer than it takes to build the bar anew and for it to come in, in milliseconds.
+const SETTLE: u64 = 2000;
 /// How often to look for a new version, in milliseconds.
+const REST: u64 = 40_000;
 const LOOK: u64 = 6 * 60 * 60_000;
 
 /// What must be written to disk.
@@ -145,6 +154,7 @@ pub struct Services {
     pub stats: Sender<Option<os::stats::By>>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub peek: Sender<os::peek::Cmd>,
 }
 
 /// How it was started.
@@ -170,6 +180,8 @@ pub struct App {
     pub link: Link,
     rx: Receiver<Msg>,
     host: isize,
+    /// When Windows was given another wallpaper here. Windows says so too, but too early to look.
+    wall_told: Option<Instant>,
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
@@ -256,6 +268,10 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// The pins of Windows have been read once, so whatever comes after is new.
+    pins_known: bool,
+    /// What another program has brought over the bar and could be pinned.
+    pub brought: Vec<String>,
     quit: bool,
 }
 
@@ -297,6 +313,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            peek: os::peek::start(link.post(Msg::Peek)),
         };
         let mut a = App {
             gfx,
@@ -362,11 +379,17 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            brought: vec![],
+            pins_known: false,
             quit: false,
+            wall_told: None,
         };
         a.tidy();
         if !run.trial && !run.hands_off {
             os::lock::start();
+            if !run.setup {
+                util::thread("wallpaper keeper", || os::wallpaper::keep(|| crate::fan::tell(true)));
+            }
         }
         a.look();
         a.windows();
@@ -376,14 +399,17 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
+        os::apps::watch_pins(a.link.post(Msg::Pins));
         a.refresh_apps();
-        a.wallpaper();
+        a.wallpaper(false);
         a.power();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
+        // By then the apps, their icons and the names of the files have been read.
+        a.after(Tick::Rest, REST);
         if run.setup || !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         } else if run.guide && !run.hands_off {
@@ -463,6 +489,7 @@ impl App {
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
         if self.dirty != 0 {
+            self.peek_over();
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
@@ -555,7 +582,7 @@ impl App {
         } else if song && playing {
             self.after(Tick::Second, 1000);
         }
-        if let Some(t) = self.st.track.as_ref().filter(|t| t.playing && (sings || self.panel() == Some(&What::Players))) {
+        if let Some(t) = self.st.track.as_ref().filter(|t| t.playing && (sings || self.visible && !self.game && self.st.cfg.widgets.island || self.panel() == Some(&What::Players))) {
             let now = t.now() + crate::views::music::EARLY;
             if let Some(s) = smooth_core::lyrics::next(&self.st.lyrics, now, t.duration) {
                 self.later(Tick::Line, (s * 1000.0) as u64 + 5);
@@ -598,7 +625,7 @@ impl App {
                 }
                 self.dirty |= topic::TIMER | if self.song_in_view() { topic::MEDIA } else { topic::SONG };
             }
-            Tick::Line => self.dirty |= topic::SONG,
+            Tick::Line => self.dirty |= topic::SONG | topic::PILL,
             Tick::Heard => {
                 if let Some(t) = self.st.track.as_ref().filter(|_| self.st.cfg.widgets.heard && self.hearing.is_some()) {
                     let song = smooth_core::heard::Song { title: t.title.clone(), artist: t.artist.clone(), app: t.app.clone(), at: util::now() };
@@ -661,6 +688,7 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                self.show_news();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover(),
@@ -679,6 +707,7 @@ impl App {
             }
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::Peek => self.peek_on(),
             Tick::Sub => match self.further.take() {
                 Some((what, line)) => self.open_sub(what, line),
                 None => self.close_sub(),
@@ -754,6 +783,10 @@ impl App {
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
+            Tick::Settle => {
+                self.screens.iter().for_each(|s| s.steady());
+                self.restyle();
+            }
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
@@ -761,6 +794,8 @@ impl App {
                     util::give_back();
                 }
             }
+            Tick::Rest if self.shown.panel.is_some() || self.shown.window.is_some() => self.after(Tick::Rest, REST),
+            Tick::Rest => util::rest(),
             Tick::TrayClick => self.tray_click = None,
             Tick::TrayMenu => self.tray_foreground(true),
         }
@@ -798,7 +833,7 @@ impl App {
                     return;
                 }
                 // Clicking anywhere else closes what is open.
-                if !on && !self.soft && self.shown.panel.is_some() && !matches!(self.panel(), Some(What::Switcher)) {
+                if !on && !self.soft && self.shown.panel.is_some() && !self.panel().is_some_and(in_the_middle) {
                     self.close(false);
                 } else if !on {
                     self.close_menu();
@@ -812,21 +847,25 @@ impl App {
             }
             Ev::Settings(what) => {
                 // SPI_SETDESKWALLPAPER
-                if what == 0x14 {
-                    self.wallpaper();
+                if what == 0x14 && self.wall_told.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+                    self.wallpaper(false);
                 }
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
                     self.look();
                     self.restyle();
-                    self.wallpaper();
+                    self.wallpaper(false);
                 }
                 self.after(Tick::Display, 400);
             }
-            Ev::Display => self.after(Tick::Display, 400),
+            Ev::Display => {
+                self.after(Tick::Display, 400);
+                self.later(Tick::Settle, SETTLE);
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
+                self.later(Tick::Settle, SETTLE);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
@@ -835,10 +874,16 @@ impl App {
             }
             Ev::Visible(on) => {
                 self.screen_time();
+                if on && !self.visible {
+                    self.after(Tick::Display, 400);
+                    self.later(Tick::Settle, SETTLE);
+                }
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => self.power(),
+            // Doing it all over would move the work area again, and animated wallpapers start anew each time.
+            Ev::Explorer if !taskbar::replaced() => taskbar::cover(),
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
@@ -858,9 +903,21 @@ impl App {
                 crate::install::step_aside();
                 self.quit();
             }
+            Ev::Call(Call::Wall) => {
+                self.wall_told = Some(Instant::now());
+                self.wallpaper(true);
+            }
+            Ev::Call(Call::Look) => self.wallpaper(false),
+            Ev::Colour(c) => {
+                self.wall_told = Some(Instant::now());
+                self.st.accent = smooth_core::color::rgb(c);
+                self.look();
+                self.restyle();
+            }
             Ev::Call(Call::Show) => self.open(What::Settings(self.page), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Bring(v) => self.brought = v.iter().map(|s| self.st.pin_of(s)).collect(),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
@@ -954,7 +1011,7 @@ impl App {
         if wins::is_desktop(h) {
             self.after(Tick::Desk, 120);
         }
-        if self.screens.iter().any(|s| s.input == h || s.below() == Some(h)) || h == 0 {
+        if self.screens.iter().any(|s| s.input == h || s.below(h)) || h == 0 {
             return;
         }
         if self.st.active != h {
@@ -968,7 +1025,7 @@ impl App {
 
     fn on_the_desktop(&mut self) {
         let front = wins::foreground();
-        let ours = |s: &Overlay| s.input == front || s.below() == Some(front);
+        let ours = |s: &Overlay| s.input == front || s.below(front);
         let desktop = front == 0 || wins::is_desktop(front) || self.screens.iter().any(ours);
         for s in &mut self.screens {
             s.stay_on_the_desktop(desktop);
@@ -994,8 +1051,7 @@ impl App {
                 match new {
                     Some(p) => {
                         if !st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
-                            let tint = smooth_core::color::seed(&p.rgba());
-                            st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
+                            st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone())));
                         }
                     }
                     None => st.cover = None,
@@ -1008,15 +1064,6 @@ impl App {
                 }
                 self.sing();
                 self.hear();
-                // The colours stay when the music ends.
-                let seed = self.st.cover.as_ref().map_or(self.st.seed, |c| c.2);
-                if seed != self.st.seed {
-                    self.st.seed = seed;
-                    if self.st.cfg.look.album_colour {
-                        self.look();
-                        self.restyle();
-                    }
-                }
             }
             Msg::Lyrics(song, lines) => {
                 if self.songs.len() > 60 {
@@ -1028,7 +1075,7 @@ impl App {
             Msg::Levels(v) => {
                 st.levels = v;
                 for s in self.screens.iter().filter(|s| s.has_wave()) {
-                    s.levels(&v, Duration::from_millis(75));
+                    s.levels(&v, Duration::ZERO);
                 }
             }
             Msg::Sound(s) => {
@@ -1067,6 +1114,7 @@ impl App {
                 }
             }
             Msg::Desktop(e) => self.desktop(e),
+            Msg::Peek(e) => self.peek(e),
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
@@ -1118,6 +1166,7 @@ impl App {
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
+            Msg::Failed(title, e) => self.say(&title, &e),
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
@@ -1133,9 +1182,19 @@ impl App {
                 self.apps_changed(2000);
                 self.say(&tr("{} is uninstalled").replace("{}", &name), "");
             }
+            // Read while Windows was writing them: every one would count as new a moment later.
+            Msg::Pins(v) if v.is_empty() && st.shortcuts.len() > 1 => {}
             Msg::Pins(v) => {
+                // Somebody with an arrangement of their own can still pin things in the lists of Windows.
+                let new: Vec<String> = v.iter().filter(|p| !st.shortcuts.iter().any(|s| s.id == p.id)).map(|p| p.id.clone()).collect();
+                let known = std::mem::replace(&mut self.pins_known, true);
                 st.taskbar_pins = v.iter().map(|p| p.id.clone()).collect();
                 st.shortcuts = v;
+                if let (true, Some(own)) = (known, &mut st.cfg.bar.pins) {
+                    own.extend(new);
+                    self.unsaved.config = true;
+                    self.after(Tick::Save, 400);
+                }
                 self.mend_pins();
                 self.windows();
             }
@@ -1207,8 +1266,7 @@ impl App {
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
-                let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
-                let glass = !self.walls.is_empty();
+                                let glass = !self.walls.is_empty();
                 if accent != st.accent || glass {
                     st.accent = accent;
                     self.look();
@@ -1278,7 +1336,7 @@ impl App {
             "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
             c => Color::parse(c),
         };
-        let accent = accent.or(self.st.seed.filter(|_| cfg.look.album_colour)).unwrap_or(self.st.accent);
+        let accent = accent.unwrap_or(self.st.accent);
         self.motion = Motion {
             style: if cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
             speed: match cfg.look.speed {
@@ -1290,7 +1348,14 @@ impl App {
         };
         os::lock::colour(&accent.hex());
         os::lock::plan(&self.st.lock_plan());
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        let pal = Palette::new(dark, accent, cfg.look.tint);
+        if std::mem::replace(&mut self.st.pal, pal) != pal && winrust_tasks::is_open() {
+            self.dress_tasks();
+        }
+    }
+    /// The Task Manager is a program of its own: it finds the colours and the typeface in a file.
+    pub fn dress_tasks(&self) {
+        winrust_tasks::wear(&file("tasks"), self.st.pal.dark, self.st.pal.accent, &self.st.cfg.look.font);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1308,10 +1373,10 @@ impl App {
         }
         self.dirty = topic::ALL;
     }
-    pub fn wallpaper(&self) {
+    pub fn wallpaper(&self, told: bool) {
         let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
-        let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
-        jobs::wallpaper(&self.link, main, v);
+        let main = self.screens.first().map_or((0, 0, 1920, 1080), |s| (s.m.x, s.m.y, s.m.w, s.m.h));
+        jobs::wallpaper(&self.link, main, v, told);
     }
 
     fn monitors(&self) -> Vec<util::Monitor> {
@@ -1369,6 +1434,7 @@ impl App {
         self.fronting |= self.own_front;
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (keep, None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.guests = None;
         self.gfx.recover();
         if self.build().is_ok() {
             // Its screen may be the one that went.
@@ -1390,7 +1456,7 @@ impl App {
                 taskbar::give_back(Duration::ZERO);
             }
         }
-        self.wallpaper();
+        self.wallpaper(false);
         self.look_around();
     }
 
@@ -1399,7 +1465,8 @@ impl App {
         self.take_keys();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
-        if on && g.replace_taskbar {
+        if on && g.replace_taskbar && !g.only {
+            taskbar::replaced();
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
@@ -1415,21 +1482,32 @@ impl App {
     fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
-        keys::WIN.store(on && g.win_key, Relaxed);
-        // In a game only the Windows key is ours: it opens the same launcher as everywhere.
+        let whole = on && g.win_key;
+        let search = whole || on && g.only && g.search_key;
+        keys::WIN.store(search, Relaxed);
+        keys::SEARCH.store(search, Relaxed);
+        keys::BAR.store(whole, Relaxed);
+        keys::FAN.store(on && g.fan, Relaxed);
+        keys::TASKS.store((whole || on && g.only) && g.tasks, Relaxed);
+        // In a game the Windows key and Alt+Tab stay ours. If Windows got the first Tab, its switcher would end the game
+        // for us, and the second Tab would open ours under it.
         let rest = on && !self.game;
-        keys::ALT_TAB.store(rest && g.alt_tab, Relaxed);
+        keys::ALT_TAB.store(on && g.alt_tab, Relaxed);
         keys::VOLUME.store(rest && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(rest && clips, Relaxed);
-        if on && g.win_key || rest && (g.alt_tab || g.media_keys || clips) {
+        keys::PEEK.store(rest && g.peek, Relaxed);
+        if on && (g.win_key || g.only || g.fan || g.alt_tab) || rest && (g.media_keys || clips || g.peek) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
         }
         // Not in a game: every move of the mouse would come by here first.
         if rest && g.desktop_menu {
+            use smooth_core::config::MenuOn;
+            os::desktop::ON_DESKTOP.store(g.menu_on != MenuOn::Folders, Relaxed);
+            os::desktop::IN_FOLDERS.store(g.menu_on != MenuOn::Desktop, Relaxed);
             os::desktop::start(self.link.post(Msg::Desktop));
         } else {
             os::desktop::stop();
@@ -1444,6 +1522,7 @@ impl App {
         // The desktop has not heard of this click, so nothing has closed by itself.
         self.close(false);
         self.st.desk = e.state;
+        self.st.walls_back = os::wallpaper::can_go_back();
         self.open_menu(What::Menu(Menu::Desk(Desk::Main)), id, x, y);
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
@@ -1519,13 +1598,14 @@ impl App {
             owner.insert(w.hwnd, id);
         }
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
-        let pins = st.pins().to_vec();
+        let mut pins = st.pins().to_vec();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
             // of one's own is in the settings.
             smooth_core::tasks::pins_first(&mut st.order, &pins);
             self.pins_were.clone_from(&pins);
         }
+        pins.extend(st.guests.iter().flatten().filter(|g| !st.pins().contains(g)).cloned());
         let tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
         for id in owner.values() {
             if id.contains(":\\") && !st.apps.iter().any(|a| a.id == *id) && !st.names.contains_key(id) {
@@ -1583,7 +1663,8 @@ impl App {
                 covered.push(s.m.id);
             }
         }
-        let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
+        // The game keeps the keyboard while the switcher is open over it.
+        let game = self.st.cfg.games.step_aside && !covered.is_empty() && !keys::SWITCHING.load(Relaxed) && {
             let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
             let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
             wins::fullscreen(front).is_some() && known || wins::game_running()
@@ -1721,7 +1802,7 @@ impl App {
     fn sing(&mut self) {
         let w = &self.st.cfg.widgets;
         let song = match &self.st.track {
-            Some(t) if (w.music && w.lyrics || self.panel() == Some(&What::Players) && (w.lyrics || w.words)) && t.duration > 0.0 && !t.title.is_empty() && !t.artist.is_empty() && smooth_core::lyrics::sings(&t.app) => format!("{}\n{}", t.artist, t.title),
+            Some(t) if (w.music && w.lyrics || w.island || self.panel() == Some(&What::Players) && (w.lyrics || w.words)) && t.duration > 0.0 && !t.title.is_empty() && !t.artist.is_empty() && smooth_core::lyrics::sings(&t.app) => format!("{}\n{}", t.artist, t.title),
             _ => String::new(),
         };
         if song != self.song {
@@ -1738,7 +1819,7 @@ impl App {
             self.st.lyrics = lines;
             self.st.asking = asking;
             self.sung = None;
-            self.dirty |= topic::SONG;
+            self.dirty |= topic::SONG | topic::PILL;
         }
     }
     /// Ask for the songs to come, if somebody is looking.
@@ -1826,11 +1907,12 @@ impl App {
         match (&what, self.welcome()) {
             // They would take the place of the installer, and what was chosen would be out of sight.
             (What::Settings(_), Some(_)) if self.st.setup => return,
-            (What::Welcome(crate::views::welcome::LAST), Some((n, _))) if n < crate::views::welcome::LAST => self.st.asked_at = n,
+            (What::Welcome(crate::views::welcome::LAST), Some((n, _))) if n != crate::views::welcome::LAST => self.st.asked_at = n,
             _ => {}
         }
         if let What::Settings(p) = what {
             self.page = p;
+            self.st.drafts.remove(&Field::Setting);
             if !matches!(self.shown.window, Some(Panel { what: What::Settings(_), .. })) {
                 self.prepare(&what);
             }
@@ -1847,19 +1929,27 @@ impl App {
         }
     }
     pub fn close_settings(&mut self) {
-        if self.welcome().is_some() {
+        if let Some((n, _)) = self.welcome().filter(|w| crate::views::welcome::is_news(w.0)) {
+            self.news_seen(n);
+        } else if self.welcome().is_some() {
             self.set(|c| c.general.welcomed = true);
-            self.st.icons.borrow_mut().retain(|k, _| !k.starts_with(crate::icons::SHOW));
             if self.st.setup {
                 // Just trying it: then the files can be found too.
                 os::files::keep(self.st.cfg.search.files && self.st.arke.is_none());
             }
         }
+        self.st.icons.borrow_mut().retain(|k, _| !k.starts_with(crate::icons::SHOW) && !k.starts_with(crate::icons::NOW));
+        self.st.sample.take();
         self.close_menu();
         self.set_field(None);
         self.focus = None;
         self.own_front = false;
         self.shown.window = None;
+        if self.st.cfg.general.tiny() && !self.st.setup && !self.run.trial {
+            // What is left to do needs none of this.
+            util::run(&std::env::current_exe().unwrap_or_default().to_string_lossy(), "", false);
+            self.quit();
+        }
         self.dirty |= topic::VIEW;
         self.after(Tick::Windows, 200);
     }
@@ -1908,7 +1998,7 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
-        if what != What::Switcher && !self.run.hands_off {
+        if !in_the_middle(&what) && !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
@@ -2015,6 +2105,7 @@ impl App {
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
+        self.later(Tick::Rest, REST);
         let mine = wins::foreground();
         if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) && wins::exists(self.before) {
             wins::activate(self.before);
@@ -2113,7 +2204,8 @@ impl App {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
-                self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
+                let copied = self.st.cfg.alerts.code_copy && self.copy(&d);
+                self.st.code = Some(Code { digits: d, from, copied, until: Instant::now() + if copied { secs } else { CODE } });
                 self.dirty |= topic::PILL;
                 return;
             }
@@ -2221,7 +2313,7 @@ impl App {
             for w in &p.windows {
                 let is = w.current(now);
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
-                if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Seat::Hidden) {
+                if let Some(t) = was.and_then(|was| usage::turn(was, is.used, self.st.cfg.ai.warn_at as f32)).filter(|_| seat != Seat::Hidden) {
                     news.push((p.name.clone(), t, is));
                 }
             }
@@ -2285,9 +2377,27 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
+            // The pages about it open by themselves.
+            Some(News::Updated) if self.memory.owed => {}
             Some(News::Updated) => self.say_update(&tr("Vitral is now {}").replace("{}", &own), tr("Click to see what is new")),
             Some(News::Failed(v)) => self.say_update(&tr("Vitral {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
+        }
+    }
+    /// Once after an update, as soon as nobody is playing and no other window of ours is open.
+    fn show_news(&mut self) {
+        let free = !self.game && !self.run.setup && self.st.cfg.general.welcomed && self.shown.window.is_none() && self.shown.panel.is_none();
+        if self.memory.owed && free {
+            self.open(What::Welcome(crate::views::welcome::NEWS), None, None);
+        }
+    }
+    /// They were read to the end or skipped.
+    fn news_seen(&mut self, step: u8) {
+        if std::mem::take(&mut self.memory.owed) {
+            let _ = store::save(&crate::update::memory_file(), &self.memory);
+            if crate::views::welcome::skips(step) {
+                self.say(tr("What is new"), tr("In Settings > Vitral and you"));
+            }
         }
     }
     /// A word about a version; a click on it shows more.
@@ -2371,7 +2481,7 @@ impl App {
             }
             self.look();
             if was.look.glass != now.look.glass {
-                self.wallpaper();
+                self.wallpaper(false);
             }
             self.after(Tick::Restyle, 25);
         }
@@ -2384,13 +2494,13 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), g.peek, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
         }
-        if !now.alerts.shots || !now.feeds.clipboard {
+        if !now.alerts.shots || !now.feeds.clipboard || !now.feeds.clipboard_pictures {
             self.drop_shot();
         }
         if was.widgets != now.widgets {

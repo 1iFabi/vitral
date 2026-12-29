@@ -53,6 +53,27 @@ choice!(
     /// The card of the lock screen that never closes.
     LockCard { None, Music, Weather, Notifications, Power }
 );
+choice!(
+    /// Where the right button opens our menu.
+    MenuOn { Everywhere, Desktop, Folders }
+);
+choice!(
+    /// Whether a film or a song is heard in the preview: if nothing else plays, always, or only when asked.
+    PeekSound { Free, Always, Never }
+);
+choice!(
+    /// How much of the screen the preview may take.
+    PeekSize { Normal, Small, Large }
+);
+impl PeekSize {
+    pub fn share(self) -> (f32, f32) {
+        match self {
+            PeekSize::Small => (0.5, 0.58),
+            PeekSize::Normal => (0.72, 0.8),
+            PeekSize::Large => (0.92, 0.9),
+        }
+    }
+}
 choice!(Glass { Liquid, Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -139,6 +160,7 @@ pub struct Config {
     pub ai: Ai,
     pub widgets: Widgets,
     pub lock: Lock,
+    pub peek: Peek,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -160,6 +182,16 @@ pub struct General {
     pub updates: bool,
     /// Our own menu for the right button on the empty desktop.
     pub desktop_menu: bool,
+    pub menu_on: MenuOn,
+    /// Space shows the file that is picked on the desktop or in a folder.
+    pub peek: bool,
+    /// The fan of wallpapers: its key, and its place in the menu of the desktop.
+    pub fan: bool,
+    /// Only the tools: no bar, no capsule, nothing on the screen until one of them is called.
+    pub only: bool,
+    /// Of those that otherwise belong to the Windows key: Win+S for the search, and the Task Manager.
+    pub search_key: bool,
+    pub tasks: bool,
     /// How wide and how tall the settings were made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<[f32; 2]>,
@@ -178,7 +210,8 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
-    pub album_colour: bool,
+    /// Under the islands; panels always have theirs.
+    pub shadow: bool,
 }
 
 choice!(
@@ -187,7 +220,7 @@ choice!(
 );
 choice!(
     /// The single things on the bar that can be taken off it.
-    Part { Music, Previous, Next, Cpu, Gpu, Hidden, Notifications, Network, Bluetooth, Sound, Battery, Quick, Desktop, Bin }
+    Part { Music, Previous, Next, Cpu, Gpu, Hidden, Weather, Notifications, Network, Bluetooth, Sound, Battery, Quick, Desktop, Bin }
 );
 choice!(
     /// How the islands along the top share the room: as they were put, or in one of these ways.
@@ -233,6 +266,8 @@ pub struct Bar {
     pub without: Vec<Part>,
     /// Where the islands were dragged to: along the top, beside the apps, and on the other screens.
     pub places: BTreeMap<String, Vec<Place>>,
+    /// The islands cannot be dragged.
+    pub locked: bool,
 }
 
 impl Bar {
@@ -281,6 +316,8 @@ pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
     pub codes: bool,
+    /// A code goes to the clipboard without a click.
+    pub code_copy: bool,
     pub seconds: u32,
     pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
@@ -297,11 +334,15 @@ pub struct Widgets {
     pub lyrics: bool,
     /// Also in the panel of the music, when they are not wanted over the cover.
     pub words: bool,
+    /// The line that is sung, in the island of the music instead of the title.
+    pub island: bool,
     /// Remember which songs were heard.
     pub heard: bool,
     /// Where the music is: how far from the left and from the top, 0–1 of the room there is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<[f32; 2]>,
+    /// The slit above the dock that leads to the wallpapers.
+    pub walls: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -319,6 +360,9 @@ pub struct Feeds {
     pub spotify: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// How many texts and files are remembered; pinned ones do not count.
+    pub clipboard_kept: usize,
+    pub clipboard_pictures: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -335,10 +379,18 @@ pub struct Ai {
     pub count: Count,
     pub detail: Detail,
     pub warn: bool,
+    /// From how much used on, in per cent.
+    pub warn_at: u32,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
 }
 
+impl General {
+    /// Nothing is asked for but what runs in processes of its own: listening for two shortcuts is enough.
+    pub fn tiny(&self) -> bool {
+        self.only && !(self.search_key || self.peek || self.clips_key || self.alt_tab || self.desktop_menu)
+    }
+}
 impl Default for General {
     fn default() -> Self {
         Self {
@@ -355,6 +407,12 @@ impl Default for General {
             welcomed: true,
             updates: false,
             desktop_menu: true,
+            menu_on: MenuOn::Everywhere,
+            peek: true,
+            fan: true,
+            only: false,
+            search_key: true,
+            tasks: true,
             settings: None,
         }
     }
@@ -370,7 +428,7 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
-            album_colour: true,
+            shadow: true,
         }
     }
 }
@@ -396,6 +454,7 @@ impl Default for Bar {
             balance: Balance::Free,
             without: vec![],
             places: BTreeMap::new(),
+            locked: false,
         }
     }
 }
@@ -416,12 +475,12 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: false, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, code_copy: false, seconds: 6, agents: Agents::Off, shots: false, muted: vec![] }
     }
 }
 impl Default for Widgets {
     fn default() -> Self {
-        Self { music: true, lyrics: true, words: false, heard: true, at: None }
+        Self { music: true, lyrics: true, words: false, island: false, heard: true, at: None, walls: false }
     }
 }
 /// What Vitral's lock screen offers, for whoever has it installed.
@@ -441,6 +500,22 @@ impl Default for Lock {
         Self { music: true, weather: true, notifications: true, power: true, event: true, open: LockCard::None }
     }
 }
+/// The look at a file with the space bar; `general.peek` says whether there is one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Peek {
+    /// Films and songs start by themselves.
+    pub play: bool,
+    pub sound: PeekSound,
+    pub size: PeekSize,
+    /// It comes out of a blur.
+    pub blur: bool,
+}
+impl Default for Peek {
+    fn default() -> Self {
+        Self { play: true, sound: PeekSound::Free, size: PeekSize::Normal, blur: true }
+    }
+}
 impl Default for Games {
     fn default() -> Self {
         Self { step_aside: true, exes: vec![] }
@@ -448,13 +523,13 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), spotify: String::new(), calendars: vec![], clipboard: false }
+        Self { github: String::new(), spotify: String::new(), calendars: vec![], clipboard: false, clipboard_kept: crate::stash::Stash::OTHERS, clipboard_pictures: true }
     }
 }
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: false, orca: false, codex: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { t3: false, orca: false, codex: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, warn_at: 90, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -499,9 +574,24 @@ impl Config {
             ai: section(&t, "ai"),
             widgets: section(&t, "widgets"),
             lock: section(&t, "lock"),
+            peek: section(&t, "peek"),
         };
         c.repair();
         c
+    }
+    /// All of Vitral, or only its tools.
+    pub fn only_tools(&mut self, only: bool) {
+        if self.general.only == only {
+            return;
+        }
+        let (g, new) = (&mut self.general, Config::default());
+        g.only = only;
+        (g.replace_taskbar, g.win_key, g.media_keys) = (!only, !only, !only);
+        (self.alerts.in_pill, self.alerts.codes, self.alerts.shots) = if only { (false, false, false) } else { (new.alerts.in_pill, new.alerts.codes, new.alerts.shots) };
+        self.widgets.music = !only && new.widgets.music;
+        self.widgets.walls = false;
+        // Liquid glass keeps a picture of every screen ready.
+        self.look.glass = if only { Glass::Live } else { new.look.glass };
     }
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
@@ -519,6 +609,8 @@ impl Config {
         self.bar.places.values_mut().for_each(|v| v.retain(|p| p.gap.is_finite() && p.gap >= 0.0));
         self.bar.places.retain(|_, v| !v.is_empty());
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.feeds.clipboard_kept = self.feeds.clipboard_kept.clamp(10, 1000);
+        self.ai.warn_at = self.ai.warn_at.clamp(50, 99);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.widgets.at = self.widgets.at.filter(|p| p.iter().all(|v| v.is_finite())).map(|p| p.map(|v| v.clamp(0.0, 1.0)));
     }
@@ -540,6 +632,21 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn only_the_tools_and_back() {
+        let new = Config::default();
+        let mut c = new.clone();
+        c.only_tools(true);
+        let g = &c.general;
+        assert!(g.only && !g.replace_taskbar && !g.win_key && !g.media_keys && !c.widgets.music && !c.alerts.in_pill && !g.tiny());
+        let g = &mut c.general;
+        (g.search_key, g.peek, g.clips_key, g.alt_tab, g.desktop_menu) = (false, false, false, false, false);
+        assert!(c.general.tiny() && !new.general.tiny());
+        let g = &mut c.general;
+        (g.search_key, g.peek, g.clips_key, g.alt_tab, g.desktop_menu) = (true, true, true, true, true);
+        c.only_tools(false);
+        assert_eq!(c, new);
+    }
+    #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
@@ -547,6 +654,14 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn an_older_file_gets_the_new_choices_as_things_were() {
+        let c = Config::parse("[general]\npeek = false\n[widgets]\nmusic = false\n[feeds]\nclipboard = true\n[ai]\nwarn_at = 400\n[peek]\nsize = \"large\"\nsound = 3");
+        assert!(!c.general.peek && c.feeds.clipboard && c.feeds.clipboard_pictures && !c.bar.locked && !c.alerts.code_copy && !c.widgets.music && !c.widgets.walls);
+        assert_eq!((c.general.menu_on, c.feeds.clipboard_kept, c.ai.warn_at), (MenuOn::Everywhere, 150, 99));
+        assert_eq!(c.peek, Peek { size: PeekSize::Large, ..Peek::default() }, "what cannot be read is as always");
     }
 
     #[test]

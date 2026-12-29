@@ -2,7 +2,7 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
-use crate::effect::Effect;
+use crate::effect::{Effect, BLUR};
 use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
@@ -108,6 +108,8 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// Takes its content out of focus.
+    haze: RefCell<Option<(SpriteVisual, CompositionEffectBrush)>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -183,24 +185,35 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            haze: RefCell::new(None),
         })
     }
 
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
     /// without this the text underneath would shine through. Call it before `style`.
     pub fn over(&self) -> Result<()> {
-        let v = self.gfx.compositor.CreateSpriteVisual()?;
-        v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-        v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+        let v = self.sheet()?;
         self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
         self.frost.replace(Some(v));
         Ok(())
+    }
+    /// Something as large as the glass, wherever that goes.
+    fn sheet(&self) -> Result<SpriteVisual> {
+        let v = self.gfx.compositor.CreateSpriteVisual()?;
+        v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+        v.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+        Ok(v)
     }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(e)?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
         Ok(x)
+    }
+
+    /// Whether it casts a shadow.
+    pub fn shade(&self, on: bool) -> Result<()> {
+        self.shadow.SetIsVisible(on)
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
@@ -279,6 +292,17 @@ impl Glass {
         v.StartAnimation(h!("Offset"), &x)
     }
 
+    /// The same, but the content is as large as the glass at any moment, and fills it.
+    pub fn pin_along(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
+        self.pin(v, w, h)?;
+        let (ax, ay) = self.anchor.get();
+        v.SetCenterPoint(Vector3 { X: w * ax, Y: h * ay, Z: 0.0 })?;
+        for n in SIDES {
+            v.StartAnimation(n, &self.expr(&HSTRING::from(format!("Max(g.w / {w}, g.h / {h})")))?)?;
+        }
+        Ok(())
+    }
+
     fn numbers(&self, s: Shape) -> [f32; 5] {
         let (ax, ay) = self.anchor.get();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
@@ -324,7 +348,7 @@ impl Glass {
         Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
     }
     pub fn pane(&self) -> crate::liquid::Pane {
-        crate::liquid::Pane { values: *self.values.borrow(), anchor: self.anchor.get(), rainbow: false }
+        crate::liquid::Pane { values: *self.values.borrow(), anchor: self.anchor.get(), rainbow: false, turns: false }
     }
     pub fn settled(&self, now: Instant) -> bool {
         self.values.borrow().iter().all(|v| v.settled(now))
@@ -388,9 +412,73 @@ impl Glass {
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
     }
+    /// Its content goes out of focus by `from`, or is, and comes to `to`.
+    pub fn haze(&self, from: Option<f32>, to: f32, time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return Ok(());
+        }
+        let c = &self.gfx.compositor;
+        let mut haze = self.haze.borrow_mut();
+        if haze.is_none() {
+            let v = self.sheet()?;
+            let src = CompositionEffectSourceParameter::Create(h!("below"))?;
+            let names: windows_collections::IIterable<HSTRING> = vec![BLUR.clone()].into();
+            let b = c.CreateEffectFactoryWithProperties(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, 0.0), &names)?.CreateBrush()?;
+            b.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
+            v.SetBrush(&b)?;
+            self.content.Parent()?.Children()?.InsertAtTop(&v)?;
+            *haze = Some((v, b));
+        }
+        let (v, b) = haze.as_ref().unwrap();
+        // Slower to begin with than what moves, or nobody would see it.
+        let soft = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.3, Y: 1.0 })?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        if let Some(f) = from {
+            a.InsertKeyFrame(0.0, f)?;
+        }
+        a.InsertKeyFrameWithEasingFunction(1.0, to, &soft)?;
+        a.SetDuration(span(time))?;
+        b.Properties()?.StartAnimation(BLUR, &a)?;
+        // In focus again, it costs nothing.
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        [(0.0, 1.0), (0.99, 1.0), (1.0, if to > 0.0 { 1.0 } else { 0.0 })].iter().try_for_each(|(t, o)| a.InsertKeyFrame(*t, *o))?;
+        a.SetDuration(span(time))?;
+        v.StartAnimation(h!("Opacity"), &a)
+    }
+    /// Its shape, made so small that it fits into `r`.
+    fn inside(&self, r: Rect) -> Shape {
+        let s = self.target();
+        let k = (r.w / s.rect.w).min(r.h / s.rect.h).min(1.0);
+        Shape { rect: r.center(s.rect.w * k, s.rect.h * k), radius: s.radius * k }
+    }
+    /// Grow out of `from`. `seen`: something that looked like this was just there.
+    pub fn unfold(&self, from: Rect, seen: bool, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.show()?;
+        let to = self.target();
+        self.move_to(self.inside(from), None)?;
+        self.move_to(to, on)?;
+        fade(&self.root, Some(if seen { 1.0 } else { 0.0 }), 1.0, time, Duration::ZERO)
+    }
+    /// Go back into it, and be gone after `time`.
+    pub fn fold(&self, into: Rect, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        self.move_to(self.inside(into), on)?;
+        fade(&self.root, None, 0.0, time.mul_f32(0.4), time.mul_f32(0.6))
+    }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()
+    }
+    /// Be where it was heading, whatever has become of the way there: see `Carrier::settle`.
+    pub fn settle(&self) -> Result<()> {
+        let now = Instant::now();
+        for (a, name) in self.values.borrow_mut().iter_mut().zip(NAMES) {
+            let to = a.target();
+            drive(&self.gfx.compositor, &self.props, name, a, to, None, now)?;
+        }
+        put(&self.root, h!("Offset.Y"), self.lifted.get())?;
+        if self.visible() { self.show() } else { Ok(()) }
     }
     /// Finish a `pop_out`. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {

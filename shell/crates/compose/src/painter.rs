@@ -381,6 +381,53 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// The mark of Vitral: three panes of glass that open upwards from one point, `h` high.
+    pub fn panes(&self, (x, y): (f32, f32), h: f32, col: Color) {
+        for (angle, high, a) in [(-0.62f32, 0.88, 0.5), (0.62, 0.88, 0.5), (0.0, 1.0, 1.0)] {
+            let (s, c) = angle.sin_cos();
+            let at = |across: f32, along: f32| v2(x + (along * s * high + across * c) * h, y - (along * c * high - across * s) * h);
+            let g = self.path(|p| unsafe {
+                p.BeginFigure(at(0.0, 0.1), D2D1_FIGURE_BEGIN_FILLED);
+                p.AddLine(at(-0.2, 0.66));
+                p.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: at(-0.17, 0.9), point2: at(0.0, 1.0) });
+                p.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: at(0.17, 0.9), point2: at(0.2, 0.66) });
+                p.EndFigure(D2D1_FIGURE_END_CLOSED);
+            });
+            if let (Some(g), Some(b)) = (g, self.brush(col.alpha(a))) {
+                unsafe { self.dc.FillGeometry(&g, &b, None) }
+            }
+        }
+    }
+    /// The rose window the panes of the fan come from: colour, angle and light of every petal. `u`: how large.
+    pub fn rose(&self, (x, y): (f32, f32), u: f32, up: bool, there: f32, petals: &[(Color, f32, f32)]) {
+        let (dark, way) = (smooth_shapes::color::rgb(0x0d0f17), if up { -1.0 } else { 1.0 });
+        for (r, a) in [(63.0, 0.10), (60.0, 0.22)] {
+            self.circle(x, y, r * u, Color::BLACK.alpha(a * there));
+        }
+        self.circle(x, y, 57.0 * u, dark.alpha(there));
+        for (col, angle, light) in petals {
+            let (s, c) = angle.sin_cos();
+            // Along the petal and across it.
+            let at = |across: f32, along: f32| v2(x + (along * s + across * c) * u, y + way * (along * c - across * s) * u);
+            let g = self.path(|p| unsafe {
+                p.BeginFigure(at(-3.0, 13.0), D2D1_FIGURE_BEGIN_FILLED);
+                p.AddLine(at(-12.0, 46.0));
+                p.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: at(0.0, 59.0), point2: at(12.0, 46.0) });
+                p.AddLine(at(3.0, 13.0));
+                p.EndFigure(D2D1_FIGURE_END_CLOSED);
+            });
+            let l = (light + 0.12).min(1.0);
+            if let (Some(g), Some(b), Some(d)) = (g, self.brush(Color { r: col.r * l, g: col.g * l, b: col.b * l, a: there }), self.brush(dark.alpha(there))) {
+                unsafe {
+                    self.dc.FillGeometry(&g, &b, None);
+                    self.dc.DrawGeometry(&g, &d, 1.6 * u, None);
+                }
+            }
+        }
+        self.arc(x, y, 57.0 * u, 1.4 * u, 0.0, 1.0, Color::WHITE.alpha(0.42 * there));
+        self.circle(x, y, 11.0 * u, dark.alpha(there));
+        self.arc(x, y, 11.0 * u, 1.3 * u, 0.0, 1.0, Color::WHITE.alpha(0.5 * there));
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn ring(&self, x: f32, y: f32, radius: f32, width: f32, value: f32, col: Color, track: Color) {
         self.arc(x, y, radius, width, 0.0, 1.0, track);
@@ -549,6 +596,16 @@ impl<'a> Painter<'a> {
         let mut p = Painter::new(self.dc, self.gfx, base, self.scale, (r.w, r.h));
         // Things may stick out of `r`, so only the outer limits count.
         p.seen = self.seen.offset(-r.x, -r.y);
+        draw(&mut p);
+        drop(p);
+        unsafe { self.dc.SetTransform(&self.base) }
+    }
+    /// The same, everything in it `k` times as large.
+    pub fn scaled(&mut self, r: Rect, k: f32, draw: impl FnOnce(&mut Painter)) {
+        let base = Matrix3x2 { M11: self.base.M11 * k, M22: self.base.M22 * k, M31: self.base.M31 + r.x * self.scale, M32: self.base.M32 + r.y * self.scale, ..self.base };
+        let mut p = Painter::new(self.dc, self.gfx, base, self.scale * k, (r.w / k, r.h / k));
+        let s = self.seen.offset(-r.x, -r.y);
+        p.seen = rect(s.x / k, s.y / k, s.w / k, s.h / k);
         draw(&mut p);
         drop(p);
         unsafe { self.dc.SetTransform(&self.base) }

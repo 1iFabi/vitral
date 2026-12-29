@@ -396,6 +396,14 @@ pub fn give_back() {
     }
 }
 
+/// Nothing is going on: let go of all that was needed only to get here. What is needed after all comes back by itself,
+/// page by page, and what does not is there for others.
+pub fn rest() {
+    use windows::Win32::System::Threading::*;
+    give_back();
+    let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

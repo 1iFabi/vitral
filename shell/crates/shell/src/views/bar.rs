@@ -21,10 +21,15 @@ pub const DOCK: f32 = 56.0;
 const BELOW: f32 = 26.0;
 pub const SLOT: f32 = 48.0;
 const TILE: f32 = 40.0;
+/// Between the apps and what is none, with a line in the middle.
+const APART: f32 = 13.0;
 /// What a sprite has above and beside its tile, for the number of notifications.
 pub const SPILL: f32 = 5.0;
 /// How wide the music is, and the clock beside the apps, whatever they say.
 const MUSIC_W: f32 = 228.0;
+/// And at most, for a line of the song.
+const LINE_W: f32 = 460.0;
+const LINE: (f32, u16) = (13.5, 650);
 /// Its right end: the bars that move with the music, and its keys while the pointer is there.
 pub const KEYS: f32 = 92.0;
 const CLOCK_W: f32 = 118.0;
@@ -58,6 +63,11 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
     fn gap(&mut self, w: f32) {
         self.x += w;
+    }
+    /// As tall as half a tile of the dock, and beside its middle.
+    fn apart(&mut self) {
+        let ink = self.c.text.alpha(0.2);
+        self.add(APART, |ui, r| ui.p.fill(rect(r.cx() - 0.5, 8.0 + TILE / 4.0, 1.0, TILE / 2.0), 0.5, ink));
     }
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
@@ -118,7 +128,8 @@ fn height(st: &State, ctx: Ctx) -> f32 {
 /// With that many apps between the launcher and the bin.
 pub fn dock_width(st: &State, apps: usize) -> f32 {
     let own = 1 + [Part::Desktop, Part::Bin].into_iter().filter(|p| st.cfg.bar.has(*p)).count();
-    16.0 + (apps + own) as f32 * SLOT
+    let lines = (apps > 0) as usize + st.cfg.bar.has(Part::Bin) as usize;
+    16.0 + (apps + own) as f32 * SLOT + lines as f32 * APART
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
@@ -329,6 +340,14 @@ fn menu(f: &mut Flow, st: &State, second: bool) {
         f.button(20.0, Part::Hidden, tr("In the background"), String::new(), quick(Quick::Hidden), icon(g::EXPAND_LESS));
     }
     if !second {
+        if let Some(w) = &st.weather {
+            let label = degrees(st, w.temp);
+            let (sky, wide) = (sky_glyph(w.sky, w.day), f.sh.measure(&label, 14.0, 700, None).0.ceil() + 1.0);
+            f.button(24.0 + wide, Part::Weather, tr("Weather"), label.clone(), Act::Toggle(What::Weather), move |ui, mut r| {
+                ui.p.text(sky, r.cut_left(24.0), Ui::style(15.0, 400, c.text, Align::Left));
+                lit(ui, &label, r, 14.0, 700, c.text);
+            });
+        }
         let (n, quiet) = (st.unread(), st.cfg.alerts.do_not_disturb);
         f.button(20.0, Part::Notifications, tr("Notifications"), n.to_string(), Act::Toggle(What::Notes), move |ui, r| {
             ui.p.icon(if quiet { g::SNOOZE } else { g::NOTIFICATIONS }, r, 20.0, c.text);
@@ -610,6 +629,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     of_windows(f, Part::Desktop, DESKTOP, tr("Show desktop"), Act::Desktop);
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
+    if !tasks.is_empty() {
+        f.apart();
+    }
     for t in &tasks[..n] {
         f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
@@ -635,6 +657,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(TILE, TILE), tr("More apps"), 12.0, Act::Toggle(What::Widget(Island::Apps)));
         });
+    }
+    if f.bar.has(Part::Bin) {
+        f.apart();
     }
     of_windows(f, Part::Bin, BIN, tr("Recycle Bin"), Act::Url("shell:RecycleBinFolder".into()));
     f.gap(8.0);
@@ -715,6 +740,11 @@ pub fn shot_place(st: &State, ctx: Ctx) -> Option<Rect> {
     Some(rect(SHOT_GAP, (height(st, ctx) - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+/// How wide the music would like to be for the line that is sung.
+pub fn line_width(st: &State, sh: &Shared) -> Option<f32> {
+    let i = st.line().filter(|_| st.pill() == Pill::Media)?;
+    Some((sh.measure(&st.lyrics[i].words, LINE.0, LINE.1, None).0.ceil() + 2.0 + MUSIC_W - 139.0).clamp(MUSIC_W, LINE_W))
+}
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     // Two lines of small text are a little higher in a lower island.
@@ -764,9 +794,15 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             let keys = st.keys == Some(ctx.monitor);
             let skip = [(Part::Previous, g::SKIP_PREVIOUS, tr("Previous"), t.can_prev, Cmd::Prev), (Part::Next, g::SKIP_NEXT, tr("Next"), t.can_next, Cmd::Next)];
             let end = if keys { 30.0 + skip.iter().filter(|s| f.bar.has(s.0)).count() as f32 * 26.0 } else { 28.0 };
-            let room = MUSIC_W - f.x - 8.0 - end - 10.0;
+            let room = f.ui.as_ref().map_or(MUSIC_W, |ui| ui.p.area().w) - f.x - 8.0 - end - 10.0;
             let up = (f.h - 34.0) / 2.0;
             f.add(room, |ui, r| {
+                if let Some(line) = st.line() {
+                    let (done, left) = smooth_core::lyrics::sung(&st.lyrics, line, t.now() + super::music::EARLY);
+                    let style = Ui::style(LINE.0, LINE.1, c.text.alpha(0.75), Align::Left);
+                    ui.out.sung = Some(Sung { r: r.center(r.w, 22.0), line, words: st.lyrics[line].words.clone(), style, color: c.accent, done, ends: std::time::Instant::now() + std::time::Duration::from_secs_f32(left) });
+                    return;
+                }
                 let one = t.artist.is_empty();
                 let title = if one { r } else { rect(r.x, up + 1.0, r.w, 18.0) };
                 let long = ui.p.measure(&t.title, 13.0, 650) > r.w;
@@ -850,7 +886,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 f.add(24.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
                     _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(24.0, 24.0)),
                     Some(picked) => ui.p.fill(r.center(22.0, 22.0), 7.0, picked),
-                    None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(20.0, 20.0)),
+                    None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(24.0, 24.0)),
                     None => ui.p.icon(g::BELL, r, 17.0, c.dim),
                 });
                 f.gap(9.0);
@@ -872,7 +908,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(34.0, 34.0)),
                 None => ui.p.icon(g::BELL, r, 20.0, c.dim),
             });
             f.gap(13.0);

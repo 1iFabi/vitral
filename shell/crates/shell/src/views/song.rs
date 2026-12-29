@@ -60,7 +60,6 @@ pub fn draw(ui: &mut Ui) {
         s.tip = Some(label.into());
         foot.cut_right(2.0);
     };
-    switch(g::PALETTE, tr("Colours of the cover"), st.cfg.look.album_colour, Act::Set(Rc::new(|c| c.look.album_colour ^= true)));
     let asleep = match &st.sleep {
         None => tr("Stop the music later").to_string(),
         Some(Sleep::Song(_)) => tr("Stops after this song").to_string(),
@@ -83,7 +82,7 @@ pub fn draw(ui: &mut Ui) {
                 _ if !st.spotify_plays() => (tr("Only for music from Spotify"), ""),
                 _ if !q.linked => {
                     ui.empty(a, g::MUSIC_NOTE, tr("Next up"), tr("Spotify has to be connected once to say what comes next"));
-                    ui.button(rect(a.cx() - 80.0, a.bottom() - 40.0, 160.0, 34.0), None, tr("Connect Spotify"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+                    ui.button(rect(a.cx() - 80.0, a.bottom() - 40.0, 160.0, 34.0), None, tr("Connect Spotify"), Kind::Normal, Act::Open(What::Settings(Page::Music)));
                     return;
                 }
                 (_, Some(t)) => (super::settings::trouble(t), ""),
@@ -97,6 +96,10 @@ pub fn draw(ui: &mut Ui) {
             return ui.empty(a, g::MUSIC_NOTE, sorry.0, sorry.1);
         }
         SongTab::Words => {
+            let r = a.cut_top(40.0);
+            ui.text(tr("Lyrics in the island"), r.inset(12.0, 0.0), 13.5, 600, c.text);
+            ui.toggle(r, 12.0, 12.0, st.cfg.widgets.island, tr("Lyrics in the island"), Act::Set(Rc::new(|c| c.widgets.island ^= true)));
+            a.cut_top(6.0);
             if st.lyrics.is_empty() {
                 let (title, sub) = no_words(st);
                 ui.empty(a, g::LYRICS, title, sub);
@@ -329,7 +332,7 @@ fn heard(ui: &mut Ui) {
     for s in &st.heard {
         let r = a.cut_top(HEARD).inset(0.0, 1.0);
         let name = if s.artist.is_empty() { s.title.clone() } else { format!("{} - {}", s.artist, s.title) };
-        if s.app.to_lowercase().contains("spotify") {
+        if smooth_core::spotify::plays_it(&s.app) {
             ui.spot(r, &format!("{} {name}", tr("Play")), 12.0, Act::SpotifyAgain(s.title.clone(), s.artist.clone()));
         }
         let mut q = r.inset(8.0, 0.0);

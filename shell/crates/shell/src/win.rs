@@ -52,8 +52,12 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
+    /// The colour of the wallpaper that is about to come, 0xRRGGBB.
+    Colour(u32),
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
+    /// What is in there that could be pinned. Comes before the first `Drag`.
+    Bring(Vec<smooth_core::tasks::Shortcut>),
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
@@ -63,6 +67,10 @@ pub enum Ev {
 pub enum Call {
     Show = 1,
     Quit = 2,
+    /// Windows was given another wallpaper, and it can be seen any moment.
+    Wall = 3,
+    /// Something else is on the desktop.
+    Look = 4,
 }
 
 thread_local! {
@@ -177,7 +185,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
             }
             WM_ACTIVATE => {
-                push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize));
+                let front = w.0 & 0xffff != WA_INACTIVE as usize;
+                push(Ev::Active(me, front));
+                let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if !IsIconic(h).as_bool() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut i).as_bool() {
+                    let r = i.rcMonitor;
+                    let _ = SetWindowPos(h, None, 0, 0, wide(r.right - r.left, front), r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                }
                 // This is what gives the window the keyboard.
                 return DefWindowProcW(h, m, w, l);
             }
@@ -220,7 +234,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
-            _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
+            _ if m == call && call != 0 && w.0 == COLOUR => push(Ev::Colour(l.0 as u32)),
+            _ if m == call && call != 0 => push(Ev::Call([Call::Quit, Call::Wall, Call::Look].into_iter().find(|c| *c as usize == w.0).unwrap_or(Call::Show))),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
@@ -321,6 +336,17 @@ pub fn raise(h: isize) {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
+/// How wide a window is that covers a screen this wide. In front and as large as the screen, Wallpaper Engine takes it
+/// for a full-screen program and stops the wallpaper (December 2026).
+fn wide(screen: i32, front: bool) -> i32 {
+    screen - front as i32
+}
+/// Windows moves and shrinks the windows of a screen that goes away, and does not always put them back.
+pub fn cover(h: isize, m: &smooth_platform::util::Monitor) {
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), None, m.x, m.y, wide(m.w, GetActiveWindow() == hwnd(h)), m.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
 /// Under all other windows, on the desktop.
 pub fn sink(h: isize) {
     unsafe {
@@ -402,11 +428,18 @@ pub fn there() -> bool {
 }
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
+    send(c as usize, 0)
+}
+const COLOUR: usize = 5;
+pub fn colour(c: smooth_core::color::Color) {
+    let _ = send(COLOUR, i64::from_str_radix(&c.hex()[1..], 16).unwrap_or(0) as isize);
+}
+fn send(what: usize, more: isize) -> Option<u32> {
     unsafe {
         let h = FindWindowW(HOST, &home()).ok()?;
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
+        PostMessageW(Some(h), call_message(), WPARAM(what), LPARAM(more)).ok().map(|_| pid)
     }
 }

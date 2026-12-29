@@ -30,9 +30,11 @@ pub struct Pane {
     pub anchor: (f32, f32),
     /// Its edge has all the colours, going round.
     pub rainbow: bool,
+    /// The colours are on the move. Every step is a new picture for Windows, so only while somebody looks.
+    pub turns: bool,
 }
 /// Where a piece of glass is right now, how round its corners are, and whether it has the rainbow.
-type Place = (Rect, f32, bool);
+pub(crate) type Place = (Rect, f32, bool);
 impl Pane {
     fn at(&self, now: Instant) -> Place {
         let [px, py, w, h, r] = self.values.map(|v| v.value(now));
@@ -42,7 +44,7 @@ impl Pane {
         self.values.iter().all(|v| v.settled(now))
     }
     fn same(&self, o: &Pane) -> bool {
-        self.anchor == o.anchor && self.rainbow == o.rainbow && self.values.iter().zip(&o.values).all(|(a, b)| a.target() == b.target())
+        self.anchor == o.anchor && self.rainbow == o.rainbow && self.turns == o.turns && self.values.iter().zip(&o.values).all(|(a, b)| a.target() == b.target())
     }
 }
 
@@ -135,7 +137,7 @@ pub fn leave_out(h: isize) {
 }
 
 /// A device on the graphics card that drives this monitor; only that one may duplicate it.
-fn device_for(monitor: isize) -> Result<(ID3D11Device, IDXGIOutput1, (i32, i32))> {
+pub(crate) fn device_for(monitor: isize) -> Result<(ID3D11Device, IDXGIOutput1, (i32, i32))> {
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
         for a in (0..).map_while(|i| factory.EnumAdapters1(i).ok()) {
@@ -173,7 +175,7 @@ struct Params {
 type Target = (ID3D11RenderTargetView, ID3D11ShaderResourceView);
 
 /// The drawing, apart from where the picture comes from and goes to.
-struct Lens {
+pub(crate) struct Lens {
     device: ID3D11Device,
     ctx: ID3D11DeviceContext,
     vs: ID3D11VertexShader,
@@ -193,10 +195,12 @@ struct Lens {
 }
 
 fn shader(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
-    const SRC: &str = include_str!("liquid.hlsl");
+    compile(include_str!("liquid.hlsl"), entry, target)
+}
+pub(crate) fn compile(src: &str, entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
     unsafe {
         let (mut code, mut errs) = (None, None);
-        let r = D3DCompile(SRC.as_ptr() as _, SRC.len(), None, None, None, entry, target, 0, 0, &mut code, Some(&mut errs));
+        let r = D3DCompile(src.as_ptr() as _, src.len(), None, None, None, entry, target, 0, 0, &mut code, Some(&mut errs));
         let bytes = |b: &ID3DBlob| std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec();
         if let (Err(_), Some(e)) = (&r, &errs) {
             eprintln!("liquid: {}", String::from_utf8_lossy(&bytes(e)));
@@ -206,7 +210,7 @@ fn shader(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
     }
 }
 
-fn texture(d: &ID3D11Device, w: u32, h: u32, bind: D3D11_BIND_FLAG) -> Result<ID3D11Texture2D> {
+pub(crate) fn texture(d: &ID3D11Device, w: u32, h: u32, bind: D3D11_BIND_FLAG) -> Result<ID3D11Texture2D> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: w.max(1),
         Height: h.max(1),
@@ -222,19 +226,19 @@ fn texture(d: &ID3D11Device, w: u32, h: u32, bind: D3D11_BIND_FLAG) -> Result<ID
     unsafe { d.CreateTexture2D(&desc, None, Some(&mut t))? };
     t.ok_or(E_FAIL.into())
 }
-fn view(d: &ID3D11Device, t: &ID3D11Texture2D) -> Result<ID3D11ShaderResourceView> {
+pub(crate) fn view(d: &ID3D11Device, t: &ID3D11Texture2D) -> Result<ID3D11ShaderResourceView> {
     let mut v = None;
     unsafe { d.CreateShaderResourceView(t, None, Some(&mut v))? };
     v.ok_or(E_FAIL.into())
 }
-fn target(d: &ID3D11Device, t: &ID3D11Texture2D) -> Result<ID3D11RenderTargetView> {
+pub(crate) fn target(d: &ID3D11Device, t: &ID3D11Texture2D) -> Result<ID3D11RenderTargetView> {
     let mut v = None;
     unsafe { d.CreateRenderTargetView(t, None, Some(&mut v))? };
     v.ok_or(E_FAIL.into())
 }
 
 /// `r` with `by` more on every side, in whole pixels of a `w`×`h` picture, divided by `div`.
-fn cut(r: Rect, by: f32, w: u32, h: u32, div: f32) -> RECT {
+pub(crate) fn cut(r: Rect, by: f32, w: u32, h: u32, div: f32) -> RECT {
     let q = |v: f32, max: u32| (v / div).clamp(0.0, max as f32 / div);
     RECT { left: q(r.x - by, w).floor() as i32, top: q(r.y - by, h).floor() as i32, right: q(r.right() + by, w).ceil() as i32, bottom: q(r.bottom() + by, h).ceil() as i32 }
 }
@@ -249,7 +253,7 @@ fn within(a: &RECT, b: &RECT) -> bool {
 }
 
 impl Lens {
-    fn new(d: &ID3D11Device, w: u32, h: u32, scale: f32) -> Result<Lens> {
+    pub(crate) fn new(d: &ID3D11Device, w: u32, h: u32, scale: f32) -> Result<Lens> {
         unsafe {
             let (mut vs, mut blur, mut glass, mut params, mut sampler, mut raster) = (None, None, None, None, None, None);
             d.CreateVertexShader(&shader(s!("vs_main"), s!("vs_4_0"))?, None, Some(&mut vs))?;
@@ -298,8 +302,12 @@ impl Lens {
         c.Draw(3, 0);
     }
 
+    /// Take over what is behind from a picture of the same size.
+    pub(crate) fn copy(&self, from: &ID3D11Texture2D, part: &D3D11_BOX) {
+        unsafe { self.ctx.CopySubresourceRegion(&self.behind, 0, part.left, part.top, 0, from, 0, Some(part)) }
+    }
     /// Every pane, onto a picture as large as the window. What is between them is left as it was.
-    fn draw(&self, to: &ID3D11RenderTargetView, panes: &[Place], dark: bool, turn: f32) {
+    pub(crate) fn draw(&self, to: &ID3D11RenderTargetView, panes: &[Place], dark: bool, turn: f32) {
         unsafe {
             let c = &self.ctx;
             c.RSSetState(&self.raster);
@@ -349,7 +357,8 @@ impl Worker {
         let (mut panes, mut dark): Tx = (vec![], true);
         let (mut shown, mut missed, mut settling) = (Instant::now(), false, false);
         let mut again = Instant::now();
-        let born = Instant::now();
+        // How far round the rainbow is, 0–1. It stops where it is.
+        let mut turn = 0.0;
         loop {
             let mut wanted = false;
             // With nothing to show, or no way to see the desktop for now, sleep until there is news.
@@ -385,7 +394,7 @@ impl Worker {
             }
             let start = Instant::now();
             let moving = panes.iter().any(|p| !p.settled(start));
-            let turning = panes.iter().any(|p| p.rainbow);
+            let turning = panes.iter().any(|p| p.turns);
             let patience = match () {
                 _ if moving || wanted => 0,
                 _ if turning => STEP.saturating_sub(start - shown).as_millis() as u32,
@@ -412,7 +421,10 @@ impl Worker {
             if wanted || moving {
                 let now = Instant::now();
                 let places: Vec<_> = panes.iter().map(|p| p.at(now)).collect();
-                if let Err(e) = self.present(&places, dark, born.elapsed().as_secs_f32() / ROUND % 1.0) {
+                if turning {
+                    turn = (turn + shown.elapsed().min(2 * STEP).as_secs_f32() / ROUND) % 1.0;
+                }
+                if let Err(e) = self.present(&places, dark, turn) {
                     // shortcut: after a driver reset the glass keeps its last picture until the screens are
                     // set up again; tell the shell if that turns out to happen in daily use.
                     eprintln!("liquid: stopped: {e}");

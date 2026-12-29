@@ -14,6 +14,7 @@ cbuffer Params : register(b0) {
     float2 blur_dir;
     float dark;
     // How far the rainbow has gone round, 0 to 1; less than 0: there is none.
+    // From -3 to -2: nothing else cuts this glass out, and it is there from not at all to wholly.
     float turn;
 };
 
@@ -97,6 +98,10 @@ float4 ps_glass(VSOut i) : SV_TARGET {
         float3 rainbow = 0.5 + 0.5 * cos(6.2832 * (a + float3(0.0, 0.333, 0.667)));
         float bright = 0.5 + 0.5 * cos(6.2832 * a);
         col = lerp(col, rainbow, 0.6 * saturate(1.0 + d / (4.0 * scale)) * lerp(0.35, 1.0, bright * bright));
+    }
+    if (turn < -1.5) {
+        // Where nothing is behind it yet, the desktop has to come through.
+        return float4(col, max(clear_tex.SampleLevel(samp, p / canvas, 0).a, 0.6)) * saturate(0.5 - d) * (turn + 3.0);
     }
     return float4(col, 1.0);
 }

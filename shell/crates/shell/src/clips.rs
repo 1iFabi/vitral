@@ -72,6 +72,13 @@ impl App {
         if !self.st.cfg.feeds.clipboard {
             return;
         }
+        if let (StashKind::Image(p), false) = (&c.kind, self.st.cfg.feeds.clipboard_pictures) {
+            // It has been written already, unless it was kept before.
+            if !self.st.stash.items.iter().any(|i| i.kind == c.kind) {
+                self.forget_pictures(vec![p.clone()]);
+            }
+            return;
+        }
         let shot = c.picture.is_some_and(|p| p.shot);
         // Its editor copies after every stroke. Only the last version is worth keeping.
         let front = wins::foreground();
@@ -94,6 +101,7 @@ impl App {
         self.keep_as(k, None);
     }
     fn keep_as(&mut self, k: StashKind, p: Option<Picture>) {
+        self.st.stash.most = Some(self.st.cfg.feeds.clipboard_kept);
         let gone = self.st.stash.push(k, util::now(), p);
         self.forget_pictures(gone);
     }

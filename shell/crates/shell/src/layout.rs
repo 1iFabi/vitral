@@ -36,7 +36,9 @@ pub enum Mode {
 pub fn mode(st: &State, monitor: isize) -> Mode {
     match () {
         _ if monitor != st.main => Mode::Second,
-        _ if st.wide.contains(&monitor) => Mode::Strip,
+        // The lower edge belongs to the bar of Windows.
+        _ if !st.cfg.general.replace_taskbar => Mode::Top,
+        _ if st.wide.contains(&monitor) && !st.model.get() => Mode::Strip,
         _ => Mode::Top,
     }
 }
@@ -126,6 +128,40 @@ fn spread(how: Balance, sizes: &[f32], w: f32) -> Vec<f32> {
 
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>) -> Vec<(Island, Rect)> {
+    let mut all = at_rest(st, sh, ctx, held);
+    if st.cfg.general.only {
+        // Only the tools: the capsule is there while it has something to tell, and nothing else ever is.
+        let tells = st.toast.is_some() || st.timer.is_some();
+        all.retain(|p| p.0 == Island::Pill && tells);
+        return all;
+    }
+    if !st.cfg.general.replace_taskbar {
+        all.retain(|p| edge(st, *ctx, p.0) == Edge::Top);
+    }
+    if let Some(w) = bar::line_width(st, sh).filter(|_| held.is_none()) {
+        make_room(&mut all, w, *ctx, mode(st, ctx.monitor));
+    }
+    all
+}
+/// The music takes up to `w` for a line of the song, as far as there is nothing beside it: no other island moves.
+fn make_room(all: &mut [(Island, Rect)], w: f32, ctx: Ctx, mode: Mode) {
+    let Some(k) = all.iter().position(|p| p.0 == Island::Pill) else { return };
+    let me = all[k].1;
+    let others = || all.iter().filter(|p| p.0 != Island::Pill && (mode != Mode::Top || p.0 != Island::Apps)).map(|p| p.1);
+    let lo = others().filter(|r| r.cx() < me.cx()).map(|r| r.right() + GAP).fold(SIDE, f32::max);
+    let hi = others().filter(|r| r.cx() >= me.cx()).map(|r| r.x - GAP).fold(ctx.w - SIDE, f32::min);
+    let off = me.cx() - ctx.w / 2.0;
+    // It keeps its middle in the middle of the screen, and elsewhere the end that is nearer to the side.
+    let (room, k0) = match () {
+        _ if off.abs() < 1.0 => (2.0 * (me.cx() - lo).min(hi - me.cx()), 0.5),
+        _ if off < 0.0 => (hi - me.x, 0.0),
+        _ => (me.right() - lo, 1.0),
+    };
+    let w = w.min(room).max(me.w).floor();
+    all[k].1 = rect((me.x - (w - me.w) * k0).round(), me.y, w, me.h);
+}
+/// The same without what a line of the song takes.
+pub fn at_rest(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>) -> Vec<(Island, Rect)> {
     let mode = mode(st, ctx.monitor);
     let order = &st.cfg.bar.order;
     let (left, middle, right): (Vec<Island>, _, Vec<Island>) = match mode {
@@ -206,7 +242,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>) -> V
     let side = |l: bool| SIDE + want.iter().filter(|w| on_left(w) == l).map(|w| w.2 .0 + GAP).sum::<f32>();
     // The apps stay in the middle of the screen and take what the longer side leaves.
     let room = if mode == Mode::Top { half - SIDE } else { half - side(true).max(side(false)) };
-    ctx.apps = fit_apps(st.tasks_on(ctx.monitor).len(), bar::SLOT, bar::dock_width(st, 0), room * 2.0);
+    ctx.apps = fit_apps(st.tasks_on(ctx.monitor).len(), bar::SLOT, bar::dock_width(st, 1) - bar::SLOT, room * 2.0);
     let apps = bar::size(st, sh, *ctx, Island::Apps);
     let dock = rect(((ctx.w - apps.0) / 2.0).round(), ctx.h - bar::DOCK, apps.0, apps.1);
     let mut out = vec![];
@@ -396,6 +432,50 @@ mod tests {
         move |i| v.iter().find(|x| x.0 == i).map(|x| x.1)
     }
 
+    #[test]
+    fn a_line_of_the_song_moves_no_other_island() {
+        let sh = Gfx::fonts().unwrap();
+        for (w, h) in [(1024.0, 700.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
+            for kind in 0..3 {
+                let (mut ctx, mut st) = screen(w, h);
+                match kind {
+                    1 => st.wide = vec![1],
+                    2 => st.main = 2,
+                    _ => {}
+                }
+                let before = islands(&st, &sh, &mut ctx, None);
+                st.lyrics = smooth_core::lyrics::parse("[00:00.00] when the evening opened like a door and nobody asked us where we were going");
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before, "it was not asked for");
+                st.cfg.widgets.island = true;
+                let get = places(&st, &mut ctx);
+                for (i, r) in &before {
+                    let now = get(*i).unwrap();
+                    if *i == Island::Pill {
+                        assert!(now.w >= r.w && (w < 1900.0 || now.w > r.w + 60.0), "{w} {kind} {r:?} {now:?}");
+                    } else {
+                        assert_eq!(now, *r);
+                    }
+                }
+                st.track.as_mut().unwrap().playing = false;
+                assert_eq!(get(Island::Clock), before.iter().find(|p| p.0 == Island::Clock).map(|p| p.1));
+                assert_eq!(bar::line_width(&st, &sh), None);
+            }
+        }
+    }
+    #[test]
+    fn nothing_lies_on_the_bar_of_windows() {
+        let sh = Gfx::fonts().unwrap();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        assert!(islands(&st, &sh, &mut ctx, None).iter().any(|p| p.0 == Island::Apps));
+        st.cfg.general.replace_taskbar = false;
+        for wide in [false, true] {
+            st.wide = if wide { vec![1] } else { vec![] };
+            let all = islands(&st, &sh, &mut ctx, None);
+            assert!(!all.is_empty() && all.iter().all(|p| p.1.bottom() < 200.0), "{all:?}");
+        }
+        st.main = 2;
+        assert!(islands(&st, &sh, &mut ctx, None).is_empty());
+    }
     #[test]
     fn a_window_is_pulled_by_its_sides() {
         let ctx = Ctx { apps: 0, monitor: 1, w: 1600.0, h: 900.0 };

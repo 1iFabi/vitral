@@ -282,6 +282,19 @@ fn seal(b: &[u8], close: bool) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `SPOTIFY=…\\spotify.bin`, while no Vitral runs, as the key may be changed. Only looks; plays nothing.
+    #[test]
+    #[ignore]
+    fn what_the_real_one_says() {
+        let (tx, rx) = channel();
+        let tx = std::sync::Mutex::new(tx);
+        let to = start(std::env::var("SPOTIFY").unwrap().into(), std::sync::Arc::new(move |e| tx.lock().unwrap().send(e).unwrap()));
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Linked(Ok(true))));
+        to.send(Cmd::Queue).unwrap();
+        let Event::Queue(r) = rx.recv_timeout(Duration::from_secs(20)).unwrap() else { panic!() };
+        let covers = r.as_ref().map(|v| v.iter().filter(|n| !n.cover.is_empty()).count());
+        println!("songs to come: {:?}, with a cover: {covers:?}", r.as_ref().map(|v| v.len()));
+    }
     #[test]
     fn the_permission_is_kept_locked() {
         let b = seal(b"client\nsecret", true).unwrap();

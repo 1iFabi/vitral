@@ -15,8 +15,72 @@ pub const SIZE: (f32, f32) = (900.0, 650.0);
 pub const LAST: u8 = 16;
 /// What one can do with it, once it is there.
 pub const GUIDE: u8 = LAST + 1;
-/// The pages with one question and two pictures.
-const ASKED: std::ops::Range<u8> = 5..14;
+/// All of Vitral, or only some of its tools.
+const WHICH: u8 = GUIDE + 1;
+const TASKS: u8 = WHICH + 1;
+const FAN: u8 = TASKS + 1;
+/// The end of the installer: one button.
+const READY: u8 = FAN + 1;
+/// A look at a file with the space bar.
+const PEEK: u8 = READY + 1;
+/// The search without the Windows key.
+const SEARCH: u8 = PEEK + 1;
+/// What is new since the last version, one thing a page. These come after an update, not in the installer.
+pub const NEWS: u8 = SEARCH + 1;
+/// How many of them have a picture. One more lists what works better.
+const PICTURED: u8 = 8;
+const LAST_NEWS: u8 = NEWS + PICTURED;
+
+pub fn size(step: u8) -> (f32, f32) {
+    if is_news(step) { (640.0, 612.0) } else { SIZE }
+}
+pub fn is_news(step: u8) -> bool {
+    (NEWS..=LAST_NEWS).contains(&step)
+}
+/// Whether leaving this page is leaving before the end.
+pub fn skips(step: u8) -> bool {
+    is_news(step) && step != LAST_NEWS
+}
+
+/// The pages from first to last. What the answers make pointless is left out.
+fn flow(st: &State) -> Vec<u8> {
+    let mut v = vec![0];
+    if st.setup {
+        v.push(WHICH);
+    }
+    if st.cfg.general.only {
+        v.extend([FAN, TASKS, SEARCH, 7, PEEK, 11, 9, 8, 2]);
+        if !st.cfg.general.search_key {
+            v.retain(|p| *p != 7);
+        }
+    } else {
+        v.extend(1..=8);
+        v.push(PEEK);
+        v.extend(9..=13);
+        v.push(FAN);
+        v.push(14);
+        if !st.cfg.general.win_key {
+            // Without Vitral's search there is nothing that would find files.
+            v.retain(|p| *p != 7);
+        }
+    }
+    v.extend([15, LAST]);
+    v.push(if st.setup { READY } else { GUIDE });
+    v
+}
+/// The page before this one.
+fn back(st: &State, step: u8) -> u8 {
+    let v = flow(st);
+    match v.iter().position(|p| *p == step) {
+        Some(i) => v[i.saturating_sub(1)],
+        None => LAST,
+    }
+}
+/// Which of the questions this is, and how many there are.
+fn count(st: &State, step: u8) -> Option<(usize, usize)> {
+    let v: Vec<u8> = flow(st).into_iter().filter(|p| !matches!(*p, 0 | 1 | WHICH | LAST | READY | GUIDE)).collect();
+    Some((v.iter().position(|p| *p == step)? + 1, v.len()))
+}
 
 /// Where the words end and the things to look at begin.
 const SPLIT: f32 = 427.0;
@@ -25,6 +89,10 @@ const CORNER: f32 = 28.0;
 const FOOT: f32 = 66.0;
 
 pub fn draw(ui: &mut Ui, step: u8) {
+    if is_news(step) {
+        // No cross: it is easily pressed by mistake.
+        return news(ui, step);
+    }
     page(ui, step);
     let a = ui.p.area();
     for (i, (icon, name, act)) in [(g::CLOSE, tr("Close"), leave(step, ui.st.setup)), (g::MINIMISE, tr("Minimize"), Act::Minimise)].into_iter().enumerate() {
@@ -47,13 +115,17 @@ fn page(ui: &mut Ui, step: u8) {
         ui.p.fill_gradient(all, CORNER, &[(0.0, Color::BLACK.alpha(0.45)), (0.55, Color::BLACK.alpha(0.0))], true);
         ui.c.text = Color::WHITE;
         let mut a = rect(all.x + 52.0, all.y + 188.0, 420.0, 260.0);
-        mark(ui, a.cut_top(84.0).cut_left(84.0));
-        a.cut_top(26.0);
+        a.cut_top(110.0);
         let r = a.cut_top(66.0);
         let w = ui.p.measure("Vitral ", 54.0, 700);
         ui.text("Vitral ", r, 54.0, 700, Color::WHITE);
         ui.text("Shell", rect(r.x + w, r.y, r.w - w, r.h), 54.0, 300, Color::WHITE);
-        ui.button(rect(all.right() - 182.0, all.bottom() - 76.0, 150.0, 44.0), None, tr("Let’s begin"), Kind::Primary, next(step, st.setup));
+        ui.button(rect(all.right() - 182.0, all.bottom() - 76.0, 150.0, 44.0), None, tr("Let’s begin"), Kind::Primary, next(st, step));
+        return;
+    }
+    if step == READY {
+        shown(ui, "cover", all, 1.0);
+        ui.button(all.center(220.0, 58.0), None, tr("Install"), Kind::Primary, next(st, step));
         return;
     }
     // Where the glass is chosen it is seen as it is; elsewhere it is calmer, to read on.
@@ -74,35 +146,36 @@ fn page(ui: &mut Ui, step: u8) {
     // The way on is always in the same place, and the way back beside it.
     let (name, wide) = match step {
         1 => (tr("Step by step"), 150.0),
-        LAST if st.setup => (tr("Install"), 132.0),
+        LAST if st.cfg.general.only && chosen(st).next().is_none() => (tr("Choose a tool"), 170.0),
         LAST => (tr("Done"), 132.0),
         GUIDE => (tr("Let’s begin"), 132.0),
         _ => (tr("Continue"), 132.0),
     };
-    ui.button(foot.cut_right(wide), None, name, Kind::Primary, next(step, st.setup));
+    ui.button(foot.cut_right(wide), None, name, Kind::Primary, next(st, step));
     foot.cut_right(8.0);
     if step == LAST && st.setup {
         ui.button(foot.cut_right(176.0), None, tr("Try without installing"), Kind::Normal, go(GUIDE));
         foot.cut_right(8.0);
     }
     if step != GUIDE || st.setup {
-        let to = if step == LAST && (1..LAST).contains(&st.asked_at) { st.asked_at } else { step - 1 };
+        let to = if step == LAST && flow(st).contains(&st.asked_at) && !matches!(st.asked_at, 0 | READY | GUIDE) { st.asked_at } else { back(st, step) };
         ui.button(foot.cut_right(84.0), None, tr("Back"), Kind::Quiet, go(to));
         foot.cut_right(16.0);
     }
     if st.setup && step != 1 {
-        let note = if step == GUIDE { tr("You are trying it out. To install it, open the installer again.") } else { tr("What you see around this window is a preview: it changes as you choose. Nothing is installed yet.") };
+        let note = if step == GUIDE { tr("You are trying it out. To install it, open the installer again.") } else if st.cfg.general.only { tr("Nothing is installed yet.") } else { tr("What you see around this window is a preview: it changes as you choose. Nothing is installed yet.") };
         // Two lines of about the same length.
         let r = foot.cut_left(foot.w.min(400.0));
         let high = ui.p.shared().measure(note, 13.0, 400, Some(r.w)).1;
         ui.para(note, r.center(r.w, high), 13.0, c.dim);
     }
-    if (2..=LAST).contains(&step) {
+    let asked = count(st, step);
+    if step == LAST || asked.is_some() {
         let mut top = a.cut_top(30.0);
-        let (name, to) = if step == LAST { (tr("Back to the start"), 1) } else { (tr("Go to the summary"), LAST) };
+        let (name, to) = if step == LAST { (tr("Back to the start"), flow(st)[1]) } else { (tr("Go to the summary"), LAST) };
         ui.button(top.cut_right(146.0), None, name, Kind::Normal, go(to));
-        if step < LAST {
-            ui.text(&format!("{} {} {}", step - 1, tr("of"), LAST - 2), top, 13.0, 600, c.dim);
+        if let Some((n, of)) = asked {
+            ui.text(&format!("{n} {} {of}", tr("of")), top, 13.0, 600, c.dim);
         }
         a.cut_top(16.0);
     }
@@ -122,6 +195,16 @@ fn page(ui: &mut Ui, step: u8) {
             ui.text(tr("In a hurry?"), hurry.cut_top(21.0), 14.0, 600, c.text);
             ui.para(tr("Everything is already chosen."), hurry, 13.0, c.dim);
             fast(ui, right);
+        }
+        WHICH => {
+            title(ui, &mut a, tr("What do you want to install?"));
+            say(ui, &mut a, tr("All of Vitral changes how Windows looks. If you like it as it is, take only the tools that are of use to you."), c.text);
+            say(ui, &mut a, tr("The tools show nothing on the screen: each one opens with its keys, and the rest of Vitral is not there."), c.dim);
+            say(ui, &mut a, tr("It can be changed later by opening the installer again."), c.dim);
+            made(ui, a, tr("Rust is a language for programs that are fast and light. Vitral talks straight to Windows, with no browser inside: that is why everything opens at once and uses so little. At rest, all of Vitral uses 25 MB of memory; the bar, Start and search of Windows, 140 MB."));
+            let only = st.cfg.general.only;
+            let which = |o: bool| set(move |c| c.only_tools(o));
+            halves(ui, right, [("taskbar", tr("All of Vitral"), tr("The bar, the search, the messages and the tools."), !only, which(false)), ("fan", tr("Only the tools"), tr("Windows stays as it is; you choose which ones."), only, which(true))]);
         }
         2 => {
             title(ui, &mut a, tr("How should it look?"));
@@ -223,7 +306,7 @@ fn page(ui: &mut Ui, step: u8) {
         LAST => {
             title(ui, &mut a, tr("This is how it will be"));
             say(ui, &mut a, tr("Press a line to read about it or change it."), c.text);
-            say(ui, &mut a, tr("All of this can be changed later: right-click the wallpaper or the bar and choose the settings of Vitral."), c.dim);
+            say(ui, &mut a, if st.cfg.general.only { tr("All of this can be changed later: open Vitral Shell from the Start menu.") } else { tr("All of this can be changed later: right-click the wallpaper or the bar and choose the settings of Vitral.") }, c.dim);
             let theme = match st.cfg.look.theme {
                 Theme::Dark => tr("Dark"),
                 Theme::Light => tr("Light"),
@@ -236,10 +319,19 @@ fn page(ui: &mut Ui, step: u8) {
                 Glass::Wallpaper => tr("Wallpaper"),
                 Glass::Solid => tr("Solid"),
             };
-            let mut all = vec![(2, tr("Colours"), theme.to_string(), true), (3, tr("Glass"), glass.to_string(), true)];
-            all.extend(ASKED.filter_map(|n| ask(st, n).map(|q| (n, q.name, if q.replaces { if q.on { "Vitral" } else { "Windows" } } else { yes(q.on) }.to_string(), q.on))));
+            let mut all = vec![(2, tr("Colours"), theme.to_string(), true)];
+            let there = flow(st);
+            if st.setup {
+                all.insert(0, (WHICH, tr("What to install"), if st.cfg.general.only { tr("Only the tools") } else { tr("All of Vitral") }.to_string(), true));
+            }
+            if there.contains(&3) {
+                all.push((3, tr("Glass"), glass.to_string(), true));
+            }
+            all.extend(there.iter().filter_map(|&n| ask(st, n).map(|q| (n, q.name, if q.replaces { if q.on { "Vitral" } else { "Windows" } } else { yes(q.on) }.to_string(), q.on))));
             let many = islands().filter(|i| st.cfg.bar.order.contains(i)).count();
-            all.push((14, tr("Islands on the bar"), many.to_string(), many > 0));
+            if there.contains(&14) {
+                all.push((14, tr("Islands on the bar"), many.to_string(), many > 0));
+            }
             all.push((15, tr("Open when the PC turns on"), yes(st.autostart).into(), st.autostart));
             all.push((15, tr("Tell me about new versions"), yes(st.cfg.general.updates).into(), st.cfg.general.updates));
             ui.p.fill(rect(right.x, right.y, 1.0, right.h), 0.0, c.line);
@@ -247,7 +339,7 @@ fn page(ui: &mut Ui, step: u8) {
             // Below the cross.
             q.cut_top(54.0);
             q.cut_bottom(10.0);
-            let h = q.h / all.len() as f32;
+            let h = (q.h / all.len() as f32).min(48.0);
             for (i, (n, name, what, on)) in all.into_iter().enumerate() {
                 let r = q.cut_top(h);
                 let line = rect(r.x + 28.0, r.y, r.w - 56.0, r.h);
@@ -259,14 +351,31 @@ fn page(ui: &mut Ui, step: u8) {
                 ui.spot(rect(line.x - 12.0, r.y + 2.0, line.w + 24.0, r.h - 3.0), &format!("{name}: {what}"), 10.0, go(n));
             }
         }
+        GUIDE if st.cfg.general.only => {
+            title(ui, &mut a, tr("All set. Now try this"));
+            say(ui, &mut a, tr("Close this window: nothing stays on the screen. Each tool opens with its keys."), c.text);
+            say(ui, &mut a, tr("To change what is installed, open Vitral Shell from the Start menu."), c.dim);
+            ui.p.fill(rect(right.x, right.y, 1.0, right.h), 0.0, c.line);
+            let mut q = right.inset(28.0, 0.0);
+            q.cut_top(54.0);
+            for (i, t) in chosen(st).enumerate() {
+                let r = q.cut_top(74.0);
+                if i > 0 {
+                    ui.p.fill(rect(r.x, r.y, r.w, 1.0), 0.0, c.line);
+                }
+                ui.p.icon(t.icon, rect(r.x, r.y, 24.0, r.h), 19.0, c.accent);
+                ui.text(t.keys, rect(r.x + 40.0, r.cy() - 21.0, r.w - 40.0, 22.0), 15.5, 600, c.text);
+                ui.text(t.name, rect(r.x + 40.0, r.cy() + 1.0, r.w - 40.0, 20.0), 13.0, 400, c.dim);
+            }
+        }
         GUIDE => {
             title(ui, &mut a, tr("All set. Now try this"));
             say(ui, &mut a, tr("Nothing here can break anything: press, look and close."), c.text);
-            say(ui, &mut a, tr("To see this again: settings of Vitral, About."), c.dim);
+            say(ui, &mut a, tr("To see this again: Settings > Vitral and you."), c.dim);
             let all = [
                 ("home", tr("The capsule in the middle"), tr("Press it: your music, a timer, your to-do list, the messages and the calendar.")),
                 ("quick", tr("The icons at the top right"), tr("Press them for Wi-Fi, sound, Bluetooth, the brightness and turning the PC off.")),
-                ("start", tr("The button with four squares"), tr("It opens the search. Try an app, a sum, or “timer 10” to be told in ten minutes.")),
+                ("start", tr("The button at the left end below"), tr("It opens the search. Try an app, a sum, or “timer 10” to be told in ten minutes.")),
                 ("preview", tr("Rest the pointer on an app below"), tr("You see its windows. If it plays music, you can pause it right there.")),
                 ("app", tr("Right button on almost anything"), tr("On an app: keep it on the bar or close it. On something you do not want: take it off.")),
                 ("cpu", tr("Drag the islands"), tr("Hold one and take it along the bar; it stays where you let it go.")),
@@ -275,10 +384,103 @@ fn page(ui: &mut Ui, step: u8) {
         }
         _ => {
             if let Some(q) = ask(st, step) {
-                question(ui, a, right, q);
+                question(ui, a, right, q, gain(step));
             }
         }
     }
+}
+
+/// One new thing. The keys that open it, or where it is; and how to do without it.
+struct New {
+    pic: &'static str,
+    title: &'static str,
+    what: &'static str,
+    keys: &'static str,
+    on: Option<bool>,
+    flip: fn(&mut Config),
+}
+fn new(st: &State, i: u8) -> New {
+    let g = &st.cfg.general;
+    let n = |pic, title, what, keys| New { pic, title, what, keys, on: None, flip: |_| () };
+    match i {
+        0 => New { on: Some(g.fan), flip: |c| c.general.fan ^= true, ..n("fan", tr("A fan of wallpapers"), tr("Choose a new wallpaper without opening anything else: from Wallhaven or from your Wallpaper Engine."), "Win+Shift+F") },
+        1 => New { on: Some(g.peek), flip: |c| c.general.peek ^= true, ..n("peek", tr("Look at a file without opening it"), tr("Click a file and press the space bar. Press it again and it closes."), tr("Space")) },
+        2 => New { on: Some(g.tasks), flip: |c| c.general.tasks ^= true, ..n("tasks", tr("Its own Task Manager"), tr("See what your PC is busy with, and a page that says what makes it slow."), "Ctrl+Shift+Esc") },
+        3 => New { on: Some(g.desktop_menu), flip: |c| c.general.desktop_menu ^= true, ..n("menu", tr("A new right-click menu"), tr("On the desktop and in folders: what you use most is at the top, in round buttons."), tr("Right click")) },
+        4 => n("news-code", tr("Your folders, straight to Orca or T3 Code"), tr("Right-click a folder to open it there, or to start a new workspace in Orca. You see it if you have those programs."), tr("Right click")),
+        5 => n("news-settings", tr("New settings, with pictures"), tr("Each thing shows what it changes, and a search finds it for you."), ""),
+        6 => n("taskbar", tr("The bar the way you want it"), tr("Choose the islands you want to see, put them in your order and lock them so that they do not move by mistake."), ""),
+        _ => n("news-tools", tr("Only the tools, if you prefer"), tr("Keep Windows as it is and take only what is of use to you. Open the installer again to choose."), ""),
+    }
+}
+fn news(ui: &mut Ui, step: u8) {
+    let (st, c, i) = (ui.st, ui.c, step - NEWS);
+    let all = ui.p.area();
+    ui.p.fill(all, CORNER, c.solid.alpha(0.6));
+    let mut a = all;
+    let head = a.cut_top(74.0).inset(26.0, 0.0);
+    ui.text(&tr("What is new in Vitral {}").replace("{}", &smooth_core::release::Version::own().to_string()), rect(head.x, 15.0 + head.y, head.w - 170.0, 26.0), 19.0, 700, c.text);
+    ui.text(tr("What there is and how to use it"), rect(head.x, 41.0 + head.y, head.w - 170.0, 20.0), 13.0, 400, c.dim);
+    let mut x = head.right();
+    for n in (0..=PICTURED).rev() {
+        let w = if n == i { 20.0 } else { 8.0 };
+        x -= w;
+        ui.p.fill(rect(x, head.cy() - 4.0, w, 8.0), 4.0, if n == i { c.accent } else { c.track });
+        ui.spot(rect(x - 3.0, head.cy() - 12.0, w + 6.0, 24.0), &format!("{} {} {}", n + 1, tr("of"), PICTURED + 1), 8.0, go(NEWS + n));
+        x -= 6.0;
+    }
+    let mut foot = a.cut_bottom(FOOT).inset(26.0, 0.0);
+    foot = foot.center(foot.w, 40.0);
+    ui.button(foot.cut_right(122.0), None, if step == LAST_NEWS { tr("Done") } else { tr("Next") }, Kind::Primary, next(st, step));
+    foot.cut_right(6.0);
+    if i > 0 {
+        ui.button(foot.cut_right(84.0), None, tr("Back"), Kind::Quiet, go(step - 1));
+    }
+    let count = format!("{} {} {}", i + 1, tr("of"), PICTURED + 1);
+    ui.text(&count, foot.cut_left(56.0), 13.0, 600, c.dim);
+    if skips(step) {
+        ui.button(foot.cut_left(84.0), None, tr("Skip"), Kind::Quiet, Act::Close);
+    }
+    if step == LAST_NEWS {
+        let all = [
+            (tr("Alt+Tab in games"), tr("The switcher of Windows no longer shows over the one of Vitral.")),
+            (tr("Moving wallpapers"), tr("They no longer freeze when you open something of Vitral.")),
+            (tr("The words of the song"), tr("They can also be shown in the island at the top: Settings > Music.")),
+            (tr("Codes that arrive in a message"), tr("They can be copied by themselves: Settings > Notifications.")),
+        ];
+        let mut q = a.inset(26.0, 0.0);
+        q.cut_top(8.0);
+        ui.text(tr("And this works better"), q.cut_top(44.0), 17.0, 600, c.text);
+        for (name, what) in all {
+            let r = q.cut_top(88.0);
+            ui.p.fill(rect(r.x, r.y, r.w, 1.0), 0.0, c.line);
+            tick(ui, r.x + 13.0, r.cy(), 11.0, true);
+            ui.text(name, rect(r.x + 42.0, r.cy() - 23.0, r.w - 42.0, 23.0), 15.5, 600, c.text);
+            ui.text(what, rect(r.x + 42.0, r.cy() + 1.0, r.w - 42.0, 21.0), 14.0, 400, c.dim);
+        }
+        return;
+    }
+    let n = new(st, i);
+    shown(ui, n.pic, a.cut_top(345.0), 1.0);
+    let mut t = a.inset(26.0, 0.0);
+    t.cut_top(14.0);
+    let mut line = t.cut_bottom(28.0);
+    if let Some(on) = n.on {
+        let r = line.cut_right(132.0);
+        ui.right(if on { tr("On") } else { tr("Off") }, rect(r.x, r.y, 80.0, r.h), 13.0, 600, c.dim);
+        ui.toggle(r, 0.0, 12.0, on, n.title, set(n.flip));
+    }
+    for (k, key) in n.keys.split('+').filter(|k| !k.is_empty()).enumerate() {
+        if k > 0 {
+            ui.center("+", line.cut_left(16.0), 13.0, 600, c.dim);
+        }
+        let r = line.cut_left(ui.p.measure(key, 12.5, 600) + 20.0);
+        ui.p.fill(r.center(r.w, 26.0), 8.0, c.track);
+        ui.center(key, r, 12.5, 600, c.text);
+    }
+    ui.text(n.title, t.cut_top(26.0), 18.0, 600, c.text);
+    t.cut_top(3.0);
+    ui.para(n.what, t, 14.5, c.dim);
 }
 
 /// One thing to decide, told to somebody who has never heard of it.
@@ -346,11 +548,11 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
             set: |c, on| c.search.files = on,
         },
         8 => Ask {
-            name: tr("Right click on the desktop"),
+            name: tr("Right click on the desktop and in folders"),
             pic: "menu",
             was: "win-menu",
             title: tr("Which menu do you want on the desktop?"),
-            is: tr("The list that opens when you press the right button of the mouse on the wallpaper."),
+            is: tr("The list that opens when you press the right button of the mouse on the wallpaper, a file or a folder."),
             does: tr("The same things, easier to read: new folder, paste, order the icons, change the wallpaper. The last line opens the rest of the Windows ones."),
             good: tr("It is for you if you want it to match the rest. If you never use that button, it makes no difference."),
             yes: tr("Vitral's menu opens."),
@@ -429,20 +631,142 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
             on: cfg.widgets.music,
             set: |c, on| c.widgets.music = on,
         },
+        TASKS => Ask {
+            name: tr("Task Manager"),
+            pic: "tasks",
+            was: "win-tasks",
+            title: tr("Which Task Manager do you want?"),
+            is: tr("It shows what is open on your PC and how much each thing uses. It is where you close a program that hangs."),
+            does: tr("Hold Ctrl and Shift and press Esc. You see the same as in the Windows one, and also a page that says what makes the PC slow."),
+            good: tr("It is for you if your PC gets slow and you want to know why."),
+            yes: tr("Ctrl+Shift+Esc opens Vitral's."),
+            no: tr("Ctrl+Shift+Esc opens the usual one."),
+            replaces: true,
+            on: g.tasks,
+            set: |c, on| c.general.tasks = on,
+        },
+        SEARCH => Ask {
+            name: tr("Search (Windows key)"),
+            pic: "start",
+            was: "win-start",
+            title: tr("Which search do you want?"),
+            is: tr("A box to open a program or a file by typing its name, instead of looking for it."),
+            does: tr("Press the Windows key. Type a few letters and press Enter to open an app, or write a sum and see the result. The usual menu still opens with a click on the Start button."),
+            good: tr("It is for you if you would rather type a name than look for an icon."),
+            yes: tr("The key opens Vitral's search."),
+            no: tr("The key opens the usual Start menu."),
+            replaces: true,
+            on: g.search_key,
+            // Without the search nobody needs the list of files.
+            set: |c, on| (c.general.search_key, c.search.files) = (on, on),
+        },
+        PEEK => Ask {
+            name: tr("A look at files (space bar)"),
+            pic: "peek",
+            was: "peek-none",
+            title: tr("Do you want to see files with the space bar?"),
+            is: tr("Click a file once, on the desktop or in a folder, and press the space bar: you see it large without opening any program."),
+            does: tr("It works with photos, videos, music, PDF and texts. With the arrows you go to the next file, and space or Esc closes it."),
+            good: tr("It is for you if you look through many photos or documents to find one. While you type a name, space is still a space."),
+            yes: tr("Click and space show the file."),
+            no: tr("The space bar does what it always did."),
+            replaces: false,
+            on: g.peek,
+            set: |c, on| c.general.peek = on,
+        },
+        FAN => Ask {
+            name: tr("Choose wallpapers"),
+            pic: "fan",
+            was: "song-none",
+            title: tr("Do you want the wallpaper picker?"),
+            is: tr("It opens like a fan over the screen, with your wallpapers and many from the internet, and you see each one as it would look."),
+            does: if g.only { tr("Hold the Windows key and Shift and press F. Turn the wheel of the mouse, or type what you are looking for, and press Enter.") } else { tr("Hold the Windows key and Shift and press F, or right-click the wallpaper. Turn the wheel of the mouse, or type what you are looking for, and press Enter.") },
+            good: tr("It is for you if you like to change the wallpaper. The new ones come from wallhaven.cc, only when you open it."),
+            yes: if g.only { tr("Win+Shift+F opens it.") } else { tr("The keys and the menu open it.") },
+            no: tr("It is left out; the wallpaper is changed in Windows."),
+            replaces: false,
+            on: g.fan,
+            set: |c, on| {
+                c.general.fan = on;
+                c.bar.order.retain(|i| *i != Island::Wallpaper);
+                if on {
+                    let usual = Config::default().bar.order;
+                    let at = usual.iter().position(|i| *i == Island::Wallpaper).unwrap_or(0);
+                    c.bar.order.insert(at.min(c.bar.order.len()), Island::Wallpaper);
+                }
+            },
+        },
+        _ => return None,
+    })
+}
+
+/// A tool that can be had without the rest of Vitral: its page, picture, keys and name.
+struct Tool {
+    step: u8,
+    icon: char,
+    name: &'static str,
+    keys: &'static str,
+}
+fn tools() -> [Tool; 7] {
+    let t = |step, icon, name, keys| Tool { step, icon, name, keys };
+    [
+        t(FAN, g::PICTURE, tr("Choose wallpapers"), "Win+Shift+F"),
+        t(TASKS, g::SPEED, tr("Task Manager"), "Ctrl+Shift+Esc"),
+        t(SEARCH, g::SEARCH, tr("Search"), tr("Windows key")),
+        t(PEEK, g::FILE, tr("A look at files"), tr("Space")),
+        t(11, g::STASH, tr("What you copied"), "Win+V"),
+        t(9, g::WINDOW, tr("Switch windows"), "Alt+Tab"),
+        t(8, g::SORT, tr("Right click"), tr("Right button")),
+    ]
+}
+/// Those that were chosen.
+fn chosen(st: &State) -> impl Iterator<Item = Tool> + '_ {
+    tools().into_iter().filter(|t| ask(st, t.step).is_some_and(|q| q.on))
+}
+/// What it gains from the way it is made. Only what was measured or can be seen in the code.
+fn gain(step: u8) -> Option<&'static str> {
+    Some(match step {
+        5 => tr("At rest all of Vitral uses 25 MB of memory. The bar, Start and search of Windows use 140 MB."),
+        6 => tr("There is no web browser hidden inside, as in the Windows one, so it opens at once and uses little."),
+        7 | SEARCH => tr("It finds a file among 167,000 in 0.02 seconds at most."),
+        8 | 9 | 11 => tr("It is small and direct: it opens at once, and does nothing while it is closed."),
+        PEEK => tr("It shows the file at once, without loading the program that opens it."),
+        TASKS | FAN => tr("It opens at once, and only runs while you look at it: closed, it uses no memory."),
         _ => return None,
     })
 }
 
 /// With it and without, one over the other as large as they fit, and beside them what there is to know.
-fn question(ui: &mut Ui, mut a: Rect, right: Rect, q: Ask) {
+fn question(ui: &mut Ui, mut a: Rect, right: Rect, q: Ask, gain: Option<&str>) {
     let c = ui.c;
     title(ui, &mut a, q.title);
     say(ui, &mut a, q.is, c.dim);
     say(ui, &mut a, q.does, c.text);
     say(ui, &mut a, q.good, c.dim);
+    if let Some(s) = gain {
+        made(ui, a, s);
+    }
     let (yes, no) = if q.replaces { (tr("Yes, use Vitral's"), tr("No, keep the Windows one")) } else { (tr("Yes, I want it"), tr("No, thanks")) };
-    for (i, (pic, name, what, answer)) in [(q.pic, yes, q.yes, true), (q.was, no, q.no, false)].into_iter().enumerate() {
-        let on = q.on == answer;
+    let f = q.set;
+    halves(ui, right, [(q.pic, yes, q.yes, q.on, set(move |c| f(c, true))), (q.was, no, q.no, !q.on, set(move |c| f(c, false)))]);
+}
+/// What it is made in and what that gives, at the foot of the words.
+fn made(ui: &mut Ui, mut a: Rect, what: &str) {
+    let c = ui.c;
+    let h = ui.p.shared().measure(what, 14.0, 400, Some(a.w - 32.0)).1 + 54.0;
+    let r = a.cut_bottom(h);
+    ui.p.fill(r, 16.0, c.accent.alpha(0.16));
+    let mut t = r.inset(16.0, 14.0);
+    let mut top = t.cut_top(26.0);
+    ui.p.icon(g::SPEED, top.cut_left(18.0), 17.0, c.accent);
+    top.cut_left(7.0);
+    ui.text(tr("Made in Rust"), top, 15.0, 700, c.accent);
+    ui.para(what, t, 14.0, c.text);
+}
+/// Two to choose from: picture, name, what it is, whether it is the one, and what a press does.
+fn halves(ui: &mut Ui, right: Rect, two: [(&str, &str, &str, bool, Act); 2]) {
+    let c = ui.c;
+    for (i, (pic, name, what, on, act)) in two.into_iter().enumerate() {
         let half = rect(right.x, right.y + i as f32 * right.h / 2.0, right.w, right.h / 2.0);
         let mut r = half;
         let foot = r.cut_bottom(52.0);
@@ -451,8 +775,7 @@ fn question(ui: &mut Ui, mut a: Rect, right: Rect, q: Ask) {
         let t = rect(foot.x + 50.0, foot.y + 5.0, foot.w - 66.0, 22.0);
         ui.text(name, t, 15.0, 600, if on { c.text } else { c.dim });
         ui.text(what, rect(t.x, t.y + 21.0, t.w, 18.0), 13.0, 400, c.dim);
-        let f = q.set;
-        ui.spot(half.inset(6.0, 6.0), &format!("{name}. {what}"), 20.0, set(move |c| f(c, answer))).role = Role::Radio(on);
+        ui.spot(half.inset(6.0, 6.0), &format!("{name}. {what}"), 20.0, act).role = Role::Radio(on);
     }
 }
 fn title(ui: &Ui, a: &mut Rect, s: &str) {
@@ -465,21 +788,29 @@ fn say(ui: &Ui, a: &mut Rect, s: &str, color: Color) {
     let h = ui.para(s, *a, 14.5, color);
     a.cut_top(h + 12.0);
 }
-/// Those one can do without. The gear is not among them: there would be no way to change one's mind.
+/// Those one can do without. The gear is not among them: there would be no way to change one's mind. The wallpaper has a
+/// page of its own.
 fn islands() -> impl Iterator<Item = Island> {
-    Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Gear)
+    Island::ALL.iter().copied().filter(|i| !i.fixed() && !matches!(i, Island::Gear | Island::Wallpaper | Island::User))
 }
 /// What the cross does, and Escape. Leaving the installer half way leaves nothing behind.
 pub fn leave(step: u8, setup: bool) -> Act {
     if setup && step != GUIDE { Act::Quit } else { Act::Close }
 }
 /// What the button on the right does, and Enter.
-pub fn next(step: u8, setup: bool) -> Act {
-    match step {
-        0..LAST => Act::Open(What::Welcome(step + 1)),
-        LAST if setup => Act::Install,
-        LAST => Act::Open(What::Welcome(GUIDE)),
-        _ => Act::Close,
+pub fn next(st: &State, step: u8) -> Act {
+    if is_news(step) {
+        return if step == LAST_NEWS { Act::Close } else { go(step + 1) };
+    }
+    let v = flow(st);
+    if step == LAST && st.cfg.general.only && chosen(st).next().is_none() {
+        // Installing nothing at all makes no sense.
+        return go(FAN);
+    }
+    match v.iter().position(|p| *p == step).and_then(|i| v.get(i + 1)) {
+        Some(n) => go(*n),
+        None if step == READY => Act::Install,
+        None => Act::Close,
     }
 }
 fn set(f: impl Fn(&mut Config) + 'static) -> Act {
@@ -495,8 +826,6 @@ fn island(i: Island) -> (&'static str, &'static str) {
         Island::Ai => ("ai", tr("How much of your AI plan is used")),
         Island::Github => ("github", tr("Your work on GitHub, day by day")),
         Island::ScreenTime => ("screentime", tr("How long you used each app today")),
-        Island::Wallpaper => ("wallpaper", tr("Change the wallpaper from the bar")),
-        Island::User => ("user", tr("Your picture, folders and turning off")),
         _ => ("clock", tr("The time; opens the calendar")),
     }
 }
@@ -552,14 +881,15 @@ fn fast(ui: &mut Ui, area: Rect) {
     words.cut_top(4.0);
     ui.para(tr("is the most it takes to find a file by its name among 167,000. Measured on the PC where Vitral is made."), words, 14.5, c.dim);
     ui.p.clip(a);
-    for (r, (mb, name, col, ink)) in a.columns(2, 0.0).into_iter().zip([(77.0, tr("of memory is what Vitral uses"), c.accent, c.on_accent), (140.0, tr("is what the bar, Start and search of Windows use"), c.track, c.text)]) {
+    for (r, (mb, name, col, ink)) in a.columns(2, 0.0).into_iter().zip([(25.0, tr("of memory is what Vitral uses at rest"), c.accent, c.on_accent), (140.0, tr("is what the bar, Start and search of Windows use"), c.track, c.text)]) {
         let h = a.h * mb / 140.0;
         let bar = rect(r.x, r.bottom() - h, r.w, h);
         // As tall as the window, so that its corner is that of the window.
         ui.p.clip(bar);
         ui.p.fill(all, CORNER, col);
         ui.p.unclip();
-        let t = bar.inset(22.0, 16.0);
+        // A low one has its words above it.
+        let (t, ink) = if h < 130.0 { (rect(r.x + 22.0, bar.y - 116.0, r.w - 44.0, 116.0), c.text) } else { (bar.inset(22.0, 16.0), ink) };
         ui.text(&format!("{mb} MB"), rect(t.x, t.y, t.w + 10.0, 60.0), 46.0, 700, ink);
         ui.para(name, rect(t.x, t.y + 62.0, t.w, 60.0), 14.5, ink);
     }
@@ -577,19 +907,17 @@ fn shown(ui: &mut Ui, pic: &str, r: Rect, opacity: f32) {
     }
     ui.p.unclip();
 }
-fn tick(ui: &Ui, x: f32, y: f32, radius: f32, on: bool) {
+pub fn tick(ui: &Ui, x: f32, y: f32, radius: f32, on: bool) {
     if !on {
         return ui.p.ring(x, y, radius - 1.0, 1.5, 1.0, ui.c.faint, ui.c.faint);
     }
     ui.p.circle(x, y, radius, ui.c.accent);
     ui.p.icon(g::CHECK, rect(x - radius, y - radius, radius * 2.0, radius * 2.0), radius * 1.15, ui.c.on_accent);
 }
-/// The mark of the app: four drops around a point.
+/// The picture of the app, round, the same as its icon in Windows.
 pub fn mark(ui: &Ui, r: Rect) {
-    let c = ui.c;
-    let (s, gap) = (r.w * 0.46, r.w * 0.08);
-    for (i, col) in [c.accent, c.accent.mix(c.text, 0.55), c.accent.mix(c.text, 0.55), c.accent].into_iter().enumerate() {
-        ui.p.fill(rect(r.x + (i % 2) as f32 * (s + gap), r.y + (i / 2) as f32 * (s + gap), s, s), s * 0.38, col);
+    if let Some(b) = ui.st.icon(&format!("{SHOW}logo")) {
+        ui.p.image(&b, r, r.w / 2.0, 1.0);
     }
 }
 
@@ -597,16 +925,59 @@ pub fn mark(ui: &Ui, r: Rect) {
 mod tests {
     use super::*;
     #[test]
+    fn the_pages_follow_the_answers() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        let walk = |st: &State| {
+            let mut v = vec![0];
+            while let Act::Open(What::Welcome(n)) = next(st, *v.last().unwrap()) {
+                assert_eq!(back(st, n), *v.last().unwrap());
+                v.push(n);
+            }
+            v
+        };
+        st.cfg.general.win_key = true;
+        assert_eq!(walk(&st), [0, 1, 2, 3, 4, 5, 6, 7, 8, PEEK, 9, 10, 11, 12, 13, FAN, 14, 15, LAST, GUIDE]);
+        st.setup = true;
+        st.cfg.general.win_key = false;
+        assert_eq!(walk(&st), [0, WHICH, 1, 2, 3, 4, 5, 6, 8, PEEK, 9, 10, 11, 12, 13, FAN, 14, 15, LAST, READY]);
+        assert_eq!((count(&st, WHICH), count(&st, 2), count(&st, 15)), (None, Some((1, 15)), Some((15, 15))));
+        assert!(matches!(next(&st, READY), Act::Install) && matches!(next(&st, GUIDE), Act::Close));
+        st.cfg.only_tools(true);
+        assert_eq!(walk(&st), [0, WHICH, FAN, TASKS, SEARCH, 7, PEEK, 11, 9, 8, 2, 15, LAST, READY]);
+        // Every tool has its page there; with none of them there is nothing to install.
+        for t in tools() {
+            assert!(flow(&st).contains(&t.step));
+            (ask(&st, t.step).unwrap().set)(&mut st.cfg, false);
+        }
+        assert!(!flow(&st).contains(&7) && matches!(next(&st, LAST), Act::Open(What::Welcome(FAN))));
+    }
+    #[test]
+    fn the_news_are_read_one_by_one() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        for i in 0..PICTURED {
+            assert!(matches!(next(&st, NEWS + i), Act::Open(What::Welcome(n)) if n == NEWS + i + 1) && skips(NEWS + i));
+            let n = new(&st, i);
+            assert!([n.pic.to_string(), format!("{}-en", n.pic)].iter().any(|p| crate::icons::comes_with(p)), "{}", n.pic);
+            if let Some(on) = n.on {
+                (n.flip)(&mut st.cfg);
+                assert_eq!(new(&st, i).on, Some(!on));
+            }
+        }
+        assert!(matches!(next(&st, LAST_NEWS), Act::Close) && !skips(LAST_NEWS) && !skips(GUIDE) && !is_news(SEARCH));
+    }
+    #[test]
     fn every_question_remembers_both_answers() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
         let mut st = State::new(Default::default(), look);
-        for step in ASKED {
+        for step in [5, 6, 7, 8, PEEK, 9, 10, 11, 12, 13, FAN, TASKS, SEARCH] {
             for answer in [false, true, false] {
                 let q = ask(&st, step).expect("a question on every page");
                 (q.set)(&mut st.cfg, answer);
                 assert_eq!(ask(&st, step).unwrap().on, answer, "page {step}");
             }
         }
-        assert!([0, 1, 2, 3, 4, 14, 15, LAST, GUIDE].iter().all(|s| ask(&st, *s).is_none()));
+        assert!([0, 1, 2, 3, 4, 14, 15, LAST, GUIDE, WHICH, READY].iter().all(|s| ask(&st, *s).is_none()));
     }
 }

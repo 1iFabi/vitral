@@ -155,16 +155,19 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
-        ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
+        ("Task Manager", g::SPEED, Act::Tasks),
         ("Restart Explorer", g::RESTART, Act::RestartExplorer),
         ("Home", g::HOME, Act::Open(What::Home)),
-        ("Weather", g::SUN, Act::Open(What::Weather)),
+        // Without a forecast yet, to where the town is chosen.
+        ("Weather", g::SUN, Act::Open(if st.weather.is_some() { What::Weather } else { What::Settings(Page::Weather) })),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() {
+        // They belong to the bar.
+        if st.cfg.general.only && ["Home", "Quick settings"].contains(&name) {
             continue;
         }
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
+        let also: &[&str] = if name == "Weather" { &["Clima", "Temperatura", "Temperature", "Pronóstico", "Forecast"] } else { &[] };
+        if let Some(s) = also.iter().chain(&[tr(name), name]).filter_map(|n| search::score(q, n)).max() {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
@@ -295,6 +298,16 @@ mod tests {
         assert!(all.len() > 300);
         let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+    #[test]
+    fn the_weather_is_found_by_its_other_names() {
+        let mut st = state();
+        for q in ["clima", "temperatura", "weather"] {
+            st.weather = smooth_core::feeds::weather(r#"{"current":{"time":"2026-12-27T04:00","weather_code":0},"hourly":{"time":[]},"daily":{"time":[]}}"#);
+            assert!(results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Weather))), "{q}");
+            st.weather = None;
+            assert!(results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Settings(Page::Weather)))), "{q}");
+        }
     }
     #[test]
     fn the_web_is_always_an_option() {

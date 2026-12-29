@@ -54,12 +54,27 @@ impl App {
                 }
             }
             Act::Desk(c) => smooth_platform::desktop::send(c),
-            Act::Terminal => {
+            Act::Terminal(dir) => {
                 self.expect();
                 util::thread("terminal", || {
-                    let dir = apps::Folder::Desktop.path().unwrap_or_default();
-                    util::run("wt.exe", &format!("-d \"{dir}\""), false);
+                    let dir = dir.map(|d| d.display().to_string()).or_else(|| apps::Folder::Desktop.path()).unwrap_or_default();
+                    // The root of a disk ends in a backslash, which would hide the quote after it.
+                    util::run("wt.exe", &format!("-d \"{}\"", if dir.ends_with('\\') { dir.clone() + "." } else { dir }), false);
                 });
+            }
+            Act::Orca(dir, new) => {
+                let Some(exe) = self.st.desk.orca.clone() else { return };
+                self.expect();
+                let name = exe.to_string_lossy().to_lowercase();
+                if let Some(w) = self.st.wins.iter().find(|w| w.exe.to_lowercase() == name) {
+                    wins::activate(w.hwnd);
+                }
+                jobs::in_orca(&self.link, exe, dir, self.st.desk.git, new);
+            }
+            Act::T3(dir) => {
+                let Some(cli) = self.st.desk.t3.clone() else { return };
+                self.expect();
+                jobs::in_t3(&self.link, cli, dir);
             }
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
@@ -97,9 +112,12 @@ impl App {
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.hidden_apps.retain(|h| *h != id);
+                    c.bar.pins = Some(v);
+                });
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
@@ -152,6 +170,7 @@ impl App {
                 self.after(Tick::Windows, 200);
             }
 
+            Act::Peek(d) => self.peek_do(d),
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
@@ -369,8 +388,17 @@ impl App {
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
+                wallpaper::take(&p, crate::fan::tell);
             }),
+            Act::Walls(up) => {
+                self.expect();
+                self.close(false);
+                crate::fan::launch(up, at.monitor);
+            }
+            Act::WallsBack => {
+                self.close(false);
+                util::thread("wallpaper back", || wallpaper::back(crate::fan::tell));
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -385,6 +413,18 @@ impl App {
                         std::thread::sleep(Duration::from_millis(350));
                     }
                     util::open(&u);
+                });
+            }
+            Act::Tasks => {
+                self.expect();
+                self.close(false);
+                self.dress_tasks();
+                // A process of its own: it outlives the bar, and the bar outlives it.
+                util::thread("tasks", || {
+                    let exe = std::env::current_exe().unwrap_or_default();
+                    if !util::run(&exe.to_string_lossy(), winrust_tasks::FLAG, false) {
+                        util::open("taskmgr.exe");
+                    }
                 });
             }
             Act::Arke(q) => {
@@ -508,6 +548,11 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::Setup => {
+                self.expect();
+                let exe = std::env::current_exe().unwrap_or_default();
+                util::run(&exe.to_string_lossy(), "--setup", false);
+            }
             Act::Install => {
                 self.st.setup = false;
                 self.st.cfg.general.welcomed = true;
@@ -639,7 +684,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Setting => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };

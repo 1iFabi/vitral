@@ -105,18 +105,13 @@ pub fn draw(ui: &mut Ui) {
     ui.p.icon(if silent { g::VOLUME_OFF } else { g::VOLUME_UP }, mute, 20.0 * k, c.text);
     ui.spot(mute, tr("Mute"), 15.0 * k, Act::Mute).role = Role::Toggle(st.sound.muted);
     volume.cut_right(4.0 * k);
-    let options: [(char, &str, bool, Rc<dyn Fn(&mut smooth_core::config::Config)>); 2] = [
-        (g::LYRICS, tr("Live lyrics"), st.cfg.widgets.lyrics, Rc::new(|c| c.widgets.lyrics ^= true)),
-        (g::PALETTE, tr("Colours of the cover"), st.cfg.look.album_colour, Rc::new(|c| c.look.album_colour ^= true)),
-    ];
-    for (glyph, label, on, set) in options {
-        let r = volume.cut_right(26.0 * k).center(26.0 * k, 26.0 * k);
-        ui.p.icon(glyph, r, 18.0 * k, if on { c.accent } else { c.text.alpha(0.45) });
-        let s = ui.spot(r, label, 13.0 * k, Act::Set(set));
-        s.role = Role::Toggle(on);
-        s.tip = Some(label.into());
-        volume.cut_right(4.0 * k);
-    }
+    let on = st.cfg.widgets.lyrics;
+    let r = volume.cut_right(26.0 * k).center(26.0 * k, 26.0 * k);
+    ui.p.icon(g::LYRICS, r, 18.0 * k, if on { c.accent } else { c.text.alpha(0.45) });
+    let s = ui.spot(r, tr("Live lyrics"), 13.0 * k, Act::Set(Rc::new(|c| c.widgets.lyrics ^= true)));
+    s.role = Role::Toggle(on);
+    s.tip = Some(tr("Live lyrics").into());
+    volume.cut_right(4.0 * k);
     let bar = volume.inset(6.0 * k, 0.0);
     let v = if st.sound.muted { 0.0 } else { st.sound.volume.clamp(0.0, 1.0) };
     let x = bar.x + bar.w * v;

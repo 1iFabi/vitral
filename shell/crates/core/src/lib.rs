@@ -5,6 +5,7 @@ pub mod codes;
 pub mod config;
 pub mod date;
 pub mod edit;
+pub mod fan;
 pub mod feeds;
 pub mod heard;
 pub mod i18n;
@@ -22,6 +23,8 @@ pub mod tasks;
 pub mod toast;
 pub mod tray_menu;
 pub mod usage;
+pub mod walls;
+pub mod widgets;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 

@@ -38,6 +38,7 @@ pub enum Msg {
     Windows(os::wins::Change),
     /// The right button on the empty desktop.
     Desktop(os::desktop::Event),
+    Peek(os::peek::Event),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
@@ -47,6 +48,8 @@ pub enum Msg {
     Icon(String, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
+    /// Something that was started elsewhere went wrong: what the notice says.
+    Failed(String, String),
     Apps(Vec<os::apps::App>),
     /// Installed apps changed on this computer.
     AppsChanged,
@@ -69,7 +72,7 @@ pub enum Msg {
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
-    Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
+    Wallpaper(Pixels, Color, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     /// What is new in a folder.
     Folder(os::apps::Folder, Vec<(String, String)>),
@@ -278,6 +281,43 @@ pub fn describe(link: &Link, exe: String) {
 pub fn folder(link: &Link, f: os::apps::Folder) {
     let link = link.clone();
     thread("folder", move || link.send(Msg::Folder(f, f.newest(8))));
+}
+/// Give a program an order it answers with JSON, as if from no terminal of Orca's.
+fn order(cli: &std::path::Path, args: &[&std::ffi::OsStr]) -> Result<serde_json::Value, String> {
+    let out = Command::new(cli).args(args).env_remove("ORCA_ENVIRONMENT").env_remove("ORCA_PAIRING_CODE").stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().map_err(|e| e.to_string())?;
+    answered(&out.stdout)
+}
+fn answered(out: &[u8]) -> Result<serde_json::Value, String> {
+    let v: serde_json::Value = serde_json::from_slice(out).map_err(|e| e.to_string())?;
+    if v["ok"] == true { Ok(v) } else { Err(v["error"]["message"].as_str().unwrap_or_default().into()) }
+}
+/// Show a folder in Orca, which learns of it if need be and starts if it is not open.
+pub fn in_orca(link: &Link, exe: PathBuf, dir: PathBuf, git: bool, new: bool) {
+    let link = link.clone();
+    thread("orca", move || {
+        let cli = os::desktop::orca_cli(&exe);
+        let mut at = std::ffi::OsString::from("path:");
+        at.push(&dir);
+        // A workspace of the same name gets a number from Orca. The root of a disk has no name.
+        let name = dir.file_name().unwrap_or("workspace".as_ref());
+        let s = |t: &'static str| t.as_ref();
+        let done = order(&cli, &[s("open"), s("--json")])
+            .and_then(|_| order(&cli, &[s("repo"), s("add"), s("--path"), dir.as_ref(), s("--kind"), s(if git { "git" } else { "folder" }), s("--json")]))
+            .and_then(|_| if new { order(&cli, &[s("worktree"), s("create"), s("--repo"), &at, s("--name"), name, s("--no-parent"), s("--activate"), s("--json")]) } else { order(&cli, &[s("worktree"), s("activate"), s("--worktree"), &at, s("--json")]) });
+        if let Err(e) = done {
+            link.send(Msg::Failed(tr("That did not work").into(), e));
+        }
+    });
+}
+/// Show a folder in T3 Code, which has to be open for that.
+pub fn in_t3(link: &Link, cli: PathBuf, dir: PathBuf) {
+    let link = link.clone();
+    thread("t3", move || {
+        let done = Command::new(cli).arg("app").arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).status();
+        if !done.is_ok_and(|s| s.success()) {
+            link.send(Msg::Failed(tr("That did not work").into(), tr("Open T3 Code first, then try again").into()));
+        }
+    });
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
@@ -501,16 +541,30 @@ fn codex() -> Option<Plan> {
     })
 }
 
-/// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
-pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
+/// `screens`: the ones that need a blurred picture, as id, x, y, width, height. `told`: Windows was just given one, so
+/// what is to be seen is still the one before.
+/// The colour that Vitral takes from a wallpaper.
+pub fn accent(p: &os::image::Pixels) -> smooth_core::color::Color {
+    use smooth_core::color::{self, rgb};
+    let rgba = p.rgba();
+    // Bright and without a colour is white; dark and without one gets Vitral's own.
+    let light = rgba.iter().map(|v| *v as u64).sum::<u64>() / rgba.len().max(1) as u64;
+    color::accent(&rgba).unwrap_or(rgb(if light > 140 { 0xe6e6ea } else { 0x7aa2f7 }))
+}
+pub fn wallpaper(link: &Link, main: (i32, i32, i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>, told: bool) {
     let link = link.clone();
     thread("wallpaper", move || {
-        let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
-        let accent = smooth_core::color::accent(&small.rgba());
+        let given = |(x, y, w, h): (i32, i32, i32, i32), a, b| os::wallpaper::pixels(&os::wallpaper::current(x + w / 2, y + h / 2), a, b);
+        let look = |at: (i32, i32, i32, i32), a, b| match os::wallpaper::seen(at.0, at.1, at.2, at.3, false) {
+            Ok(p) if !told => p.shrink(a, b),
+            _ => given(at, a, b),
+        };
+        let small = look(main, 320, 180);
+        let accent = accent(&small);
         let blurred = screens
             .into_iter()
             .map(|(id, x, y, w, h)| {
-                let mut p = os::wallpaper::pixels(&os::wallpaper::current(x + w / 2, y + h / 2), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
+                let mut p = look((x, y, w, h), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
                 p.blur(9);
                 (id, p)
             })

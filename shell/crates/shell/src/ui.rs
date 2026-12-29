@@ -45,6 +45,7 @@ pub mod g {
     pub const GLOBE: char = '\u{E774}';
     pub const CALC: char = '\u{E8EF}';
     pub const COPY: char = '\u{E8C8}';
+    pub const CUT: char = '\u{E8C6}';
     pub const PASTE: char = '\u{E77F}';
     pub const MIC: char = '\u{E720}';
     pub const SUN: char = '\u{E706}';
@@ -82,6 +83,7 @@ pub mod g {
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
     pub const EDIT: char = '\u{E70F}';
+    pub const RENAME: char = '\u{E8AC}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
     pub const SORT: char = '\u{E8CB}';
@@ -93,7 +95,6 @@ pub mod g {
     pub const PLAY_ON: char = '\u{F0004}';
     pub const SKIP_NEXT: char = '\u{F0002}';
     pub const SKIP_PREVIOUS: char = '\u{F0003}';
-    pub const PALETTE: char = '\u{F0015}';
     pub const LYRICS: char = '\u{F0016}';
     pub const MUSIC_NOTE: char = '\u{F0008}';
     pub const VOLUME_UP: char = '\u{F000A}';
@@ -181,6 +182,18 @@ impl PartialEq for Drawn {
 }
 
 /// Everything a view declares besides what it paints.
+/// A line of a song that is being sung.
+#[derive(Clone)]
+pub struct Sung {
+    pub r: Rect,
+    pub line: usize,
+    pub words: String,
+    pub style: TextStyle,
+    pub color: Color,
+    /// How much of it is sung, and when it is over.
+    pub done: f32,
+    pub ends: std::time::Instant,
+}
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
@@ -193,9 +206,12 @@ pub struct Out {
     pub follow: Option<f32>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// Where the film plays, and how round its corners are.
+    pub film: Option<(Rect, f32)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
+    pub sung: Option<Sung>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }
@@ -321,7 +337,17 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        let mut cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        // Alike, unless a long name needs what a short one can spare.
+        let words: Vec<f32> = items.iter().map(|i| self.p.measure(&i.0, 12.5, 600) + 10.0).collect();
+        if words.iter().any(|w| *w > cells[0].w) {
+            let more = cells[0].w - words.iter().sum::<f32>() / words.len() as f32;
+            let mut x = cells[0].x;
+            for (c, w) in cells.iter_mut().zip(&words) {
+                (c.x, c.w) = (x, (w + more).max(1.0));
+                x = c.right() + 3.0;
+            }
+        }
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);
@@ -441,13 +467,10 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             p.fill(t, 12.0, c.card);
             letter(p, c, n, t.center(28.0, 28.0));
         }
-        // Four rounded squares.
+        // Three panes of glass that open like the fan of the wallpapers.
         Drawn::Mark => {
             p.fill(t, 20.0, c.card);
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let q = rect(t.cx() + dx * 5.5 - 3.7, t.cy() + dy * 5.5 - 3.7, 7.4, 7.4);
-                p.stroke(q, 2.2, 1.6, c.accent);
-            }
+            p.panes((t.cx(), t.cy() + 11.0), 23.0, c.accent);
         }
     }
 }

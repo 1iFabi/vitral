@@ -35,6 +35,16 @@ pub fn next(lines: &[Line], t: f64, end: f64) -> Option<f64> {
     lines.get(at(lines, t).map_or(0, |i| i + 1)).filter(|l| end <= 0.0 || l.at < end).map(|l| (l.at - t).max(0.0))
 }
 
+/// How much of line `i` is sung, 0–1, and how many seconds the rest takes. Only the start of each line is known, so
+/// it goes evenly until the next one, or until its words have surely been sung when a long pause follows.
+pub fn sung(lines: &[Line], i: usize, t: f64) -> (f32, f32) {
+    let l = &lines[i];
+    let gap = lines.get(i + 1).map_or(f64::MAX, |n| n.at - l.at);
+    let long = gap.min(1.5 + l.words.chars().count() as f64 * 0.12).max(0.2);
+    let done = ((t - l.at) / long).clamp(0.0, 1.0);
+    (done as f32, ((1.0 - done) * long) as f32)
+}
+
 /// A browser's title can be that of any video.
 pub fn sings(app: &str) -> bool {
     let app = app.to_lowercase();
@@ -73,6 +83,13 @@ mod tests {
         assert_eq!(at(&[], 3.0), None);
         // A line after the end never comes, and must not be waited for over and over.
         assert_eq!((next(&l, 60.0, 0.0), next(&l, 60.0, 62.0), next(&l, 6.5, 62.0), next(&l, 63.0, 0.0)), (Some(2.5), None, Some(4.0), None));
+    }
+    #[test]
+    fn a_line_fills_until_the_next_or_its_own_end() {
+        let l = parse("[00:10.00] four\n[00:11.00] a line before a long pause\n[00:59.00] end");
+        assert_eq!(sung(&l, 0, 10.5), (0.5, 0.5));
+        assert_eq!((sung(&l, 0, 9.0).0, sung(&l, 0, 99.0)), (0.0, (1.0, 0.0)));
+        assert!(sung(&l, 1, 20.0) == (1.0, 0.0) && sung(&l, 2, 59.0).1 < 3.0);
     }
     #[test]
     fn takes_the_recording_of_the_same_length() {

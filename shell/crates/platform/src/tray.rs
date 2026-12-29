@@ -228,6 +228,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 let through = forward(m, w, l);
+                // Many programs take their icon away and add it again at once. Explorer comes to the front for the first of
+                // these, and would get the second.
+                raise();
                 if c.dwData != 1 || c.lpData.is_null() {
                     return through;
                 }
@@ -258,9 +261,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_TIMER => {
                 lend_tasks(h);
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
-                if FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f != h) {
-                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
+                raise();
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
@@ -288,6 +289,27 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// In front of Explorer's taskbar again. It comes up by itself just when programs send their icons, and those that go to
+/// it in the meantime are lost to us.
+pub fn raise() {
+    let h = WINDOW.load(Relaxed);
+    unsafe {
+        if h != 0 && FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f != hwnd(h)) {
+            let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+
+/// Tell this window that there is a new taskbar. Wallpaper Engine is left out: it would build its wallpaper anew, and
+/// has hung for good while doing so (December 2026). Its icon comes when it starts after us.
+unsafe extern "system" fn ask_again(h: HWND, message: LPARAM) -> BOOL {
+    let mut c = [0u16; 32];
+    let n = GetClassNameW(h, &mut c) as usize;
+    if String::from_utf16_lossy(&c[..n]) != "WPEEventWindow" {
+        let _ = SendNotifyMessageW(h, message.0 as u32, WPARAM(0), LPARAM(0));
+    }
+    true.into()
+}
 /// Start collecting icons. Programs are asked to send theirs again.
 pub fn start(post: Post<Event>) {
     if WINDOW.load(Relaxed) != 0 {
@@ -307,7 +329,7 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        let _ = EnumWindows(Some(ask_again), LPARAM(RegisterWindowMessageW(w!("TaskbarCreated")) as isize));
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);

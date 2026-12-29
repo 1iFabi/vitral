@@ -33,6 +33,8 @@ pub enum What {
     Players,
     /// The song, on the desktop.
     Music,
+    /// The slit on the desktop that leads to the wallpapers; whether it has risen.
+    Nook(bool),
     /// The work of the graphics card.
     Graphics,
     Start,
@@ -44,6 +46,8 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
+    /// The file that is picked on the desktop or in a folder.
+    Peek,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -116,7 +120,8 @@ pub enum Desk {
     View,
     Sort,
     New,
-    Bar,
+    /// What is wanted less often.
+    More,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,17 +129,31 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Islands,
     Home,
-    Search,
+    Music,
     Alerts,
+    Search,
+    Clips,
     Keys,
+    Weather,
     Ai,
-    Feeds,
-    Privacy,
-    About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Home,
+        Page::Music,
+        Page::Alerts,
+        Page::Search,
+        Page::Clips,
+        Page::Keys,
+        Page::Weather,
+        Page::Ai,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -194,6 +213,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in the settings.
+    Setting,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,6 +223,8 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Seek,
+    /// In the film that is looked at.
+    Peek,
     Tint,
     IconSize,
 }
@@ -213,6 +236,94 @@ pub enum Session {
     SignOut,
     Restart,
     ShutDown,
+}
+
+/// What can be done with a file that is looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeekDo {
+    /// So many pages on.
+    Page(i32),
+    Play,
+    Mute,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum PeekKind {
+    /// Its size in the file.
+    Picture((u32, u32)),
+    Page { at: u32, all: u32 },
+    Text(Vec<String>),
+    Film,
+    Sound,
+    Other,
+}
+/// A file that is looked at without opening it.
+pub struct Peek {
+    pub path: String,
+    pub name: String,
+    pub type_name: String,
+    pub dir: bool,
+    pub away: bool,
+    pub bytes: u64,
+    pub changed: i64,
+    pub kind: PeekKind,
+    /// The picture itself, the page, the poster or the icon.
+    pub picture: Option<Rc<Bitmap>>,
+    pub film: Option<os::viewer::Viewer>,
+    pub surface: Option<windows::UI::Composition::ICompositionSurface>,
+    pub playing: bool,
+    pub muted: bool,
+    /// Where the finger is on the line of the film, in seconds.
+    pub held: Option<f64>,
+    /// The page that is on its way.
+    pub coming: Option<u32>,
+    /// Of the screen it is on.
+    pub scale: f32,
+    pub letters: Rc<smooth_compose::painter::Shared>,
+    pub heights: RefCell<(f32, Vec<(f32, f32)>)>,
+}
+impl Peek {
+    pub fn new(f: os::peek::File, scale: f32, letters: Rc<smooth_compose::painter::Shared>) -> Peek {
+        use os::peek::Body;
+        let (kind, picture, film) = match f.body {
+            Body::Picture(p, s) => (PeekKind::Picture(s), Some(p), None),
+            Body::Page(p, at, all) => (PeekKind::Page { at, all }, Some(p), None),
+            Body::Text(t) => (PeekKind::Text(t.trim_end().lines().map(String::from).collect()), None, None),
+            Body::Film(m, p) => (PeekKind::Film, p, Some(m)),
+            Body::Sound(m, p) => (PeekKind::Sound, p, Some(m)),
+            Body::Other(p) => (PeekKind::Other, p, None),
+        };
+        Peek {
+            path: f.path,
+            name: f.name,
+            type_name: f.kind,
+            dir: f.dir,
+            away: f.away,
+            bytes: f.bytes,
+            changed: f.changed,
+            kind,
+            picture: picture.map(|p| Bitmap::new(p.w, p.h, p.bgra)),
+            film,
+            surface: None,
+            playing: false,
+            muted: false,
+            held: None,
+            coming: None,
+            scale,
+            letters,
+            heights: Default::default(),
+        }
+    }
+    pub fn now(&self) -> f64 {
+        self.held.or(self.film.as_ref().map(|f| f.at())).unwrap_or(0.0)
+    }
+    /// Where each paragraph of a text is at this width, and how tall.
+    pub fn heights(&self, w: f32) -> std::cell::Ref<'_, Vec<(f32, f32)>> {
+        if self.heights.borrow().0 != w {
+            let lines = if let PeekKind::Text(t) = &self.kind { &t[..] } else { &[] };
+            *self.heights.borrow_mut() = (w, crate::views::peek::measure(&self.letters, lines, w));
+        }
+        std::cell::Ref::map(self.heights.borrow(), |h| &h.1)
+    }
 }
 
 /// A change to the settings.
@@ -302,11 +413,20 @@ pub enum Act {
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
+    /// The fan of wallpapers, from the bottom of the screen or from the top.
+    Walls(bool),
+    /// The wallpaper that was there before.
+    WallsBack,
     ScreenDay(i64),
     Url(String),
     /// Something for the desktop to do.
     Desk(os::desktop::Cmd),
-    Terminal,
+    /// In a folder, or on the desktop.
+    Terminal(Option<std::path::PathBuf>),
+    /// Show this folder in Orca, or make a new workspace of it there.
+    Orca(std::path::PathBuf, bool),
+    /// Show this folder in T3 Code.
+    T3(std::path::PathBuf),
     Reveal(String),
     /// Look for this in Arke.
     Arke(String),
@@ -315,6 +435,7 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     ClaudeSetup,
+    Peek(PeekDo),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -322,6 +443,10 @@ pub enum Act {
     Quit,
     /// End this copy and install it with what was chosen.
     Install,
+    /// Open the installer, to choose again.
+    Setup,
+    /// The Task Manager.
+    Tasks,
     RestartExplorer,
     /// Everything out of the way, or back.
     Desktop,
@@ -450,8 +575,6 @@ pub struct State {
     pub face: Option<String>,
     /// Screens with a maximised window.
     pub wide: Vec<isize>,
-    /// The colour of the last album cover; it stays when the music ends. One without any leaves the wallpaper's.
-    pub seed: Option<Color>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -467,6 +590,8 @@ pub struct State {
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
+    /// What is being held over the dock to be pinned there. It already has its place among the others.
+    pub guests: Option<Vec<String>>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
@@ -474,7 +599,7 @@ pub struct State {
 
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
-    pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub cover: Option<(Arc<Pixels>, Rc<Bitmap>)>,
     /// The covers of all players, by their key.
     pub covers: HashMap<u64, (Arc<Pixels>, Rc<Bitmap>)>,
     /// The words of the song, if they are wanted and known.
@@ -501,6 +626,8 @@ pub struct State {
     pub stats: os::stats::Stats,
     /// How the desktop stood when its menu was opened.
     pub desk: os::desktop::State,
+    /// There was a wallpaper to go back to then.
+    pub walls_back: bool,
     /// The screen where the pointer is on the bars of the music, which make room for its keys.
     pub keys: Option<isize>,
     pub cpu: VecDeque<f32>,
@@ -531,6 +658,10 @@ pub struct State {
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
+    /// The bar is being painted small, for the settings: nothing is maximised there.
+    pub model: std::cell::Cell<bool>,
+    /// A made-up day for the settings, for as long as they are open.
+    pub sample: RefCell<Option<Box<State>>>,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -550,6 +681,9 @@ pub struct State {
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
+    pub peek: Option<Peek>,
+    /// The icon it came out of and goes back to, in pixels of the desktop.
+    pub peek_at: Option<smooth_core::Rect>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
@@ -576,7 +710,6 @@ impl State {
             user: String::new(),
             face: None,
             wide: vec![],
-            seed: None,
             apps: vec![],
             wins: vec![],
             sheet: None,
@@ -589,6 +722,7 @@ impl State {
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
+            guests: None,
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
@@ -617,6 +751,7 @@ impl State {
             cpu: Default::default(),
             gpu: Default::default(),
             desk: Default::default(),
+            walls_back: false,
             keys: None,
             traffic: Default::default(),
             top: vec![],
@@ -640,6 +775,8 @@ impl State {
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
+            model: Default::default(),
+            sample: Default::default(),
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
@@ -654,6 +791,8 @@ impl State {
             screen_day: 0,
             wifi_ask: None,
             switch: vec![],
+            peek: None,
+            peek_at: None,
             monitor: 0,
             main: 0,
             claude_ready: false,
@@ -730,6 +869,11 @@ impl State {
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
     }
+    /// The name under which something is kept on the bar.
+    pub fn pin_of(&self, s: &smooth_core::tasks::Shortcut) -> String {
+        let apps: Vec<_> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        smooth_core::tasks::to_pin(s, &apps)
+    }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
@@ -754,6 +898,11 @@ impl State {
         } else {
             own
         }
+    }
+    /// The line of the song that the island shows instead of the title: only while there is something sung.
+    pub fn line(&self) -> Option<usize> {
+        let t = self.track.as_ref().filter(|t| t.playing && self.cfg.widgets.island)?;
+        smooth_core::lyrics::at(&self.lyrics, t.now() + crate::views::music::EARLY).filter(|i| !self.lyrics[*i].words.is_empty())
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
@@ -849,9 +998,9 @@ impl State {
     pub fn out_of_tray(&self) -> Vec<String> {
         self.cfg.bar.tray_pins.clone().unwrap_or_else(|| self.tray.iter().filter(|t| t.promoted).map(|t| t.pin_key.clone()).collect())
     }
-    /// Is it Spotify that plays, or did last?
+    /// Is it music from Spotify that plays, or did last?
     pub fn spotify_plays(&self) -> bool {
-        self.track.as_ref().is_some_and(|t| t.app.to_lowercase().contains("spotify"))
+        self.track.as_ref().is_some_and(|t| smooth_core::spotify::plays_it(&t.app))
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

@@ -1,16 +1,18 @@
-//! The right button on the empty desktop. Windows builds its own menu from every program that hooks into it, which
-//! takes a while; this one only asks the desktop how it stands. What is on an icon stays with Windows.
+//! The right button on the desktop or in a folder window, on an empty part or on what lies there. Windows builds its own
+//! menu from every program that hooks into it, which takes a while; this one only asks the folder how it stands. What is
+//! no file, such as the recycle bin, stays with Windows.
 use crate::util::{reg_keys, reg_text};
 use crate::Post;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::Storage::EnhancedStorage::*;
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
@@ -18,7 +20,7 @@ use windows::Win32::System::Ole::*;
 use windows::Win32::System::Registry::HKEY_CLASSES_ROOT;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Variant::*;
-use windows::Win32::UI::Accessibility::AccessibleObjectFromPoint;
+use windows::Win32::UI::Accessibility::{AccessibleObjectFromPoint, IAccessible};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
@@ -39,9 +41,32 @@ pub enum New {
     /// Its ending, and what it starts as; nothing at all without one.
     File(&'static str, Option<PathBuf>),
 }
-/// How the desktop stands.
+/// How things are shown in a folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Look {
+    #[default]
+    Icons,
+    List,
+    Details,
+    Other,
+}
+/// The files and folders the menu is about.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Picked {
+    pub paths: Vec<String>,
+    /// It is one folder.
+    pub dir: bool,
+    /// If it is only one: what it is on the bar.
+    pub pin: Option<smooth_core::tasks::Shortcut>,
+}
+/// How the desktop or a folder stands.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct State {
+    /// The folder of the window that was clicked; `None` for the desktop.
+    pub folder: Option<PathBuf>,
+    /// What was clicked, if it was no empty place.
+    pub picked: Option<Picked>,
+    pub look: Look,
     /// Icon size in pixels, as Windows counts: 96, 48 or 32.
     pub icons: i32,
     pub arrange: bool,
@@ -54,8 +79,13 @@ pub struct State {
     /// What can be made besides a folder, a shortcut and a text.
     pub office: Vec<New>,
     pub terminal: bool,
+    /// The folder is one Git looks after.
+    pub git: bool,
+    /// The programs for coding agents that can open a folder, if they are there.
+    pub orca: Option<PathBuf>,
+    pub t3: Option<PathBuf>,
 }
-/// The right button went down on the empty desktop, at that pixel.
+/// The right button was pressed at that pixel.
 #[derive(Clone, Debug)]
 pub struct Event {
     pub at: (i32, i32),
@@ -64,6 +94,7 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Icons(i32),
+    Look(Look),
     Arrange,
     Grid,
     Show,
@@ -72,6 +103,9 @@ pub enum Cmd {
     Paste,
     /// With the name it gets.
     New(New, String),
+    /// Something Explorer does with what is picked, by the name it has there; by default it opens it.
+    Verb(&'static str),
+    Rename,
     /// The menu Windows has for this.
     Windows,
 }
@@ -81,6 +115,9 @@ enum Job {
     Do(Cmd),
 }
 
+/// Where the menu is ours.
+pub static ON_DESKTOP: AtomicBool = AtomicBool::new(true);
+pub static IN_FOLDERS: AtomicBool = AtomicBool::new(true);
 static JOBS: Mutex<Option<Sender<Job>>> = Mutex::new(None);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// Counts the presses, so that a late answer is not taken for a new one.
@@ -102,10 +139,10 @@ thread_local! {
 }
 
 /// What the hook does with a press or a release. No system calls, so it can be tested.
-fn step(button: &AtomicU8, down: bool, on_desk: impl FnOnce() -> bool) -> (bool, bool) {
+fn step(button: &AtomicU8, down: bool, ours_there: impl FnOnce() -> bool) -> (bool, bool) {
     if down {
         // One is still being looked at: whatever is wrong there, the mouse goes on working.
-        let ours = button.load(SeqCst) != ASKED && on_desk();
+        let ours = button.load(SeqCst) != ASKED && ours_there();
         button.store(if ours { ASKED } else { FREE }, SeqCst);
         return (ours, ours);
     }
@@ -121,7 +158,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 && matches!(m, WM_RBUTTONDOWN | WM_RBUTTONUP) {
             let e = &*(l.0 as *const MSLLHOOKSTRUCT);
             if e.dwExtraInfo != TAG {
-                let (swallow, ask) = step(&BUTTON, m == WM_RBUTTONDOWN, || on_desktop(e.pt));
+                let (swallow, ask) = step(&BUTTON, m == WM_RBUTTONDOWN, || class_at(e.pt));
                 if ask {
                     let turn = TURN.fetch_add(1, SeqCst) + 1;
                     OUT.with_borrow(|o| o.as_ref().map(|o| o.send(Job::Press(turn, e.pt))));
@@ -134,15 +171,27 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         CallNextHookEx(None, code, w, l)
     }
 }
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
-fn on_desktop(p: POINT) -> bool {
+/// Whether the desktop or the list of a folder window is there. Quick, as the mouse waits for it.
+fn class_at(p: POINT) -> bool {
     unsafe {
         let h = WindowFromPoint(p);
-        matches!(class(h).as_str(), "SysListView32" | "SHELLDLL_DefView" | "WorkerW" | "Progman") && matches!(class(GetAncestor(h, GA_ROOT)).as_str(), "WorkerW" | "Progman")
+        match class(h).as_str() {
+            "SysListView32" | "SHELLDLL_DefView" | "WorkerW" | "Progman" => ON_DESKTOP.load(SeqCst) && matches!(class(GetAncestor(h, GA_ROOT)).as_str(), "WorkerW" | "Progman"),
+            "DirectUIHWND" => IN_FOLDERS.load(SeqCst) && folder_view(h).is_some(),
+            _ => false,
+        }
+    }
+}
+/// The view a list belongs to, if that is in a folder window and not in a dialog to open a file.
+pub(crate) fn folder_view(list: HWND) -> Option<HWND> {
+    unsafe {
+        let v = GetParent(list).ok()?;
+        (class(v) == "SHELLDLL_DefView" && class(GetAncestor(v, GA_ROOT)) == "CabinetWClass").then_some(v)
     }
 }
 
@@ -157,28 +206,44 @@ pub fn start(post: Post<Event>) {
         sta("desktop", move || {
             let office = office();
             let terminal = std::env::var("LOCALAPPDATA").is_ok_and(|d| Path::new(&d).join(r"Microsoft\WindowsApps\wt.exe").symlink_metadata().is_ok());
-            let mut at = POINT::default();
+            let mut at = (POINT::default(), None, vec![]);
             for j in rx {
                 match j {
                     Job::Press(turn, p) => {
                         if TURN.load(SeqCst) != turn {
                             continue;
                         }
-                        let answer = if on_icon(p) { FREE } else { OURS };
+                        let folder = unsafe { folder_view(WindowFromPoint(p)) };
+                        // A folder that is no real one, such as "This PC", has a menu only Windows knows.
+                        let stands = match under(p, folder.is_some()) {
+                            Under::Unknown => None,
+                            Under::Nothing if folder.is_some() => state(folder).ok(),
+                            Under::Nothing => Some(state(None).unwrap_or_default()),
+                            // With the right button things can be dragged, too: that is for Windows to do.
+                            Under::Item(a, n) => match pick(folder, &a, &n) {
+                                Ok(k) if let_go(p) => Some(State { picked: Some(k), ..state(folder).unwrap_or_default() }),
+                                _ => None,
+                            },
+                        };
+                        let answer = if stands.is_some() { OURS } else { FREE };
                         if answer == FREE {
                             click(true);
                         }
                         if BUTTON.compare_exchange(ASKED, answer, SeqCst, SeqCst).is_err() && BUTTON.compare_exchange(ASKED_UP, FREE, SeqCst, SeqCst).is_ok() && answer == FREE {
                             click(false);
                         }
-                        if answer == OURS {
-                            at = p;
-                            let state = State { office: office.clone(), terminal, ..state().unwrap_or_default() };
+                        if let Some(s) = stands {
+                            at = (p, folder, s.picked.as_ref().map(|k| k.paths.clone()).unwrap_or_default());
+                            let git = match &s.picked {
+                                Some(k) => k.dir && Path::new(&k.paths[0]).join(".git").exists(),
+                                None => s.folder.as_ref().is_some_and(|f| f.join(".git").exists()),
+                            };
+                            let state = State { office: office.clone(), terminal, git, orca: orca(), t3: crate::agents::root().map(|r| r.join(r"bin\t3.cmd")).filter(|p| p.is_file()), ..s };
                             post(Event { at: (p.x, p.y), state });
                         }
                     }
                     Job::Do(c) => {
-                        if let Err(e) = perform(&c, at) {
+                        if let Err(e) = perform(&c, &at) {
                             eprintln!("desktop: {c:?}: {e}");
                         }
                     }
@@ -226,7 +291,7 @@ pub fn send(c: Cmd) {
     }
 }
 
-fn sta(name: &str, f: impl FnOnce() + Send + 'static) {
+pub(crate) fn sta(name: &str, f: impl FnOnce() + Send + 'static) {
     let made = std::thread::Builder::new().name(name.into()).spawn(move || unsafe {
         if OleInitialize(None).is_ok() {
             f();
@@ -253,21 +318,105 @@ fn click(down: bool) {
         SendInput(&[i], size_of::<INPUT>() as i32);
     }
 }
-/// When in doubt it is one: then Windows does what it always did.
-fn on_icon(p: POINT) -> bool {
+/// What lies at a point.
+enum Under {
+    Nothing,
+    /// A file or folder, as the object that knows it and its number there.
+    Item(IAccessible, VARIANT),
+    /// When in doubt Windows does what it always did.
+    Unknown,
+}
+fn under(p: POINT, folder: bool) -> Under {
+    // The roles of a list and of what is in it.
+    const LIST: i32 = 0x21;
+    const ITEM: i32 = 0x22;
     unsafe {
         let (mut a, mut child) = (None, VARIANT::default());
         if AccessibleObjectFromPoint(p, &mut a, &mut child).is_err() {
-            return true;
+            return Under::Unknown;
         }
-        i32::try_from(&child).map_or(true, |n| n > 0)
+        let Some(mut a) = a else { return Under::Unknown };
+        if !folder {
+            return match i32::try_from(&child) {
+                Ok(n) if n > 0 => Under::Item(a, child),
+                Ok(_) => Under::Nothing,
+                Err(_) => Under::Unknown,
+            };
+        }
+        // There every item is an object of its own, with its name and dates inside. So are the headings.
+        for up in 0..4 {
+            match a.get_accRole(&child).ok().and_then(|r| i32::try_from(&r).ok()) {
+                Some(LIST) if up == 0 => return Under::Nothing,
+                Some(ITEM) => return Under::Item(a, child),
+                Some(_) => {}
+                None => return Under::Unknown,
+            }
+            if i32::try_from(&child).is_ok_and(|n| n != 0) {
+                child = VARIANT::from(0i32);
+                continue;
+            }
+            let Some(above) = a.accParent().ok().and_then(|d| d.cast().ok()) else { return Under::Unknown };
+            a = above;
+        }
+        Under::Unknown
+    }
+}
+/// Pick what was clicked, as Windows does: alone, unless it is one of several that are picked already.
+fn pick(folder: Option<HWND>, a: &IAccessible, n: &VARIANT) -> Result<Picked> {
+    const SELECTED: i32 = 2;
+    unsafe {
+        let (_, f, _) = view(folder)?;
+        if i32::try_from(&a.get_accState(n)?)? & SELECTED == 0 {
+            if folder.is_some() {
+                // Takes the focus and the selection.
+                a.accSelect(1 | 2, n)?;
+            } else {
+                f.SelectItem(i32::try_from(n)? - 1, (SVSI_SELECT.0 | SVSI_FOCUSED.0 | SVSI_DESELECTOTHERS.0) as u32)?;
+            }
+        }
+        let paths = picked(&f)?;
+        let one = if let [p] = &paths[..] { Some(p) } else { None };
+        Ok(Picked { dir: one.is_some_and(|p| Path::new(p).is_dir()), pin: one.and_then(|p| crate::apps::as_pin(p)), paths })
+    }
+}
+/// The paths of what is picked; an error if there is nothing, or something without one.
+pub(crate) fn picked(f: &IFolderView2) -> Result<Vec<String>> {
+    unsafe {
+        let all = f.GetSelection(false)?;
+        let v = (0..all.GetCount()?).map(|i| all.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH).map(crate::util::take)).collect::<Result<Vec<_>>>()?;
+        if v.is_empty() { Err(E_FAIL.into()) } else { Ok(v) }
+    }
+}
+/// Wait for the button to come up. `false` if the mouse is moved first.
+fn let_go(from: POINT) -> bool {
+    unsafe {
+        let (dx, dy) = (GetSystemMetrics(SM_CXDRAG).max(4), GetSystemMetrics(SM_CYDRAG).max(4));
+        while BUTTON.load(SeqCst) == ASKED {
+            let mut p = from;
+            let _ = GetCursorPos(&mut p);
+            if (p.x - from.x).abs() > dx || (p.y - from.y).abs() > dy {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        BUTTON.load(SeqCst) == ASKED_UP
     }
 }
 
-/// The desktop as the folder it is, and its window.
-fn view() -> Result<(IShellView, IFolderView2, HWND)> {
+/// The desktop as the folder it is, and its window; or the folder with that window.
+pub(crate) fn view(folder: Option<HWND>) -> Result<(IShellView, IFolderView2, HWND)> {
     unsafe {
         let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        if let Some(want) = folder {
+            // Every tab is in the list, with the window it shares with the others.
+            let one = |i: i32| -> Result<(IShellView, IFolderView2, HWND)> {
+                let b: IShellBrowser = all.Item(&VARIANT::from(i))?.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+                let v = b.QueryActiveShellView()?;
+                let h = v.GetWindow()?;
+                Ok((v.clone(), v.cast()?, h))
+            };
+            return (0..all.Count()?).filter_map(|i| one(i).ok()).find(|v| v.2 == want).ok_or_else(|| Error::new(E_FAIL, "the folder is gone"));
+        }
         let (at, root, mut h) = (VARIANT::from(0i32), VARIANT::default(), 0);
         let d = all.FindWindowSW(&at, &root, SWC_DESKTOP, &mut h, SWFO_NEEDDISPATCH)?;
         let b: IShellBrowser = d.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
@@ -277,7 +426,7 @@ fn view() -> Result<(IShellView, IFolderView2, HWND)> {
     }
 }
 fn list(view: HWND) -> HWND {
-    unsafe { FindWindowExW(Some(view), None, w!("SysListView32"), None).unwrap_or_default() }
+    unsafe { [w!("SysListView32"), w!("DirectUIHWND")].into_iter().find_map(|c| FindWindowExW(Some(view), None, c, None).ok()).unwrap_or_default() }
 }
 const SORTS: [(Sort, PROPERTYKEY, SORTDIRECTION); 4] = [
     (Sort::Name, PKEY_ItemNameDisplay, SORT_ASCENDING),
@@ -290,14 +439,32 @@ fn sorted(f: &IFolderView2) -> Option<(Sort, SORTDIRECTION)> {
     unsafe { f.GetSortColumns(&mut c) }.ok()?;
     SORTS.iter().find(|s| s.1 == c[0].propkey).map(|s| (s.0, c[0].direction))
 }
-fn state() -> Result<State> {
+/// Where a folder window is; an error if that is no folder on a disk.
+fn path_of(f: &IFolderView2) -> Result<PathBuf> {
     unsafe {
-        let (_, f, h) = view()?;
+        let id = f.GetFolder::<IPersistFolder2>()?.GetCurFolder()?;
+        let p = SHCreateItemFromIDList::<IShellItem>(id).and_then(|i| i.GetDisplayName(SIGDN_FILESYSPATH)).map(crate::util::take);
+        CoTaskMemFree(Some(id as _));
+        // An archive has a path as well.
+        p.map(PathBuf::from).and_then(|p| if p.is_dir() { Ok(p) } else { Err(E_FAIL.into()) })
+    }
+}
+fn state(folder: Option<HWND>) -> Result<State> {
+    unsafe {
+        let (_, f, h) = view(folder)?;
+        let path = folder.map(|_| path_of(&f)).transpose()?;
         let (mut mode, mut icons) = Default::default();
         f.GetViewModeAndIconSize(&mut mode, &mut icons)?;
         let flags = f.GetCurrentFolderFlags()? as i32;
         let arrange = flags & FWF_AUTOARRANGE.0 != 0;
         Ok(State {
+            folder: path,
+            look: match mode {
+                m if m == FVM_ICON || m == FVM_SMALLICON => Look::Icons,
+                m if m == FVM_LIST => Look::List,
+                m if m == FVM_DETAILS => Look::Details,
+                _ => Look::Other,
+            },
             icons,
             arrange,
             grid: flags & FWF_SNAPTOGRID.0 != 0,
@@ -307,6 +474,17 @@ fn state() -> Result<State> {
             ..Default::default()
         })
     }
+}
+
+/// Orca, where it says it opens its links.
+fn orca() -> Option<PathBuf> {
+    let line = reg_text(HKEY_CLASSES_ROOT, r"orca\shell\open\command", "")?;
+    let exe = PathBuf::from(line.trim_start().strip_prefix('"')?.split('"').next()?);
+    orca_cli(&exe).is_file().then_some(exe)
+}
+/// What takes its orders.
+pub fn orca_cli(exe: &Path) -> PathBuf {
+    exe.with_file_name(r"resources\bin\orca.exe")
 }
 
 /// The documents Office has brought a beginning for.
@@ -339,15 +517,35 @@ fn io(e: std::io::Error) -> Error {
     Error::new(E_FAIL, e.to_string())
 }
 
-fn perform(c: &Cmd, at: POINT) -> Result<()> {
+/// Make it as Explorer does, which asks for the rights where they are missing.
+unsafe fn make(n: &New, to: &Path) -> Result<()> {
     unsafe {
-        let (v, f, h) = view()?;
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        op.SetOperationFlags(FOF_ALLOWUNDO)?;
+        let item = |p: &Path| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(p.as_os_str()), None::<&IBindCtx>);
+        let (folder, name) = (item(to.parent().unwrap_or(to))?, HSTRING::from(to.file_name().unwrap_or_default()));
+        match n {
+            New::File(_, Some(from)) => op.CopyItem(&item(from)?, &folder, &name, None)?,
+            New::File(_, None) => op.NewItem(&folder, FILE_ATTRIBUTE_NORMAL.0, &name, None, None)?,
+            _ => op.NewItem(&folder, FILE_ATTRIBUTE_DIRECTORY.0, &name, None, None)?,
+        }
+        op.PerformOperations()
+    }
+}
+
+/// Where the click was, in which folder window, and on what.
+fn perform(c: &Cmd, (at, folder, on): &(POINT, Option<HWND>, Vec<String>)) -> Result<()> {
+    unsafe {
+        let (at, folder) = (*at, *folder);
+        let (v, f, h) = view(folder)?;
+        let dir = || if folder.is_some() { path_of(&f) } else { dir() };
         let flip = |flag: FOLDERFLAGS| {
             let on = f.GetCurrentFolderFlags()? & flag.0 as u32;
             f.SetCurrentFolderFlags(flag.0 as u32, on ^ flag.0 as u32)
         };
         match c {
             Cmd::Icons(n) => f.SetViewModeAndIconSize(FVM_ICON, *n),
+            Cmd::Look(l) => f.SetCurrentViewMode(if *l == Look::Details { FVM_DETAILS } else { FVM_LIST }.0 as u32),
             Cmd::Arrange => flip(FWF_AUTOARRANGE),
             Cmd::Grid => flip(FWF_SNAPTOGRID),
             Cmd::Show => {
@@ -364,8 +562,9 @@ fn perform(c: &Cmd, at: POINT) -> Result<()> {
             Cmd::Refresh => v.Refresh(),
             Cmd::Paste => {
                 // Copying may take long, and the next click must not wait for it.
-                sta("paste", || {
-                    if let Err(e) = paste() {
+                let to = dir()?;
+                sta("paste", move || {
+                    if let Err(e) = paste(to) {
                         eprintln!("paste: {e}");
                     }
                 });
@@ -379,16 +578,33 @@ fn perform(c: &Cmd, at: POINT) -> Result<()> {
             }
             Cmd::New(n, name) => {
                 let to = unused(&dir()?, name, if let New::File(ext, _) = n { ext } else { "" });
-                match n {
+                let made = match n {
                     New::File(_, Some(from)) => std::fs::copy(from, &to).map(|_| ()),
                     New::File(_, None) => std::fs::write(&to, []),
                     _ => std::fs::create_dir(&to),
+                };
+                match made {
+                    Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => make(n, &to)?,
+                    r => r.map_err(io)?,
                 }
-                .map_err(io)?;
-                name_it(&f, h, &to, at, matches!(n, New::Folder))
+                name_it(&f, h, &to, folder.is_none().then_some(at), matches!(n, New::Folder))
+            }
+            // Something else may have been picked since, and that must not be deleted.
+            Cmd::Verb(_) | Cmd::Rename if picked(&f)? != *on => Err(Error::new(E_FAIL, "something else is picked now")),
+            Cmd::Verb(name) => {
+                // Explorer does it, so its windows have to be allowed to come up in front.
+                forward(h);
+                let name = std::ffi::CString::new(*name).unwrap_or_default();
+                f.InvokeVerbOnSelection(if name.is_empty() { PCSTR::null() } else { PCSTR(name.as_ptr() as _) })
+            }
+            Cmd::Rename => {
+                forward(h);
+                f.SelectItem(f.GetFocusedItem()?, (SVSI_EDIT.0 | SVSI_SELECT.0 | SVSI_FOCUSED.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0) as u32)
             }
             Cmd::Windows => {
-                let _ = f.SelectItem(-1, SVSI_DESELECTOTHERS.0 as u32);
+                if on.is_empty() {
+                    let _ = f.SelectItem(-1, SVSI_DESELECTOTHERS.0 as u32);
+                }
                 forward(h);
                 let l = list(h);
                 let to = if IsWindowVisible(l).as_bool() { l } else { h };
@@ -403,8 +619,8 @@ fn forward(view: HWND) {
         let _ = SetForegroundWindow(GetAncestor(view, GA_ROOT));
     }
 }
-/// Put what has just been made where the pointer was, and let the user write its name.
-fn name_it(f: &IFolderView2, h: HWND, path: &Path, at: POINT, folder: bool) -> Result<()> {
+/// Put what has just been made where the pointer was, if it can lie anywhere, and let the user write its name.
+fn name_it(f: &IFolderView2, h: HWND, path: &Path, at: Option<POINT>, folder: bool) -> Result<()> {
     unsafe {
         let text = HSTRING::from(path.as_os_str());
         SHChangeNotify(if folder { SHCNE_MKDIR } else { SHCNE_CREATE }, SHCNF_PATHW | SHCNF_FLUSH, Some(text.as_ptr() as _), None);
@@ -412,15 +628,17 @@ fn name_it(f: &IFolderView2, h: HWND, path: &Path, at: POINT, folder: bool) -> R
         SHParseDisplayName(&text, None::<&IBindCtx>, &mut id, 0, None)?;
         let child = ILFindLastID(id) as *const ITEMIDLIST;
         let l = list(h);
-        let mut p = at;
-        let _ = ScreenToClient(l, &mut p);
+        let place = at.map(|mut p| {
+            let _ = ScreenToClient(l, &mut p);
+            p
+        });
         forward(h);
-        let flags = SVSI_EDIT.0 | SVSI_SELECT.0 | SVSI_FOCUSED.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | SVSI_POSITIONITEM.0;
+        let flags = SVSI_EDIT.0 | SVSI_SELECT.0 | SVSI_FOCUSED.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | if place.is_some() { SVSI_POSITIONITEM.0 } else { 0 };
         let mut done = Ok(());
         // The desktop hears of it a moment later.
         for _ in 0..20 {
             std::thread::sleep(std::time::Duration::from_millis(50));
-            done = f.SelectAndPositionItems(1, &child, Some(&p), flags as u32);
+            done = f.SelectAndPositionItems(1, &child, place.as_ref().map(|p| p as *const _), flags as u32);
             if done.is_ok() {
                 break;
             }
@@ -452,11 +670,10 @@ fn clipped() -> (bool, Option<PathBuf>) {
         (effect.is_some_and(|e| e & DROPEFFECT_MOVE.0 != 0 && e & DROPEFFECT_COPY.0 == 0), from)
     }
 }
-fn paste() -> Result<()> {
+fn paste(to: PathBuf) -> Result<()> {
     unsafe {
         let turn = GetClipboardSequenceNumber();
         let (cut, from) = clipped();
-        let to = dir()?;
         let here = from.is_some_and(|f| f == to);
         if cut && here {
             return Ok(());
@@ -517,11 +734,113 @@ mod tests {
         unsafe { OleInitialize(None).unwrap() };
         for _ in 0..3 {
             let t = std::time::Instant::now();
-            println!("{:?} in {:?}", state(), t.elapsed());
+            println!("{:?} in {:?}", state(None), t.elapsed());
             let t = std::time::Instant::now();
-            println!("icon {} in {:?}", on_icon(POINT { x: -900, y: 300 }), t.elapsed());
+            println!("icon {} in {:?}", matches!(under(POINT { x: -900, y: 300 }, false), Under::Item(..)), t.elapsed());
         }
         println!("{:?}", office());
+    }
+    /// `cargo test -- --ignored --nocapture an_icon_of_the_desktop`: picks the last one, whatever windows lie over it.
+    #[test]
+    #[ignore]
+    fn an_icon_of_the_desktop() {
+        use windows::Win32::UI::Accessibility::AccessibleObjectFromWindow;
+        unsafe {
+            OleInitialize(None).unwrap();
+            let (_, f, h) = view(None).unwrap();
+            let mut a: *mut std::ffi::c_void = std::ptr::null_mut();
+            AccessibleObjectFromWindow(list(h), OBJID_CLIENT.0 as u32, &IAccessible::IID, &mut a).unwrap();
+            let a = IAccessible::from_raw(a);
+            let (n, mut right) = (f.ItemCount(SVGIO_ALLVIEW).unwrap(), 0);
+            for n in 1..=n {
+                let n = VARIANT::from(n);
+                let t = std::time::Instant::now();
+                let name = a.get_accName(&n).unwrap().to_string();
+                let on = pick(None, &a, &n);
+                let took = t.elapsed();
+                // The recycle bin and its like have no path.
+                let Ok(on) = on else { continue };
+                let i: IShellItem = f.GetSelection(false).unwrap().GetItemAt(0).unwrap();
+                let shown = i.GetDisplayName(SIGDN_NORMALDISPLAY).map(crate::util::take).unwrap();
+                assert_eq!((on.paths.len(), shown), (1, name));
+                assert!(took.as_millis() < 500, "{took:?}");
+                right += 1;
+            }
+            println!("{right} of {n} are files");
+            let _ = f.SelectItem(-1, SVSI_DESELECTOTHERS.0 as u32);
+        }
+    }
+    /// `cargo test -- --ignored --nocapture a_folder_window`: opens one for some seconds, and makes things in it.
+    #[test]
+    #[ignore]
+    fn a_folder_window() {
+        unsafe {
+            let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+            OleInitialize(None).unwrap();
+            let d = std::env::temp_dir().join(format!("vitral-window-{}", std::process::id()));
+            std::fs::create_dir_all(d.join("inside")).unwrap();
+            // Folders may open with another program, so Explorer is asked for by name.
+            const EXPLORER: GUID = GUID::from_u128(0xC08AFD90_F2A1_11D1_8455_00A0C91F3880);
+            let w: IWebBrowser2 = CoCreateInstance(&EXPLORER, None, CLSCTX_LOCAL_SERVER).unwrap();
+            let no = Some(&VARIANT::default() as *const VARIANT);
+            w.Navigate2(&VARIANT::from(d.display().to_string().as_str()), no, no, no, no).unwrap();
+            w.SetVisible(VARIANT_TRUE).unwrap();
+            let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).unwrap();
+            let find = || {
+                (0..all.Count().ok()?).find_map(|i| {
+                    let b: IShellBrowser = all.Item(&VARIANT::from(i)).ok()?.cast::<IServiceProvider>().ok()?.QueryService(&SID_STopLevelBrowser).ok()?;
+                    let v = b.QueryActiveShellView().ok()?;
+                    (path_of(&v.cast().ok()?).ok()?.file_name() == d.file_name()).then(|| v.GetWindow().ok())?
+                })
+            };
+            let h = (0..40).find_map(|_| {
+                wait(200);
+                find()
+            });
+            let h = h.expect("a folder window");
+            wait(1200);
+            // In front of whatever is open, or the points below would be in that.
+            forward(h);
+            wait(300);
+            let mut r = RECT::default();
+            GetWindowRect(list(h), &mut r).unwrap();
+            println!("list {:?} {r:?}, its view found: {}", class(list(h)), folder_view(list(h)) == Some(h));
+            let row = r.top + 45;
+            for (what, p) in [("empty", POINT { x: r.right - 60, y: r.bottom - 60 }), ("item", POINT { x: r.left + 90, y: row })] {
+                let t = std::time::Instant::now();
+                let ours = class_at(p);
+                let quick = t.elapsed();
+                let (mut a, mut child, w) = (None, VARIANT::default(), WindowFromPoint(p));
+                let _ = AccessibleObjectFromPoint(p, &mut a, &mut child);
+                println!("  {p:?} is {} in {}, role {:?}", class(w), class(GetAncestor(w, GA_ROOT)), a.and_then(|a| a.get_accRole(&child).ok()).and_then(|r| i32::try_from(&r).ok()));
+                println!("{what}: ours {ours} in {quick:?}, on something {} in {:?}", !matches!(under(p, true), Under::Nothing), t.elapsed());
+            }
+            let t = std::time::Instant::now();
+            println!("{:?} in {:?}", state(Some(h)), t.elapsed());
+            let Under::Item(a, n) = under(POINT { x: r.left + 90, y: row }, true) else { panic!("no item") };
+            let on = pick(Some(h), &a, &n).unwrap();
+            println!("{on:?}");
+            assert!(on.dir && on.paths == [d.join("inside").display().to_string()]);
+            let to = (POINT { x: r.left + 90, y: row }, Some(h), on.paths);
+            assert!(perform(&Cmd::Verb("delete"), &(to.0, to.1, vec!["C:\\else".into()])).is_err());
+            println!("shortcut {:?}", perform(&Cmd::Verb("link"), &to));
+            wait(700);
+            println!("now there: {:?}", std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+            let at = (POINT { x: r.right - 60, y: r.bottom - 60 }, Some(h), vec![]);
+            for c in [Cmd::New(New::Folder, "One".into()), Cmd::New(New::File("txt", None), "Two".into()), Cmd::Look(Look::Details), Cmd::Sort(Sort::Date), Cmd::Refresh] {
+                println!("{c:?}: {:?}", perform(&c, &at));
+                wait(300);
+            }
+            println!("{:?}", state(Some(h)).map(|s| (s.look, s.sort)));
+            println!("{:?}", perform(&Cmd::Windows, &at));
+            wait(1500);
+            println!("menu of Windows: {:?}", ["#32768", "Microsoft.UI.Content.PopupWindowSiteBridge"].map(|c| FindWindowW(&HSTRING::from(c), None).is_ok_and(|m| IsWindowVisible(m).as_bool())));
+            let made = (d.join("One").is_dir(), d.join("Two.txt").is_file());
+            let _ = PostMessageW(Some(GetAncestor(h, GA_ROOT)), WM_CLOSE, WPARAM(0), LPARAM(0));
+            wait(800);
+            let _ = std::fs::remove_dir_all(&d);
+            assert_eq!(made, (true, true));
+        }
     }
     /// `cargo test -- --ignored windows_own_menu`: it comes up at that point of the screen, and leaves again.
     #[test]
@@ -529,7 +848,7 @@ mod tests {
     fn windows_own_menu() {
         unsafe {
             OleInitialize(None).unwrap();
-            perform(&Cmd::Windows, POINT { x: -900, y: 300 }).unwrap();
+            perform(&Cmd::Windows, &(POINT { x: -900, y: 300 }, None, vec![])).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(1500));
         }
     }

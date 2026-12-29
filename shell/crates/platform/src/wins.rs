@@ -506,6 +506,7 @@ pub fn watch(post: Post<Change>) {
                 if !matches!(class(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
                     return;
                 }
+                crate::tray::raise();
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
                 let now = Instant::now();
                 if SHOWN.get().is_some_and(|t| now - t < MOVES) {

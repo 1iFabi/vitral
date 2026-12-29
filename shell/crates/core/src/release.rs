@@ -5,8 +5,11 @@ use std::fmt;
 
 /// Where releases come from.
 pub const REPO: &str = "1iFabi/vitral";
-/// The file of a release that is the program.
-const FILE: &str = "vitral-shell.exe";
+/// The file of a release that is the program: `vitral-shell-2.2.0.exe`. Up to 2.1.2 it had no number, and those
+/// versions look for exactly that name.
+fn is_program(name: &str, v: Version) -> bool {
+    name == format!("vitral-shell-{v}.exe") || name == "vitral-shell.exe"
+}
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
@@ -57,10 +60,11 @@ pub fn read(json: &str) -> Option<Release> {
     if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
         return None;
     }
-    let file = v.get("assets")?.as_array()?.iter().find(|a| text(a, "name") == FILE)?;
+    let version = Version::parse(&text(&v, "tag_name"))?;
+    let file = v.get("assets")?.as_array()?.iter().find(|a| is_program(&text(a, "name"), version))?;
     let digest = text(file, "digest").to_lowercase();
     let r = Release {
-        version: Version::parse(&text(&v, "tag_name"))?,
+        version,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
         api: text(file, "url"),
@@ -124,7 +128,11 @@ pub struct Memory {
     pub told: String,
     /// One that did not start and was taken back.
     pub failed: String,
+    /// What is new has not been looked at yet, nor skipped.
+    pub owed: bool,
 }
+/// The version the pages about what is new tell of. Whoever comes from an older one sees them once.
+const TOLD_OF: Version = Version(2, 2, 0);
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
     Updated,
@@ -134,6 +142,7 @@ impl Memory {
     /// Called once at every start: is there something to say about the version now running?
     pub fn begin(&mut self, own: Version) -> Option<News> {
         let was = Version::parse(&std::mem::replace(&mut self.ran, own.to_string()));
+        self.owed = own >= TOLD_OF && (self.owed || was.is_some_and(|w| w < TOLD_OF));
         match std::mem::take(&mut self.failed) {
             f if !f.is_empty() => Some(News::Failed(f)),
             _ => was.filter(|w| *w < own).map(|_| News::Updated),
@@ -183,6 +192,12 @@ mod tests {
         assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
         assert!(r.sum.starts_with("ba7816bf"));
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
+    }
+    #[test]
+    fn the_file_has_the_number_of_the_release() {
+        let named = |n: &str| answer(|v| v["assets"][0]["name"] = n.into()).is_some();
+        assert!(named("vitral-shell-0.3.0.exe") && named("vitral-shell.exe"));
+        assert!(!named("vitral-shell-0.2.0.exe") && !named("vitral-shell-0.3.0.zip"));
     }
     /// Whatever cannot be checked, or comes from somewhere else, is not offered.
     #[test]

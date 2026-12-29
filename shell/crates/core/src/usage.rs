@@ -35,11 +35,10 @@ pub enum Turn {
     NearlyOut,
     Fresh,
 }
-const NEARLY: f32 = 90.0;
 
-/// What happened between two readings of the same limit, in per cent.
-pub fn turn(was: f32, is: f32) -> Option<Turn> {
-    match (was >= NEARLY, is >= NEARLY) {
+/// What happened between two readings of the same limit, in per cent; from `nearly` on it is nearly used up.
+pub fn turn(was: f32, is: f32, nearly: f32) -> Option<Turn> {
+    match (was >= nearly, is >= nearly) {
         (false, true) => Some(Turn::NearlyOut),
         (true, false) if is < was / 2.0 => Some(Turn::Fresh),
         _ => None,
@@ -386,6 +385,6 @@ mod tests {
     }
     #[test]
     fn says_it_once() {
-        assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+        assert_eq!([turn(89.0, 91.0, 90.0), turn(91.0, 95.0, 90.0), turn(95.0, 89.0, 90.0), turn(95.0, 0.0, 90.0), turn(0.0, 10.0, 90.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
     }
 }

@@ -3,6 +3,7 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -97,12 +98,10 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
         Ok(Pixels { w, h, bgra })
     }
 }
-/// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
-pub fn load(path: &str, max: u32) -> Result<Pixels> {
+/// The biggest picture in a file; icon files hold several sizes.
+fn biggest(f: &IWICImagingFactory, path: &str) -> Result<IWICBitmapFrameDecode> {
     unsafe {
-        let f = wic()?;
         let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
-        // Icon files hold several sizes; take the biggest.
         let mut best: Option<(u32, IWICBitmapFrameDecode)> = None;
         for i in 0..d.GetFrameCount()?.min(16) {
             let fr = d.GetFrame(i)?;
@@ -112,9 +111,54 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
                 best = Some((w, fr));
             }
         }
-        let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, max)
+        best.map(|b| b.1).ok_or(E_FAIL.into())
     }
+}
+/// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
+pub fn load(path: &str, max: u32) -> Result<Pixels> {
+    let f = wic()?;
+    copy_out(&f, &biggest(&f, path)?.cast()?, max)
+}
+/// The same the way up it was taken, and the size it has in the file.
+pub fn photo(path: &str, max: u32) -> Result<(Pixels, (u32, u32))> {
+    unsafe {
+        let f = wic()?;
+        let fr = biggest(&f, path)?;
+        let way = || -> Result<u16> {
+            let mut v = PROPVARIANT::default();
+            fr.GetMetadataQueryReader()?.GetMetadataByName(w!("System.Photo.Orientation"), &mut v)?;
+            u16::try_from(&v)
+        };
+        let way = way().unwrap_or(1);
+        let (mut w, mut h) = (0, 0);
+        fr.GetSize(&mut w, &mut h)?;
+        let p = turn(copy_out(&f, &fr.cast()?, max)?, way);
+        Ok((p, if way > 4 { (h, w) } else { (w, h) }))
+    }
+}
+/// Cameras do not turn the picture, they note how it was held: 1 to 8, as in EXIF.
+fn turn(p: Pixels, way: u16) -> Pixels {
+    if !(2..=8).contains(&way) {
+        return p;
+    }
+    let (w, h) = if way > 4 { (p.h, p.w) } else { (p.w, p.h) };
+    let mut bgra = Vec::with_capacity(p.bgra.len());
+    for y in 0..h {
+        for x in 0..w {
+            let (sx, sy) = match way {
+                2 => (p.w - 1 - x, y),
+                3 => (p.w - 1 - x, p.h - 1 - y),
+                4 => (x, p.h - 1 - y),
+                5 => (y, x),
+                6 => (y, p.h - 1 - x),
+                7 => (p.w - 1 - y, p.h - 1 - x),
+                _ => (p.w - 1 - y, x),
+            };
+            let i = ((sy * p.w + sx) * 4) as usize;
+            bgra.extend_from_slice(&p.bgra[i..i + 4]);
+        }
+    }
+    Pixels { w, h, bgra }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
     unsafe {
@@ -123,6 +167,15 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
         s.InitializeFromMemory(bytes)?;
         let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
         copy_out(&f, &d.GetFrame(0)?.cast()?, max)
+    }
+}
+/// The same as large as this, whatever its proportions were.
+pub fn scaled(p: &Pixels, w: u32, h: u32) -> Result<Pixels> {
+    unsafe {
+        let f = wic()?;
+        let s = f.CreateBitmapScaler()?;
+        s.Initialize(&f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?, w.max(1), h.max(1), WICBitmapInterpolationModeFant)?;
+        copy_out(&f, &s.cast()?, 0)
     }
 }
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
@@ -167,7 +220,7 @@ pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
         (n != 0).then_some(Pixels { w: w as u32, h: h as u32, bgra })
     }
 }
-fn premultiply(p: &mut Pixels) {
+pub(crate) fn premultiply(p: &mut Pixels) {
     for q in p.bgra.as_chunks_mut::<4>().0 {
         let a = q[3] as u32;
         for c in &mut q[..3] {
@@ -244,6 +297,20 @@ mod tests {
         let t = trim(p);
         assert_eq!((t.w, t.h), (16, 16));
         assert_eq!(t.bgra.as_chunks::<4>().0.iter().filter(|q| q[3] == 255).count(), 8 * 16);
+    }
+    #[test]
+    fn photos_the_right_way_up() {
+        // Two wide, three tall, numbered in reading order.
+        let p = || Pixels { w: 2, h: 3, bgra: (1..=6u8).flat_map(|n| [n; 4]).collect() };
+        let seen = |way| {
+            let t = turn(p(), way);
+            (t.w, t.bgra.iter().step_by(4).copied().collect::<Vec<_>>())
+        };
+        assert_eq!(seen(1), (2, vec![1, 2, 3, 4, 5, 6]));
+        assert_eq!(seen(3), (2, vec![6, 5, 4, 3, 2, 1]));
+        // Held upright: a quarter turn to the right, and to the left.
+        assert_eq!(seen(6), (3, vec![5, 3, 1, 6, 4, 2]));
+        assert_eq!(seen(8), (3, vec![2, 4, 6, 1, 3, 5]));
     }
     #[test]
     fn blur_keeps_brightness() {

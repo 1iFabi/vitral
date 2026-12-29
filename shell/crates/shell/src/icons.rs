@@ -15,6 +15,11 @@ pub const BIG: &str = "big:";
 /// Pictures that came inside the program, for the first pages.
 pub const SHOW: &str = "show:";
 
+/// The wallpaper as it is now, for the settings. What follows only tells one from the next.
+pub const NOW: &str = "now:";
+/// The same, as it looks through glass.
+pub const SOFT: &str = "now:soft:";
+
 /// Pictures of what the installer offers, by name.
 const SHOWN: &[(&str, &[u8])] = &[
     ("ai", include_bytes!("../res/show/ai.jpg")),
@@ -29,6 +34,7 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("cpu", include_bytes!("../res/show/cpu.jpg")),
     ("dark", include_bytes!("../res/show/dark.jpg")),
     ("disk", include_bytes!("../res/show/disk.jpg")),
+    ("fan", include_bytes!("../res/show/fan.jpg")),
     ("files-en", include_bytes!("../res/show/files-en.jpg")),
     ("files-es", include_bytes!("../res/show/files-es.jpg")),
     ("files-none-en", include_bytes!("../res/show/files-none-en.jpg")),
@@ -40,12 +46,22 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("glass-wallpaper", include_bytes!("../res/show/glass-wallpaper.jpg")),
     ("home-en", include_bytes!("../res/show/home-en.jpg")),
     ("home-es", include_bytes!("../res/show/home-es.jpg")),
+    ("logo", include_bytes!("../res/show/logo.jpg")),
     ("light", include_bytes!("../res/show/light.jpg")),
     ("memory", include_bytes!("../res/show/memory.jpg")),
     ("menu-en", include_bytes!("../res/show/menu-en.jpg")),
     ("menu-es", include_bytes!("../res/show/menu-es.jpg")),
     ("messages", include_bytes!("../res/show/messages.jpg")),
     ("network", include_bytes!("../res/show/network.jpg")),
+    ("news-code-en", include_bytes!("../res/show/news-code-en.jpg")),
+    ("news-code-es", include_bytes!("../res/show/news-code-es.jpg")),
+    ("news-settings-en", include_bytes!("../res/show/news-settings-en.jpg")),
+    ("news-settings-es", include_bytes!("../res/show/news-settings-es.jpg")),
+    ("news-tools-en", include_bytes!("../res/show/news-tools-en.jpg")),
+    ("news-tools-es", include_bytes!("../res/show/news-tools-es.jpg")),
+    ("peek-en", include_bytes!("../res/show/peek-en.jpg")),
+    ("peek-es", include_bytes!("../res/show/peek-es.jpg")),
+    ("peek-none", include_bytes!("../res/show/peek-none.jpg")),
     ("preview", include_bytes!("../res/show/preview.jpg")),
     ("quick-en", include_bytes!("../res/show/quick-en.jpg")),
     ("quick-es", include_bytes!("../res/show/quick-es.jpg")),
@@ -55,9 +71,9 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("start-en", include_bytes!("../res/show/start-en.jpg")),
     ("start-es", include_bytes!("../res/show/start-es.jpg")),
     ("taskbar", include_bytes!("../res/show/taskbar.jpg")),
-    ("user", include_bytes!("../res/show/user.jpg")),
+    ("tasks-en", include_bytes!("../res/show/tasks-en.jpg")),
+    ("tasks-es", include_bytes!("../res/show/tasks-es.jpg")),
     ("volume", include_bytes!("../res/show/volume.jpg")),
-    ("wallpaper", include_bytes!("../res/show/wallpaper.jpg")),
     ("win-alttab-en", include_bytes!("../res/show/win-alttab-en.jpg")),
     ("win-alttab-es", include_bytes!("../res/show/win-alttab-es.jpg")),
     ("win-clips-en", include_bytes!("../res/show/win-clips-en.jpg")),
@@ -70,6 +86,8 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("win-start-es", include_bytes!("../res/show/win-start-es.jpg")),
     ("win-taskbar-en", include_bytes!("../res/show/win-taskbar-en.jpg")),
     ("win-taskbar-es", include_bytes!("../res/show/win-taskbar-es.jpg")),
+    ("win-tasks-en", include_bytes!("../res/show/win-tasks-en.jpg")),
+    ("win-tasks-es", include_bytes!("../res/show/win-tasks-es.jpg")),
     ("win-volume-en", include_bytes!("../res/show/win-volume-en.jpg")),
     ("win-volume-es", include_bytes!("../res/show/win-volume-es.jpg")),
 ];
@@ -82,6 +100,15 @@ pub fn comes_with(pic: &str) -> bool {
 pub fn load(key: &str) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix(SHOW) {
         return image::decode(SHOWN.iter().find(|s| s.0 == p)?.1, 1400).ok();
+    }
+    if key.starts_with(NOW) {
+        let p = smooth_platform::wallpaper::main_view(1120, 630).ok()?;
+        if !key.starts_with(SOFT) {
+            return Some(p);
+        }
+        let mut p = p.shrink(160, 90);
+        p.blur(4);
+        return Some(p);
     }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);

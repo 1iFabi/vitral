@@ -50,6 +50,14 @@ impl Carrier {
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
     }
+    /// Be in its place at once, unless it is away. The system can lose an animation while the screens
+    /// are off or change, one side of the size and not the other, and never says so.
+    pub fn settle(&self) -> Result<()> {
+        if self.gone.get().is_some() {
+            return Ok(());
+        }
+        self.enter(Away { x: 0.0, y: 0.0, scale: 1.0 }, None, Duration::ZERO, Duration::ZERO)
+    }
     /// Go there and disappear.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
@@ -191,6 +199,23 @@ pub fn fly(gfx: &Rc<Gfx>, b: &Bitmap, k: f32, from: Rect, to: Rect, radius: f32,
         a.SetDuration(span(time))?;
         v.StartAnimation(h!("Opacity"), &a)?;
     }
+    Ok(v)
+}
+
+/// A place with round corners where something else paints, such as a film.
+pub fn screen(gfx: &Gfx, r: Rect, radius: f32, what: &ICompositionSurface) -> Result<SpriteVisual> {
+    let c = &gfx.compositor;
+    let v = c.CreateSpriteVisual()?;
+    let size = Vector2 { X: r.w, Y: r.h };
+    v.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+    v.SetSize(size)?;
+    let geo = c.CreateRoundedRectangleGeometry()?;
+    geo.SetSize(size)?;
+    geo.SetCornerRadius(Vector2 { X: radius, Y: radius })?;
+    v.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+    let b = c.CreateSurfaceBrushWithSurface(what)?;
+    b.SetStretch(CompositionStretch::Uniform)?;
+    v.SetBrush(&b)?;
     Ok(v)
 }
 

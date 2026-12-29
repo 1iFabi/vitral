@@ -1,10 +1,10 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Sung, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Karaoke, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{Color, Palette};
@@ -221,6 +221,8 @@ pub enum Poke {
     Hop(f32),
     Dip,
 }
+/// How far out of focus a file is when it comes out of its icon.
+pub const HAZE: f32 = 22.0;
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
@@ -238,7 +240,9 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    film: Option<(Rect, SpriteVisual)>,
     marquee: Option<(Rect, String, Marquee)>,
+    sung: Option<(Rect, Sung, Karaoke)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -267,7 +271,9 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            film: None,
             marquee: None,
+            sung: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -297,8 +303,9 @@ impl Page {
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
-            glass.pin(&self.root, p.w, p.h)?;
-            glass.pin(&self.above, p.w, p.h)?;
+            for v in [&self.root, &self.above] {
+                if *w == What::Peek { glass.pin_along(v, p.w, p.h)? } else { glass.pin(v, p.w, p.h)? }
+            }
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
@@ -397,6 +404,24 @@ impl Page {
                 }
             }
         }
+        let film = self.out.film.zip(cx.st.peek.as_ref().and_then(|p| p.surface.as_ref()));
+        match film.map(|((r, q), s)| (px(r, k), q * k, s)) {
+            Some((r, q, s)) => {
+                if self.film.as_ref().is_none_or(|f| f.0 != r) {
+                    if let Some(f) = self.film.take() {
+                        self.drop_part(&f.1);
+                    }
+                    let v = play::screen(cx.gfx, r, q, s)?;
+                    kids.InsertAtTop(&v)?;
+                    self.film = Some((r, v));
+                }
+            }
+            None => {
+                if let Some(f) = self.film.take() {
+                    self.drop_part(&f.1);
+                }
+            }
+        }
         match self.out.marquee.clone() {
             Some((r, t, s)) => {
                 let r = px(r, k);
@@ -413,6 +438,35 @@ impl Page {
                 if let Some(m) = self.marquee.take() {
                     self.drop_part(&m.2.visual);
                 }
+            }
+        }
+        let sung = self.out.sung.clone().map(|s| (px(s.r, k), s));
+        let same = |a: &Sung, b: &Sung| a.line == b.line && a.words == b.words;
+        let goes_on = match (&self.sung, &sung) {
+            // The players tell the time a little differently every time.
+            (Some((at, a, _)), Some((r, b))) => at == r && same(a, b) && (a.color, a.style.color) == (b.color, b.style.color) && a.ends.max(b.ends) - a.ends.min(b.ends) < Duration::from_millis(350),
+            (None, None) => true,
+            _ => false,
+        };
+        if !goes_on {
+            let old = self.sung.take();
+            let next = !old.as_ref().zip(sung.as_ref()).is_some_and(|(a, b)| same(&a.1, &b.1));
+            if let Some((_, _, l)) = old {
+                if next {
+                    let out = cx.motion.content_out();
+                    fade(&l.visual, None, 0.0, out, Duration::ZERO)?;
+                    self.gone.push((self.root.clone(), l.visual.cast()?, Instant::now() + out));
+                } else {
+                    self.drop_part(&l.visual);
+                }
+            }
+            if let Some((r, s)) = sung {
+                let l = Karaoke::new(cx.gfx, r, k, &s.words, s.style, s.color, s.done, s.ends.saturating_duration_since(Instant::now()))?;
+                kids.InsertAtTop(&l.visual)?;
+                if next {
+                    fade(&l.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                }
+                self.sung = Some((r, s, l));
             }
         }
         match self.out.caret {
@@ -777,6 +831,10 @@ fn ground(cx: &Cx, w: &What) -> Palette {
     c
 }
 
+fn shaded(st: &State, w: &What) -> bool {
+    st.cfg.look.shadow || !matches!(w, What::Island(_))
+}
+
 pub struct Surface {
     pub what: What,
     key: views::Key,
@@ -797,6 +855,7 @@ impl Surface {
             glass.over()?;
         }
         glass.style(style, &ground(cx, what))?;
+        glass.shade(shaded(cx.st, what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -813,6 +872,9 @@ impl Surface {
         let other = self.what != *what;
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
             change = views::Change::Page;
+        }
+        if other {
+            self.glass.shade(shaded(cx.st, what))?;
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
@@ -836,15 +898,23 @@ impl Surface {
                 next.ring = Some(f);
             }
             next.paint(cx, &self.glass, what, r, false)?;
-            let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
+            let into = cx.motion.content_in();
+            // One file stays until the next covers it, or there would be a moment without any.
+            let (out, after) = if *what == What::Peek { (into.mul_f32(1.6), Duration::ZERO) } else { (cx.motion.content_out(), cx.motion.content_out() / 2) };
             if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
-                    fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
+                    fade(v, Some(0.0), 1.0, into, after)?;
+                    if *what == What::Peek {
+                        continue;
+                    }
                     // It opens up together with the glass.
                     v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
                     zoom(v, Some(0.95), 1.0, into * 3)?;
                 }
+            }
+            if *what == What::Peek && cx.st.cfg.peek.blur {
+                self.glass.haze(Some(HAZE * 0.6 * cx.scale), 0.0, cx.motion.content_in() * 2)?;
             }
             let was = std::mem::replace(&mut self.page, next);
             was.leave(out)?;
@@ -858,6 +928,7 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &ground(cx, &self.what))?;
+        self.glass.shade(shaded(cx.st, &self.what))?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

@@ -57,13 +57,36 @@ fn folder(var: &str, rest: &str) -> PathBuf {
 fn home() -> PathBuf {
     folder("LOCALAPPDATA", r"Programs\Vitral Shell")
 }
+fn menu(name: &str) -> PathBuf {
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs").join(format!("{name}.lnk"))
+}
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Vitral Shell.lnk")
+    menu(APP)
+}
+/// The tools that open by themselves, for whoever has only those: name in both languages, and the option.
+const TOOLS: [([&str; 2], &str); 2] = [(["Vitral Wallpapers", "Fondos Vitral"], crate::fan::FLAG), (["Vitral Task Manager", "Administrador de tareas Vitral"], winrust_tasks::FLAG)];
+/// Shortcuts for them, those that were chosen.
+fn tools(exe: &str, on: [bool; 2]) -> Done {
+    for ((names, how), on) in TOOLS.into_iter().zip(on) {
+        for n in names {
+            let _ = std::fs::remove_file(menu(n));
+        }
+        if on {
+            apps::write_link(&menu(names[smooth_core::i18n::spanish() as usize]), exe, how, tr("A tool of Vitral"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
-    call(Call::Quit);
+    let gone = call(Call::Quit).is_none_or(|pid| crate::guard::ended(pid, Duration::from_secs(6)));
+    // An open Task Manager is this same file, perhaps as administrator. Windows lets it be renamed, not overwritten.
+    if gone && winrust_tasks::is_open() {
+        let old = file.with_extension("old.exe");
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::rename(file, old);
+    }
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
@@ -119,6 +142,8 @@ pub fn install() -> Done {
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    let g = smooth_core::config::Config::load(&crate::app::file("config.toml")).general;
+    tools(&path, [g.only && g.fan, g.only && g.tasks])?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),
@@ -171,6 +196,7 @@ pub fn uninstall() -> Done {
     let _ = claude_undo();
     set_autostart(false)?;
     let _ = std::fs::remove_file(shortcut());
+    let _ = tools("", [false; 2]);
     if exe() == to {
         crate::update::clean();
     }

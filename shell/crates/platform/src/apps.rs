@@ -12,7 +12,7 @@ use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_NAME};
+use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_FILTER};
 use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
@@ -316,9 +316,10 @@ pub fn launch(id: &str, admin: bool) -> bool {
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }
 
+const TASKBAND: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
 /// What is pinned to the Windows taskbar, in its order.
 pub fn taskbar_pins() -> Vec<Shortcut> {
-    let blob = reg_bytes(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", "Favorites").unwrap_or_default();
+    let blob = reg_bytes(HKEY_CURRENT_USER, TASKBAND, "Favorites").unwrap_or_default();
     let mut out: Vec<Shortcut> = vec![];
     let mut at = 0;
     // Records of: one byte, a length, an item id list. 0xFF ends them.
@@ -349,9 +350,13 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
         at += n;
     }
     unsafe {
-        let i: IShellItem2 = SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?;
-        let target = prop(&i, &PKEY_Link_TargetParsingPath);
-        let mut id = prop(&i, &PKEY_AppUserModel_ID);
+        shortcut(&SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?)
+    }
+}
+fn shortcut(i: &IShellItem2) -> Option<Shortcut> {
+    unsafe {
+        let target = prop(i, &PKEY_Link_TargetParsingPath);
+        let mut id = prop(i, &PKEY_AppUserModel_ID);
         if id.is_empty() {
             id = target.clone();
         }
@@ -359,8 +364,23 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
         if id.is_empty() {
             id = file.clone();
         }
-        let plain = prop(&i, &PKEY_Link_Arguments).is_empty();
+        let plain = prop(i, &PKEY_Link_Arguments).is_empty();
         (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
+    }
+}
+
+/// A file, a folder or a shortcut, as something to pin.
+pub fn as_pin(path: &str) -> Option<Shortcut> {
+    shortcut(&unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }.ok()?)
+}
+/// What is being dragged, as things to pin: files, folders, and apps from the lists of Windows.
+/// None at all for a whole heap of files: nobody means to pin those, and asking about each takes time.
+pub fn dragged(d: &IDataObject) -> Vec<Shortcut> {
+    const MANY: u32 = 8;
+    unsafe {
+        let Ok(all) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(d) else { return vec![] };
+        let n = all.GetCount().unwrap_or(0);
+        (0..if n > MANY { 0 } else { n }).filter_map(|i| shortcut(&all.GetItemAt(i).ok()?.cast().ok()?)).collect()
     }
 }
 
@@ -467,14 +487,14 @@ pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
 
 enum Source {
     Dir(HANDLE),
-    Reg(HKEY, HANDLE),
+    Reg(HKEY, HANDLE, REG_NOTIFY_FILTER),
 }
 impl Source {
     fn dir(path: &Path, subtree: bool) -> Option<Source> {
         let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
         (!h.is_invalid()).then_some(Source::Dir(h))
     }
-    fn reg(root: HKEY, path: &str) -> Option<Source> {
+    fn reg(root: HKEY, path: &str, what: REG_NOTIFY_FILTER) -> Option<Source> {
         unsafe {
             let mut key = HKEY::default();
             RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_NOTIFY | KEY_READ, &mut key).ok().ok()?;
@@ -482,20 +502,20 @@ impl Source {
                 let _ = RegCloseKey(key);
                 return None;
             };
-            let s = Source::Reg(key, event);
+            let s = Source::Reg(key, event, what);
             s.arm().then_some(s)
         }
     }
     fn handle(&self) -> HANDLE {
         match *self {
-            Source::Dir(h) | Source::Reg(_, h) => h,
+            Source::Dir(h) | Source::Reg(_, h, _) => h,
         }
     }
     fn arm(&self) -> bool {
         unsafe {
             match *self {
                 Source::Dir(h) => FindNextChangeNotification(h).is_ok(),
-                Source::Reg(key, event) => RegNotifyChangeKeyValue(key, false, REG_NOTIFY_CHANGE_NAME, Some(event), true).is_ok(),
+                Source::Reg(key, event, what) => RegNotifyChangeKeyValue(key, false, what, Some(event), true).is_ok(),
             }
         }
     }
@@ -507,7 +527,7 @@ impl Drop for Source {
                 Source::Dir(h) => {
                     let _ = FindCloseChangeNotification(h);
                 }
-                Source::Reg(key, event) => {
+                Source::Reg(key, event, _) => {
                     // Cancel any pending notification on the key before closing its event handle.
                     let _ = RegCloseKey(key);
                     let _ = CloseHandle(event);
@@ -542,6 +562,14 @@ fn wait_loop(mut sources: Vec<Source>, stop: Option<HANDLE>, post: Post<()>) {
     }
 }
 
+/// Reports whenever something is pinned to the Windows taskbar, or taken off it.
+pub fn watch_pins(post: Post<Vec<Shortcut>>) {
+    crate::util::thread("pins-watch", move || {
+        let source = Source::reg(HKEY_CURRENT_USER, TASKBAND, REG_NOTIFY_CHANGE_LAST_SET);
+        wait_loop(source.into_iter().collect(), None, std::sync::Arc::new(move |()| post(taskbar_pins())));
+    });
+}
+
 /// Reports whenever apps are installed or removed; sleeps in between.
 pub fn watch(post: Post<()>) {
     crate::util::thread("apps-watch", move || {
@@ -556,7 +584,7 @@ pub fn watch(post: Post<()>) {
         }
         const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
         for (root, path) in [(HKEY_CURRENT_USER, PACKAGES)].into_iter().chain(LISTS) {
-            sources.extend(Source::reg(root, path));
+            sources.extend(Source::reg(root, path, REG_NOTIFY_CHANGE_NAME));
         }
         wait_loop(sources, None, post);
     });
@@ -571,6 +599,58 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+    /// `cargo test -- --ignored --nocapture what_is_dragged`: the objects Explorer and the list of apps would drag.
+    #[test]
+    #[ignore]
+    fn what_is_dragged() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let dir = std::env::temp_dir().join(format!("vitral-drag-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("Music")).unwrap();
+            let notepad = std::env::var("SystemRoot").unwrap() + r"\System32\notepad.exe";
+            write_link(&dir.join("Plain.lnk"), &notepad, "", "").unwrap();
+            write_link(&dir.join("More.lnk"), &notepad, "x.txt", "").unwrap();
+            std::fs::write(dir.join("Game.url"), "[InternetShortcut]\r\nURL=steam://rungameid/7\r\n").unwrap();
+            let of = |p: &str| {
+                let d: IDataObject = item(p).unwrap().BindToHandler(None, &BHID_DataObject).unwrap();
+                dragged(&d)
+            };
+            for n in ["Music", "Plain.lnk", "More.lnk", "Game.url"] {
+                println!("{n}: {:?}", of(&dir.join(n).to_string_lossy()));
+            }
+            let all = installed();
+            let store = all.iter().find(|a| a.id.contains('!')).unwrap();
+            let program = all.iter().find(|a| !a.id.contains('!') && !a.target.is_empty()).unwrap();
+            for a in [store, program] {
+                let v = of(&a.id);
+                println!("{}: {v:?}", a.name);
+                assert_eq!(v[0].id, a.id, "an app keeps its name");
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    #[test]
+    fn a_changed_value_is_heard_at_once() {
+        // As when Windows writes down what is pinned to its taskbar.
+        let key = format!(r"Software\VitralTest{}", std::process::id());
+        let reg = |args: &[&str]| assert!(std::process::Command::new("reg").args(args).output().unwrap().status.success());
+        let full = format!(r"HKCU\{key}");
+        reg(&["add", &full, "/v", "a", "/d", "1", "/f"]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let source = Source::reg(HKEY_CURRENT_USER, &key, REG_NOTIFY_CHANGE_LAST_SET).unwrap();
+            let _ = tx.send(());
+            wait_loop(vec![source], None, std::sync::Arc::new(move |()| {
+                let _ = tx.send(());
+            }));
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        for n in ["2", "3"] {
+            reg(&["add", &full, "/v", "a", "/d", n, "/f"]);
+            assert!(rx.recv_timeout(std::time::Duration::from_secs(2)).is_ok(), "{n}");
+        }
+        reg(&["delete", &full, "/f"]);
     }
     #[test]
     fn dir_watcher_hears_added_and_removed_shortcuts() {

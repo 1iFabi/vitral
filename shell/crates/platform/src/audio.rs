@@ -317,7 +317,6 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
         let mut at = 0;
         let mut out = [0f32; BANDS];
         let mut quiet = 0;
-        let mut turn = false;
         let mut loud = SOFTEST;
         while LISTENING.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
@@ -342,8 +341,7 @@ fn capture(me: u32, post: &Post<[f32; BANDS]>) -> Result<()> {
                 *o = if n > *o { *o + (n - *o) * 0.65 } else { *o * 0.70 + n * 0.30 };
             }
             quiet = if out.iter().all(|v| *v < 0.01) { quiet + 1 } else { 0 };
-            turn = !turn;
-            if turn && quiet < 6 {
+            if quiet < 12 {
                 post(out);
             }
         }

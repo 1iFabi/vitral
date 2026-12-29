@@ -94,16 +94,20 @@ impl Color {
     }
 }
 
-/// The hue covering the most of an image, weighted towards colours that read as colours.
+/// The hue covering the most of an image, weighted towards colours that read as colours; pale if the image is.
 /// `None` for a grey image.
 pub fn accent(rgba: &[u8]) -> Option<Color> {
     let mut w = [0f32; 36];
     let mut sum = [(0f32, 0f32, 0f32); 36];
     let mut n = 0f32;
+    let (mut colour, mut light) = (0f32, 0f32);
     for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 128) {
         let c = Color { r: p[0] as f32 / 255.0, g: p[1] as f32 / 255.0, b: p[2] as f32 / 255.0, a: 1.0 };
         let (h, s, l) = c.hsl();
         n += 1.0;
+        let max = c.r.max(c.g).max(c.b);
+        colour += max - c.r.min(c.g).min(c.b);
+        light += max;
         let k = s * (1.0 - (2.0 * l - 1.0).abs()).powf(0.7);
         if k < 0.06 {
             continue;
@@ -120,40 +124,9 @@ pub fn accent(rgba: &[u8]) -> Option<Color> {
         return None;
     }
     let c = Color { r: sum[i].0 / w[i], g: sum[i].1 / w[i], b: sum[i].2 / w[i], a: 1.0 };
-    Some(vivid(c))
-}
-
-/// The strongest colour of a cover, from which Vitral makes its palette; `None` for one without colours.
-pub fn seed(rgba: &[u8]) -> Option<Color> {
-    let mut bins = [[0f32; 4]; 24];
-    let (mut vivid, mut all) = (0usize, 0usize);
-    for p in rgba.as_chunks::<4>().0 {
-        all += 1;
-        let [r, g, b] = [p[0], p[1], p[2]].map(|v| v as f32);
-        let max = r.max(g).max(b);
-        let c = max - r.min(g).min(b);
-        // The noise of a black and white photo.
-        if c < 24.0 {
-            continue;
-        }
-        vivid += 1;
-        let h = if max == r {
-            (g - b) / c + 6.0
-        } else if max == g {
-            (b - r) / c + 2.0
-        } else {
-            (r - g) / c + 4.0
-        } % 6.0;
-        let bin = &mut bins[(h * 4.0) as usize % 24];
-        for (sum, v) in bin.iter_mut().zip([r, g, b, 1.0]) {
-            *sum += v * c;
-        }
-    }
-    let top = bins.iter().max_by(|a, b| a[3].total_cmp(&b[3])).unwrap();
-    if vivid * 40 < all || vivid == 0 {
-        return None;
-    }
-    Some(Color { r: top[0] / top[3] / 255.0, g: top[1] / top[3] / 255.0, b: top[2] / top[3] / 255.0, a: 1.0 })
+    let (l, k, h) = vivid(c).oklch();
+    let pale = 1.0 - ((colour / light - 0.06) / 0.16).clamp(0.0, 1.0);
+    Some(Color::from_oklch(l + (0.93 - l) * pale, k * (1.0 - 0.88 * pale), h))
 }
 
 /// Same hue, in the range where it works as an accent on dark and light glass.
@@ -208,7 +181,8 @@ impl Palette {
         let (_, chroma, h) = seed.oklch();
         let strength = strength.clamp(0.3, 0.95);
         let tone = |l: f32, c: f32| Color::from_oklch(l, chroma.min(c), h);
-        let accent = tone(0.765, 0.16);
+        // The less colour there is, the nearer to white.
+        let accent = tone(0.765 + 0.155 * (1.0 - chroma / 0.05).max(0.0), 0.16);
         let label = (tone(0.93, 0.035), tone(0.26, 0.05));
         if dark {
             let (surface, low, high, ink) = (tone(0.283, 0.045), tone(0.245, 0.04), tone(0.335, 0.06), tone(0.9, 0.03));
@@ -292,24 +266,24 @@ mod tests {
         px.extend(img(0x3060c0, 100));
         let (h, ..) = accent(&px).unwrap().hsl();
         assert!(!(20.0..=330.0).contains(&h), "{h}");
+        assert!(accent(&px).unwrap().hsl().1 > 0.4);
+        // White with a little blue in it: nearly white, and so is what is made of it.
+        let mut px = img(0xe8e6ea, 800);
+        px.extend(img(0x8494b8, 200));
+        let c = accent(&px).unwrap();
+        assert!(c.luminance() > 0.7 && c.oklch().1 < 0.03, "{}", c.hex());
+        assert!(Palette::new(true, c, 0.3).accent.luminance() > 0.6);
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
     }
     #[test]
-    fn a_cover_gives_the_palette() {
+    fn a_colour_gives_the_palette() {
         for c in [0x336699, 0xffcc00, 0x808080, 0xd76689, 0x000000, 0xffffff] {
             let (l, k, h) = rgb(c).oklch();
             assert_eq!(Color::from_oklch(l, k, h).hex(), rgb(c).hex());
         }
         // What browsers say about oklch(0.7 0.1 200deg).
         assert_eq!(Color::from_oklch(0.7, 0.1, 200f32.to_radians()).hex(), "#40b1b7");
-        let img = |hex: u32, n: usize| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 255].repeat(n);
-        let mut px = img(0x777777, 600);
-        assert_eq!(seed(&px), None);
-        px.extend(img(0x2050d0, 60));
-        px.extend(img(0xb09090, 200));
-        assert_eq!(seed(&px).unwrap().hex(), "#2050d0", "strong before large");
-        assert_eq!(seed(&[]), None);
         let p = Palette::new(true, rgb(0x808080), 0.3);
         assert!(p.accent.hsl().1 < 0.02 && p.label.0.contrast(p.label.1) > 9.0);
     }

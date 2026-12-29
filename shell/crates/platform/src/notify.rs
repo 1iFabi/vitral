@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::ffi::CStr;
 use std::path::Path;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
@@ -90,6 +90,61 @@ fn ask(n: &UserNotification) -> Result<Note> {
     })
 }
 
+/// A program that shows a notification again gives it another number, and so does the phone that says the same as the PC.
+fn same(a: &Note, b: &Note) -> bool {
+    a.title == b.title && a.body == b.body
+}
+/// For this long, what was put away and comes back word for word stays away.
+const AWAY: Duration = Duration::from_secs(120);
+/// Two of the same from different programs, this many seconds apart, are one.
+const TWICE: i64 = 120;
+
+/// What was told and what was put away.
+#[derive(Default)]
+struct Told {
+    /// Every number there has been. `None` before the first look: what was there before we started is not news.
+    seen: Option<HashSet<u32>>,
+    /// Numbers that are not shown any more, even if Windows still has them.
+    gone: HashSet<u32>,
+    away: Vec<(Note, Instant)>,
+    last: Vec<Note>,
+}
+impl Told {
+    /// The user has put this one away. Says which numbers go with it.
+    fn remove(&mut self, id: u32, now: Instant) -> Vec<u32> {
+        self.gone.insert(id);
+        let Some(n) = self.last.iter().find(|n| n.id == id).cloned() else { return vec![id] };
+        let ids: Vec<u32> = self.last.iter().filter(|m| m.id == id || same(m, &n)).map(|m| m.id).collect();
+        self.gone.extend(&ids);
+        self.last.retain(|m| !ids.contains(&m.id));
+        self.away.push((n, now));
+        ids
+    }
+    fn clear(&mut self, now: Instant) {
+        self.gone.extend(self.last.iter().map(|n| n.id));
+        self.away.extend(self.last.drain(..).map(|n| (n, now)));
+    }
+    /// What there is to show of `all`, the latest first, which of it is news, and what came back and should go again.
+    fn look(&mut self, all: Vec<Note>, now: Instant) -> (Vec<Note>, Vec<u32>, Vec<u32>) {
+        self.away.retain(|a| now.duration_since(a.1) < AWAY);
+        let back: Vec<u32> = all.iter().filter(|n| !self.gone.contains(&n.id) && self.seen.as_ref().is_some_and(|s| !s.contains(&n.id)) && self.away.iter().any(|a| a.0.aumid == n.aumid && same(&a.0, n))).map(|n| n.id).collect();
+        self.gone.extend(&back);
+        let here: HashSet<u32> = all.iter().map(|n| n.id).collect();
+        let list: Vec<Note> = all.into_iter().filter(|n| !self.gone.contains(&n.id)).collect();
+        // One that took the place of another with the same words was told already.
+        let again = |n: &Note| self.last.iter().any(|m| m.aumid == n.aumid && same(m, n) && !here.contains(&m.id));
+        let new = self.seen.as_ref().map_or(vec![], |s| list.iter().filter(|n| !s.contains(&n.id) && !again(n)).map(|n| n.id).collect());
+        self.seen.get_or_insert_default().extend(&here);
+        self.last.clone_from(&list);
+        (list, new, back)
+    }
+}
+/// Without those that another program has said already; the latest come first.
+fn once(list: &[Note]) -> Vec<Note> {
+    let said = |i: usize, n: &Note| list[i + 1..].iter().any(|m| m.aumid != n.aumid && same(m, n) && n.at - m.at <= TWICE);
+    list.iter().enumerate().filter(|(i, n)| !said(*i, n)).map(|(_, n)| n.clone()).collect()
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
@@ -98,18 +153,22 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         if !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join())) {
             post(Event::Denied);
         }
-        let mut last: Vec<Note> = vec![];
+        let (mut told, mut shown) = (Told::default(), Vec::<Note>::new());
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
-        let mut seen: Option<HashSet<u32>> = None;
         loop {
             // The change event only works for packaged apps, so look every now and then.
             // One look costs well under a millisecond when nothing changed.
             match rx.recv_timeout(Duration::from_millis(1500)) {
                 Ok(Cmd::Remove(id)) => {
-                    let _ = l.RemoveNotification(id);
+                    for id in told.remove(id, Instant::now()) {
+                        let _ = l.RemoveNotification(id);
+                    }
+                    shown = once(&told.last);
                 }
                 Ok(Cmd::Clear) => {
+                    told.clear(Instant::now());
+                    shown.clear();
                     let _ = l.ClearNotifications();
                 }
                 Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
@@ -120,10 +179,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             }
             let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { continue };
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
-            if seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
+            if told.seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
                 continue;
             }
-            let mut now = match read(&ids, &last) {
+            let mut now = match read(&ids, &told.last) {
                 Some(v) => v,
                 None if late < 5 => {
                     late += 1;
@@ -136,15 +195,59 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             looked = if late == 0 { ids } else { vec![] };
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
-            let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
-            // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
-            seen = Some(ids);
-            if now != last {
-                last = now.clone();
+            let (now, new, back) = told.look(now, Instant::now());
+            for id in back {
+                let _ = l.RemoveNotification(id);
+            }
+            let now = once(&now);
+            if now != shown {
+                shown.clone_from(&now);
                 post(Event::All(now, new));
             }
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const NONE: [u32; 0] = [];
+    fn note(id: u32, from: &str, body: &str) -> Note {
+        Note { id, app: from.into(), aumid: from.into(), title: "Ana".into(), body: body.into(), at: id as i64, face: None, link: None }
+    }
+    fn ids(v: &[Note]) -> Vec<u32> {
+        v.iter().map(|n| n.id).collect()
+    }
+    #[test]
+    fn what_is_put_away_stays_away() {
+        let (mut t, now) = (Told::default(), Instant::now());
+        let (a, b) = (note(1, "chat", "hi"), note(2, "chat", "there"));
+        assert_eq!(t.look(vec![a.clone()], now).1, NONE, "it was there before us");
+        assert_eq!(t.look(vec![b.clone(), a.clone()], now).1, [2]);
+        // Shown again by its program, under another number.
+        assert_eq!(t.look(vec![note(3, "chat", "there"), a.clone()], now).1, NONE);
+        assert_eq!(t.remove(3, now), [3]);
+        // Windows still has it, or its program shows it once more.
+        let (list, new, back) = t.look(vec![note(4, "chat", "there"), note(3, "chat", "there"), a.clone()], now);
+        assert_eq!((ids(&list), new, back), (vec![1], NONE.to_vec(), vec![4]));
+        // One that Windows left out for a moment is not news.
+        assert_eq!(ids(&t.look(vec![], now).0), NONE);
+        assert_eq!(t.look(vec![a.clone()], now).1, NONE);
+        // Later the same words are a message like any other.
+        assert_eq!(t.look(vec![note(5, "chat", "there"), a], now + AWAY).1, [5]);
+        t.clear(now);
+        assert_eq!(ids(&t.look(vec![note(5, "chat", "there")], now).0), NONE);
+    }
+    #[test]
+    fn twice_the_same_is_two_messages_but_the_phone_repeats() {
+        let (mut t, now) = (Told::default(), Instant::now());
+        t.look(vec![], now);
+        assert_eq!(t.look(vec![note(1, "chat", "ok")], now).1, [1]);
+        assert_eq!(t.look(vec![note(2, "chat", "ok"), note(1, "chat", "ok")], now).1, [2]);
+        let all = vec![note(3, "phone", "ok"), note(2, "chat", "ok"), note(1, "chat", "ok")];
+        let list = t.look(all, now).0;
+        assert_eq!(ids(&once(&list)), [2, 1]);
+        assert_eq!(t.remove(2, now), [3, 2, 1]);
+    }
 }

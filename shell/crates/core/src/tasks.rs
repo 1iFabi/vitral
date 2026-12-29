@@ -124,7 +124,12 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> V
     for p in pins {
         let known = apps.iter().any(|a| a.0 == p);
         let shortcut = shortcuts.iter().find(|s| s.id == *p);
-        let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
+        // A folder, a document or a shortcut is no program, whatever is next to it.
+        let program = p.to_lowercase().ends_with(".exe");
+        let exe = match p.contains(":\\") {
+            true => p.as_str().get(if program { 0 } else { p.len() }..).unwrap_or_default(),
+            false => shortcut.map_or("", |s| &s.program),
+        };
         let app = if known { None } else { match_app("", exe, apps) };
         let id = match app {
             Some(i) => apps[i].0,
@@ -138,6 +143,15 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> V
         }
     }
     out
+}
+
+/// The name under which something that was dropped on the bar is kept there: the app it stands for, or else its path.
+pub fn to_pin(s: &Shortcut, apps: &[(&str, &str)]) -> String {
+    let id = mend(std::slice::from_ref(&s.id), std::slice::from_ref(s), apps).remove(0);
+    let known = apps.iter().any(|a| a.0 == id) || id.starts_with("steam:");
+    // The program alone would start without what the shortcut tells it, and a link is no program.
+    let whole = known || id.contains(":\\") && id == s.program || s.file.is_empty();
+    if whole { id } else { s.file.clone() }
 }
 
 /// A window that names itself like a shortcut on the taskbar belongs to that one: it is how the profiles of a browser
@@ -206,6 +220,20 @@ mod tests {
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
         assert_eq!(mend(&good, &shortcuts, &apps), good);
         assert_eq!(mend(&pins, &shortcuts, &[]), pins, "before the apps are known");
+    }
+    #[test]
+    fn folders_and_files_are_pinned_as_they_are() {
+        let apps = [("Foo", r"C:\Foo\foo.exe")];
+        let pins = s(&[r"C:\Foo\bin\foo-data", r"C:\Foo\bin\foo.txt", r"C:\Users\me\Desktop\Foo.lnk"]);
+        assert_eq!(mend(&pins, &[], &apps), pins, "not the program next to them");
+        let link = Shortcut { id: r"C:\Foo\foo.exe".into(), program: r"C:\Foo\foo.exe".into(), file: r"C:\Users\me\Desktop\Foo.lnk".into() };
+        assert_eq!(to_pin(&link, &apps), "Foo", "a shortcut to an app is that app");
+        let of = |id: &str, program: &str, file: &str| Shortcut { id: id.into(), program: program.into(), file: file.into() };
+        assert_eq!(to_pin(&of("Foo", "", ""), &[]), "Foo", "from a list of apps");
+        assert_eq!(to_pin(&of(r"D:\x.exe", r"D:\x.exe", r"D:\x.lnk"), &apps), r"D:\x.exe");
+        assert_eq!(to_pin(&of(r"D:\x.exe", "", r"D:\x.lnk"), &apps), r"D:\x.lnk", "with arguments, or they would be lost");
+        assert_eq!(to_pin(&of("https://a.b", "https://a.b", r"D:\a.url"), &apps), r"D:\a.url");
+        assert_eq!(to_pin(&of(r"D:\music", "", r"D:\music"), &apps), r"D:\music");
     }
     #[test]
     fn profiles_of_a_browser_stay_apart() {

@@ -192,7 +192,7 @@ fn follow(dir: &Path) {
     }
 }
 /// Changes when the wallpaper does: Windows' own, or what Wallpaper Engine has chosen.
-fn stamp() -> String {
+pub(crate) fn stamp() -> String {
     let mut h = DefaultHasher::new();
     if let Ok(m) = fs::metadata(PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Microsoft/Windows/Themes/TranscodedWallpaper")) {
         (m.len(), m.modified().ok()).hash(&mut h);
@@ -204,7 +204,7 @@ fn stamp() -> String {
     }
     format!("{:016x}", h.finish())
 }
-fn chosen(config: &str) -> &str {
+pub(crate) fn chosen(config: &str) -> &str {
     let Some((_, rest)) = config.split_once("\"wallpaperconfig\"") else { return "" };
     rest.split_once("\"wallpaperconfigrecent\"").map_or(rest, |v| v.0)
 }
@@ -212,7 +212,8 @@ fn chosen(config: &str) -> &str {
 /// The icons of the desktop, out of the picture until this is dropped.
 struct Icons(Option<HWND>);
 impl Icons {
-    unsafe fn hide(desk: HWND) -> Icons {
+    /// Their window, unless the user has them hidden.
+    unsafe fn find(desk: HWND) -> Option<HWND> {
         unsafe extern "system" fn view(h: HWND, l: LPARAM) -> BOOL {
             let mut c = [0u16; 32];
             let n = GetClassNameW(h, &mut c);
@@ -232,7 +233,10 @@ impl Icons {
             // Some programs move it to a window of its own.
             let _ = EnumWindows(Some(top), LPARAM(&mut found as *mut _ as _));
         }
-        let list = FindWindowExW(Some(found), None, w!("SysListView32"), None).ok().filter(|h| !found.is_invalid() && IsWindowVisible(*h).as_bool());
+        FindWindowExW(Some(found), None, w!("SysListView32"), None).ok().filter(|h| !found.is_invalid() && IsWindowVisible(*h).as_bool())
+    }
+    unsafe fn hide(desk: HWND) -> Icons {
+        let list = Icons::find(desk);
         if let Some(h) = list {
             let _ = ShowWindowAsync(h, SW_HIDE);
             std::thread::sleep(Duration::from_millis(60));
@@ -254,28 +258,51 @@ impl Drop for Icons {
 }
 /// The wallpaper of the main screen.
 unsafe fn shot() -> Result<Pixels> {
+    if let Some(p) = crate::wallpaper::shown() {
+        return Ok(p);
+    }
+    shot_of(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), true)
+}
+/// The wallpaper of a screen, whichever program draws it. `clean`: without the icons, which are away for a moment.
+pub(crate) unsafe fn shot_of(x: i32, y: i32, w: i32, h: i32, clean: bool) -> Result<Pixels> {
     let desk = FindWindowW(w!("Progman"), None)?;
-    let icons = Icons::hide(desk);
+    let icons = if clean { Icons::hide(desk) } else { Icons(None) };
+    // PW_RENDERFULLCONTENT
+    let p = print(desk, (x, y, w, h), 2, || drop(icons))?;
+    if p.bgra.chunks_exact(4 * 97).all(|c| c[..3] == p.bgra[..3]) {
+        return Err(Error::new(E_FAIL, "the desktop shows nothing"));
+    }
+    Ok(p)
+}
+/// The icons of a screen's desktop and nothing else, with premultiplied alpha.
+pub(crate) unsafe fn icons_of(x: i32, y: i32, w: i32, h: i32) -> Result<Pixels> {
+    let list = Icons::find(FindWindowW(w!("Progman"), None)?).ok_or(E_FAIL)?;
+    let p = print(list, (x, y, w, h), 0, || ())?;
+    // A Windows that says nothing about what is see-through would cover the picture.
+    if p.bgra.chunks_exact(4).filter(|c| c[3] > 250).count() * 2 > p.bgra.len() / 4 || p.bgra.chunks_exact(4).any(|c| c[..3].iter().any(|v| *v > c[3])) {
+        return Err(Error::new(E_FAIL, "the icons are not alone"));
+    }
+    Ok(p)
+}
+/// What a window draws in this part of the screen. `done`: it has drawn.
+unsafe fn print(from_window: HWND, (x, y, w, h): (i32, i32, i32, i32), how: u32, done: impl FnOnce()) -> Result<Pixels> {
     let mut all = RECT::default();
-    GetWindowRect(desk, &mut all)?;
-    let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    GetWindowRect(from_window, &mut all)?;
     let screen = GetDC(None);
     let (from, to) = (CreateCompatibleDC(Some(screen)), CreateCompatibleDC(Some(screen)));
     let (big, small) = (CreateCompatibleBitmap(screen, all.right - all.left, all.bottom - all.top), CreateCompatibleBitmap(screen, w, h));
     let (a, b) = (SelectObject(from, big.into()), SelectObject(to, small.into()));
-    // PW_RENDERFULLCONTENT
-    let ok = PrintWindow(desk, from, PRINT_WINDOW_FLAGS(2)).as_bool();
-    drop(icons);
-    let _ = BitBlt(to, 0, 0, w, h, Some(from), -all.left, -all.top, SRCCOPY);
+    let ok = PrintWindow(from_window, from, PRINT_WINDOW_FLAGS(how)).as_bool();
+    done();
+    let _ = BitBlt(to, 0, 0, w, h, Some(from), x - all.left, y - all.top, SRCCOPY);
     SelectObject(from, a);
     SelectObject(to, b);
     let mut head = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
     let mut bgra = vec![0u8; (w * h * 4) as usize];
     let rows = GetDIBits(screen, small, 0, h as u32, Some(bgra.as_mut_ptr() as _), &mut head, DIB_RGB_COLORS);
     let _ = (DeleteDC(from), DeleteDC(to), DeleteObject(big.into()), DeleteObject(small.into()), ReleaseDC(None, screen));
-    let plain = bgra.chunks_exact(4 * 97).all(|p| p[..3] == bgra[..3]);
-    if !ok || rows != h || plain {
-        return Err(Error::new(E_FAIL, "the desktop shows nothing"));
+    if !ok || rows != h {
+        return Err(Error::new(E_FAIL, "the window draws nothing"));
     }
     Ok(Pixels { w: w as u32, h: h as u32, bgra })
 }
@@ -293,7 +320,7 @@ fn save(dir: &Path, p: &Pixels) -> Result<()> {
     let own = HSTRING::from(own.to_string_lossy().replace('/', "\\"));
     LockScreen::SetImageFileAsync(&StorageFile::GetFileFromPathAsync(&own)?.join()?)?.join()
 }
-fn jpeg(p: &Pixels) -> Result<Vec<u8>> {
+pub(crate) fn jpeg(p: &Pixels) -> Result<Vec<u8>> {
     let mem = InMemoryRandomAccessStream::new()?;
     let to = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId()?, &mem)?.join()?;
     to.SetPixelData(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, p.w, p.h, 96.0, 96.0, &p.bgra)?;

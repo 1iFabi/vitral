@@ -4,9 +4,12 @@ pub mod clips;
 pub mod home;
 pub mod menu;
 pub mod music;
+pub mod nook;
+pub mod peek;
 pub mod quick;
 pub mod settings;
 pub mod song;
+pub mod stage;
 pub mod start;
 pub mod switcher;
 pub mod update;
@@ -47,6 +50,8 @@ pub mod topic {
     pub const PLAYERS: u32 = 1 << 24;
     /// The song on the desktop has moved on.
     pub const SONG: u32 = 1 << 25;
+    /// The file that is looked at, or what plays in it.
+    pub const PEEK: u32 = 1 << 26;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -58,6 +63,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Notes => tr("Notifications").into(),
         What::Day => tr("Calendar").into(),
         What::Players | What::Music => tr("Music").into(),
+        What::Nook(_) => tr("Wallpaper").into(),
         What::Graphics => tr("Graphics (GPU)").into(),
         What::Quick(Quick::Hidden) => tr("In the background").into(),
         What::Start => tr("Start").into(),
@@ -73,6 +79,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
+        What::Peek => st.peek.as_ref().map_or(String::new(), |p| p.name.clone()),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::Ask(s)) => menu::ask(*s).0.into(),
         What::Menu(_) => tr("Menu").into(),
@@ -86,7 +93,7 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => NET | SOUND | POWER | NOTES | TRAY | ICONS,
+        What::Island(I::Status) => NET | SOUND | POWER | NOTES | TRAY | ICONS | WEATHER,
         What::Island(I::User) | What::User => ICONS | VIEW,
         What::Island(I::Gear) => 0,
         What::Island(I::Clock) => CLOCK,
@@ -104,6 +111,7 @@ pub fn topics(w: &What) -> u32 {
         What::Notes => NOTES | ICONS | CLOCK | VIEW,
         What::Day => AGENDA | CLOCK | EDIT | VIEW,
         What::Players => SONG | MEDIA | PLAYERS | SOUND | ICONS | VIEW,
+        What::Nook(_) => WALL,
         What::Music => MEDIA | SOUND | SONG | VIEW,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -111,13 +119,15 @@ pub fn topics(w: &What) -> u32 {
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
+        What::Peek => PEEK,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) => VIEW | EDIT | ICONS | UPDATE | WALL,
+        What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
 
@@ -168,6 +178,7 @@ pub fn key(st: &State, w: &What) -> Key {
         // Nothing blinks while typing: the panel only grows and shrinks.
         What::Start => ("start".into(), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Peek => (format!("peek{}", st.peek.as_ref().map_or("", |p| p.path.as_str())), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
@@ -186,6 +197,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Day => home::day_size(st, ctx),
         What::Players => song::size(st, ctx),
         What::Music => music::size(ctx),
+        What::Nook(open) => nook::size(*open),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::User => user::size(st, ctx),
@@ -193,6 +205,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
+        What::Peek => peek::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
@@ -202,7 +215,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             None => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
             Some([w, h]) => (w.max(settings::LEAST.0).min(ctx.w - 2.0 * crate::layout::MARGIN), h.max(settings::LEAST.1).min(ctx.h - 2.0 * crate::layout::MARGIN)),
         },
-        What::Welcome(_) => welcome::SIZE,
+        What::Welcome(n) => welcome::size(*n),
     }
 }
 
@@ -224,7 +237,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Music => 28.0 * h / music::H,
         What::Start => 26.0,
         What::Carried(_) => 15.0,
-        What::Tip(_) => h / 2.0,
+        What::Tip(_) | What::Nook(_) => h / 2.0,
         What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
@@ -238,6 +251,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Day => home::day(ui),
         What::Players => song::draw(ui),
         What::Music => music::draw(ui),
+        What::Nook(open) => nook::draw(ui, *open),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::User => user::draw(ui),
@@ -245,6 +259,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
+        What::Peek => peek::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
@@ -274,6 +289,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
+        What::Peek => peek::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

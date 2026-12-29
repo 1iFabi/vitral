@@ -3,7 +3,7 @@
 use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
-use smooth_compose::{Bitmap, Gfx, Painter};
+use smooth_compose::{Bitmap, Gfx, Painter, TextStyle};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::config::{Agents, Config, Island};
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// `what out.png [light] [tools] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
 /// picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -39,6 +39,15 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        // `size=800x548` for the settings.
+        st.cfg.general.settings = val("size").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])).or(st.cfg.general.settings);
+        // `find=dark`: something typed in the search of the settings.
+        if let Some(f) = val("find") {
+            st.drafts.insert(Field::Setting, TextBox::new(f));
+        }
+        if has("tools") {
+            st.cfg.only_tools(true);
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -52,8 +61,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
                 st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
-                    let tint = smooth_core::color::seed(&p.rgba());
-                    st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
+                    st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra)));
                 }
                 st
             };
@@ -82,13 +90,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" | "strip" | "second" | "keys" => {
+        "bar" | "strip" | "second" | "keys" | "words" | "words-strip" => {
             // The code would stand in for the music, which is what is there most of the time.
             st.code = None;
             st.timer = None;
             st.cfg.bar.order = Config::default().bar.order;
             match name {
                 "strip" => st.wide = vec![1],
+                "words" | "words-strip" => {
+                    st.cfg.widgets.island = true;
+                    st.lyrics = smooth_core::lyrics::parse("[00:00.00] and carries it slowly out to sea");
+                    if let Some(t) = &mut st.track {
+                        t.position = 2.0;
+                    }
+                    if name == "words-strip" {
+                        st.wide = vec![1];
+                    }
+                }
                 "second" => st.main = 2,
                 "keys" => {
                     st.keys = Some(1);
@@ -134,6 +152,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::User
         }
         "hidden" => What::Quick(Quick::Hidden),
+        "nook" => What::Nook(false),
+        "nook-open" => What::Nook(true),
         "music" => {
             st.lyrics = smooth_core::lyrics::parse("[00:01.00] The river keeps the light we gave it\n[09:00.00] and carries it slowly out to sea");
             What::Music
@@ -198,11 +218,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "about" => {
             st.update = new_version(true);
-            What::Settings(Page::About)
+            What::Settings(Page::General)
         }
         "newer" => {
             st.update = new_version(true);
             What::Home
+        }
+        // `peek:C:\\some\\file`
+        _ if name.starts_with("peek:") => {
+            let f = os::peek::file(&name[5..], (1800, 1000));
+            st.peek = Some(Peek::new(f, 1.0, Rc::new(Gfx::fonts().ok()?)));
+            What::Peek
         }
         "switcher" => What::Switcher,
         "switcher-find" => {
@@ -273,23 +299,32 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "gpu" => What::Graphics,
-        "desk" | "desk-view" | "desk-sort" | "desk-new" | "desk-bar" => {
-            use os::desktop::{New, Sort, State};
-            st.desk = State { icons: 48, arrange: false, grid: true, shown: true, sort: Some(Sort::Name), paste: true, office: ["docx", "xlsx", "pptx"].map(|e| New::File(e, None)).into(), terminal: true };
+        "desk" | "desk-view" | "desk-sort" | "desk-new" | "desk-more" | "desk-item" | "desk-item-more" | "desk-many" | "folder" | "folder-view" => {
+            use os::desktop::{New, Picked, Sort, State};
+            let one = Picked { paths: vec![r"C:\Photos".into()], dir: true, pin: Some(smooth_core::tasks::Shortcut { id: r"C:\Photos".into(), file: r"C:\Photos".into(), ..Default::default() }) };
+            let picked = match name {
+                "desk-item" | "desk-item-more" => Some(one),
+                "desk-many" => Some(Picked { paths: vec!["a".into(), "b".into()], ..Default::default() }),
+                _ => None,
+            };
+            st.walls_back = true;
+            st.desk = State { picked, icons: 48, arrange: false, grid: true, shown: true, sort: Some(Sort::Name), paste: true, office: ["docx", "xlsx", "pptx"].map(|e| New::File(e, None)).into(), terminal: true, git: true, orca: Some("Orca.exe".into()), t3: Some("t3.cmd".into()), folder: name.starts_with("folder").then(|| r"C:\Photos".into()), ..Default::default() };
             What::Menu(Menu::Desk(match name {
-                "desk-view" => Desk::View,
+                "desk-view" | "folder-view" => Desk::View,
                 "desk-sort" => Desk::Sort,
                 "desk-new" => Desk::New,
-                "desk-bar" => Desk::Bar,
+                "desk-more" | "desk-item-more" => Desk::More,
                 _ => Desk::Main,
             }))
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-power" => What::Menu(Menu::Power),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         _ if name.starts_with("setup") || name.starts_with("welcome") => {
             st.setup = name.starts_with("setup");
+            st.cfg.only_tools(name.contains("tools"));
             What::Welcome(name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().ok()?)
         }
         _ => match name.split_once('-') {
@@ -475,7 +510,7 @@ fn new_version(newer: bool) -> Update {
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 
-fn agent(title: &str, phase: Phase) -> Agent {
+pub fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
@@ -509,6 +544,14 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, t, s)) = &out.marquee {
             p.text(t, *r, *s);
+        }
+        if let Some(s) = &out.sung {
+            let w = p.measure(&s.words, s.style.size, s.style.weight) + 2.0;
+            for (style, r) in [(s.style, s.r), (TextStyle { color: s.color, ..s.style }, rect(s.r.x, s.r.y, (w * s.done).min(s.r.w), s.r.h))] {
+                p.clip(r);
+                p.text(&s.words, rect(s.r.x, s.r.y, w, s.r.h), style);
+                p.unclip();
+            }
         }
         if let Some(r) = out.caret {
             p.fill(r, 0.8, st.pal.accent);
@@ -567,6 +610,36 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         }
     })?;
     Ok((pw, ph, px))
+}
+
+/// The same day for the settings, in the language of the user.
+pub fn sample(st: &State) -> State {
+    let mut s = demo(st.pal.dark, None, None);
+    (s.user, s.face, s.look, s.apps) = (st.user.clone(), st.face.clone(), st.look, st.apps.clone());
+    let words = ["The river keeps the light we gave it", "and carries it slowly out to sea", "We were only passing through the valley", "Hold the lantern a little higher", "so the water knows our names"];
+    s.lyrics = words.iter().enumerate().map(|(i, w)| smooth_core::lyrics::Line { at: [0.0, 80.0, 900.0, 910.0, 920.0][i], words: w.to_string() }).collect();
+    let song = |title: &str, artist: &str, ago| smooth_core::heard::Song { title: title.into(), artist: artist.into(), app: String::new(), at: os::util::now() - ago };
+    s.heard = vec![song("Slow Rivers", "Paper Boats", 20), song("Northern Lights", "The Quiet Hours", 400), song("Lantern", "Paper Boats", 9000)];
+    if smooth_core::i18n::spanish() {
+        for (n, t, b) in [(0, "Ana Rojas", "¿Sigue en pie lo de mañana? Llevo las fotos."), (1, "Reunión", "Empieza en 15 minutos")] {
+            (s.notes[n].title, s.notes[n].body) = (t.into(), b.into());
+        }
+        for (e, t) in s.events.iter_mut().zip(["Reunión", "Cena con Ana", "Dentista", "Entrega"]) {
+            (e.title, e.place) = (t.into(), String::new());
+        }
+        for (e, t) in s.todos.iter_mut().zip(["Enviar la boleta", "Regar las plantas", "Comprar los pasajes"]) {
+            e.text = t.into();
+        }
+        s.own[0].title = "Llamar al banco".into();
+        for i in &mut s.stash.items {
+            if let StashKind::Text(t) = &mut i.kind {
+                if t.starts_with("Meet") {
+                    *t = "Nos vemos en la entrada, a las 13:00".into();
+                }
+            }
+        }
+    }
+    s
 }
 
 /// A made-up day, so that every view has something to show.
@@ -651,8 +724,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     let cover = Arc::new(Pixels { w: 96, h: 96, bgra: cover });
-    let tint = smooth_core::color::seed(&cover.rgba());
-    st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
+    st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone())));
     st.track = Some(os::media::Track {
         app: "MSEdge".into(),
         title: "Northern Lights".into(),

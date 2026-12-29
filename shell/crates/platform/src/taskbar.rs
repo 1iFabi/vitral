@@ -6,7 +6,7 @@ use crate::util::data_dir;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -126,6 +126,13 @@ pub fn cover() {
         }
     }
 }
+/// Whether Explorer has another taskbar than the last time somebody asked. The news of a new one reaches each of our windows,
+/// and our own tray host spreads it too.
+pub fn replaced() -> bool {
+    static BAR: AtomicIsize = AtomicIsize::new(0);
+    let now = explorer_bars().first().map_or(0, |h| crate::util::id(*h));
+    BAR.swap(now, SeqCst) != now
+}
 /// After Explorer restarted: its new taskbar knows nothing of the old one.
 pub fn cover_again() {
     cover();
@@ -193,6 +200,8 @@ pub fn settle() {
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
 pub struct Strip {
     hwnd: isize,
+    /// Where it is already. Every request moves the work area, and animated wallpapers start anew.
+    at: Option<[i64; 6]>,
 }
 impl Strip {
     pub fn new(hwnd: isize, message: u32) -> Strip {
@@ -201,13 +210,15 @@ impl Strip {
             d.uCallbackMessage = message;
             unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
         });
-        Strip { hwnd }
+        Strip { hwnd, at: None }
     }
-    pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
+    pub fn set(&mut self, m: &crate::util::Monitor, top: bool, height: i32) {
         let (from, to) = if top { (m.y, m.y + height) } else { (m.y + m.h - height, m.y + m.h) };
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
         let strip = [self.hwnd as i64, edge as i64, m.x as i64, from as i64, (m.x + m.w) as i64, to as i64];
-        ask(move || send_out(strip));
+        if self.at.replace(strip) != Some(strip) {
+            ask(move || send_out(strip));
+        }
     }
 }
 impl Drop for Strip {
@@ -251,6 +262,11 @@ pub fn place(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_same_taskbar_is_no_news() {
+        replaced();
+        assert!(!replaced());
+    }
     #[test]
     fn nobody_waits_for_an_explorer_that_does_not_answer() {
         let (tx, rx) = channel::<()>();

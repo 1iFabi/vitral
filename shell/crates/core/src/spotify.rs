@@ -20,6 +20,11 @@ pub struct Tokens {
     pub seconds: u64,
 }
 
+/// Does this player, as Windows calls it, play what is on Spotify? Its own program does, and Spotifast.
+pub fn plays_it(app: &str) -> bool {
+    let app = app.to_lowercase();
+    app.contains("spotify") || app.contains("spotifast")
+}
 fn text(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or_default().to_string()
 }
@@ -84,11 +89,12 @@ pub fn found(json: &str, title: &str, artist: &str) -> Option<String> {
     };
     v["tracks"]["items"].as_array()?.iter().filter_map(item).find(same).map(|n| n.uri)
 }
-/// Where it can play when nothing plays anywhere: a computer rather than anything else.
+/// Where it can play when nothing plays anywhere: in Spotifast, else on a computer rather than anything else.
 pub fn device(json: &str) -> Option<String> {
     let v: Value = serde_json::from_str(json).ok()?;
     let all = v["devices"].as_array()?;
-    all.iter().find(|d| d["type"] == "Computer").or(all.first())?["id"].as_str().map(Into::into)
+    let named = all.iter().find(|d| text(d, "name").to_lowercase().contains("spotifast"));
+    named.or(all.iter().find(|d| d["type"] == "Computer")).or(all.first())?["id"].as_str().map(Into::into)
 }
 /// The song that plays now.
 pub fn plays(json: &str) -> Option<String> {
@@ -131,7 +137,9 @@ mod tests {
         assert_eq!(found(&hits, "Clarity", "A, B, C").as_deref(), Some("spotify:track:Clarity"));
         assert!(found(&hits, "Clarity", "Somebody").is_none() && found("{}", "Clarity", "A").is_none());
         assert_eq!(device(r#"{"devices":[{"id":"p","type":"Smartphone"},{"id":"c","type":"Computer"}]}"#).as_deref(), Some("c"));
+        assert_eq!(device(r#"{"devices":[{"id":"c","type":"Computer","name":"PC"},{"id":"f","type":"Computer","name":"Spotifast"}]}"#).as_deref(), Some("f"));
         assert!(device(r#"{"devices":[]}"#).is_none());
+        assert!(["Spotify.exe", "spotifast.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"].into_iter().all(plays_it) && !plays_it("MSEdge"));
         // A podcast has a show instead of artists.
         assert_eq!(queue(r#"{"queue":[{"uri":"e","name":"n","show":{"name":"s"},"images":[]}],"currently_playing":null}"#).unwrap()[0].artist, "s");
     }

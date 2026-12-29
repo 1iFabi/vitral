@@ -159,8 +159,15 @@ impl Wave {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
         self.shapes.iter().try_for_each(|s| s.SetFillBrush(&b))
     }
-    /// Loudness of each bar, 0–1; it is reached in `time`.
+    /// Loudness of each bar, 0–1; it is reached in `time`. An animation makes Windows draw the screen as often as it
+    /// can for as long as it runs, so what comes many times a second takes no time.
     pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return BAR.iter().zip(levels).try_for_each(|(n, v)| {
+                self.props.StopAnimation(n)?;
+                self.props.InsertScalar(n, v.clamp(0.0, 1.0))
+            });
+        }
         let c = self.props.Compositor()?;
         let even = c.CreateLinearEasingFunction()?;
         for (n, v) in BAR.iter().zip(levels) {
@@ -215,6 +222,61 @@ impl Marquee {
         a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
         Ok(Marquee { visual, _text: line, _mask: mask })
+    }
+}
+
+/// A line of a song that fills with colour while it is sung. One too long for its place moves along with the singer.
+pub struct Karaoke {
+    pub visual: ContainerVisual,
+    _layers: [Layer; 2],
+}
+impl Karaoke {
+    /// `done`: how much is sung already, 0–1; the rest takes `left`.
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle, sung: Color, done: f32, left: Duration) -> Result<Karaoke> {
+        let c = &gfx.compositor;
+        let wide = gfx.shared.measure(text, style.size, style.weight, None).0.ceil() + 2.0;
+        let line = |color: Color| -> Result<Layer> {
+            let l = gfx.layer()?;
+            l.paint(wide, r.h / scale, scale, |p| p.text(text, p.area(), TextStyle { color, ..style }))?;
+            Ok(l)
+        };
+        let layers = [line(style.color)?, line(sung)?];
+        let (visual, along) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        visual.SetSize(v2(r.w, r.h))?;
+        visual.SetOffset(v3(r.x, r.y))?;
+        visual.SetClip(&c.CreateInsetClip()?)?;
+        visual.Children()?.InsertAtTop(&along)?;
+        let (rest, over) = (c.CreateInsetClip()?, c.CreateInsetClip()?);
+        for (l, clip) in layers.iter().zip([&rest, &over]) {
+            along.Children()?.InsertAtTop(&l.visual)?;
+            l.visual.SetClip(clip)?;
+        }
+        let w = wide * scale;
+        // What is sung stays about in the middle, once it has got there.
+        let at = |v: f32| -(v * w - r.w * 0.55).clamp(0.0, (w - r.w).max(0.0));
+        rest.SetLeftInset(done * w)?;
+        over.SetRightInset((1.0 - done) * w)?;
+        along.SetOffset(v3(at(done), 0.0, ))?;
+        if !left.is_zero() && done < 1.0 {
+            let linear = c.CreateLinearEasingFunction()?;
+            let run = |of: &dyn Fn(f32) -> f32| -> Result<ScalarKeyFrameAnimation> {
+                let a = c.CreateScalarKeyFrameAnimation()?;
+                a.InsertKeyFrame(0.0, of(done))?;
+                // The turns of `at`: where it starts to move and where it has reached the end.
+                for turn in [r.w * 0.55 / w, 1.0 - r.w * 0.45 / w] {
+                    if w > r.w && turn > done && turn < 1.0 {
+                        a.InsertKeyFrameWithEasingFunction((turn - done) / (1.0 - done), of(turn), &linear)?;
+                    }
+                }
+                a.InsertKeyFrameWithEasingFunction(1.0, of(1.0), &linear)?;
+                a.SetDuration(span(left))?;
+                Ok(a)
+            };
+            rest.StartAnimation(h!("LeftInset"), &run(&|v| v * w)?)?;
+            over.StartAnimation(h!("RightInset"), &run(&|v| (1.0 - v) * w)?)?;
+            along.StartAnimation(h!("Offset.X"), &run(&at)?)?;
+        }
+        Ok(Karaoke { visual, _layers: layers })
     }
 }
 

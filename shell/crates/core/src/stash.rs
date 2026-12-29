@@ -182,6 +182,9 @@ pub fn is_shot(program: &str, keys: Option<u64>) -> bool {
 pub struct Stash {
     pub items: Vec<StashItem>,
     next: u64,
+    /// Instead of `OTHERS`.
+    #[serde(skip)]
+    pub most: Option<usize>,
 }
 
 impl Stash {
@@ -211,7 +214,7 @@ impl Stash {
     }
     /// Let go of the oldest ones of a kind while there are too many. The newest always stays.
     fn trim(&mut self, image: bool) -> Vec<String> {
-        let (most, bytes) = if image { (Self::PICTURES, Self::PICTURE_BYTES) } else { (Self::OTHERS, Self::TEXT_BYTES) };
+        let (most, bytes) = if image { (Self::PICTURES, Self::PICTURE_BYTES) } else { (self.most.unwrap_or(Self::OTHERS), Self::TEXT_BYTES) };
         let mut gone = vec![];
         loop {
             let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
@@ -263,6 +266,14 @@ fn images(v: &[StashItem]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn as_many_texts_as_wanted() {
+        let mut s = Stash { most: Some(20), ..Stash::default() };
+        for i in 0..30 {
+            s.push(StashKind::Text(i.to_string()), i, None);
+        }
+        assert_eq!(s.items.len(), 20);
+    }
     #[test]
     fn one_flight_per_capture_not_one_per_clipboard_message() {
         let mut offers = ShotOffers::default();
