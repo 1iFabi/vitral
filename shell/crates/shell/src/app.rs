@@ -908,6 +908,7 @@ impl App {
                 self.wallpaper(true);
             }
             Ev::Call(Call::Look) => self.wallpaper(false),
+            Ev::Call(Call::Peek) => self.peek_key(!keys::PEEKING.load(Relaxed)),
             Ev::Colour(c) => {
                 self.wall_told = Some(Instant::now());
                 self.st.accent = smooth_core::color::rgb(c);

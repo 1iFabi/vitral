@@ -37,6 +37,7 @@ const HELP: &str = "vitral-shell [option]
   --guide       start, and show what can be done with it
   --home DIR    keep settings and lists there; goes before the others
   --tasks       the Task Manager
+  --peek        show the file picked in the window in front (for the external preview of Arke)
   --quit        end the running copy
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
@@ -100,6 +101,8 @@ fn main() {
                 guard::ended(pid, Duration::from_secs(10));
             }
         }
+        // For the external preview of Arke, which adds the file; the running copy asks for it itself.
+        "--peek" => drop(win::call(win::Call::Peek)),
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),

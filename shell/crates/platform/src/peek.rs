@@ -210,6 +210,8 @@ fn icon_in(x: i32, y: i32, w: i32, h: i32) -> Option<(i32, i32, i32)> {
 
 /// How often the folder is asked what is picked now.
 const TURN: Duration = Duration::from_millis(25);
+/// Arke tells everything it has open each time.
+const TURN_ARKE: Duration = Duration::from_millis(100);
 /// Going from one file to the next there can be a moment without any.
 const GAP: Duration = Duration::from_millis(200);
 
@@ -219,12 +221,12 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut open: Option<Open> = None;
         loop {
             let c = match &open {
-                Some(_) => rx.recv_timeout(TURN),
+                Some(o) => rx.recv_timeout(if o.arke { TURN_ARKE } else { TURN }),
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match c {
                 Ok(Cmd::Open(w, h)) => {
-                    let mut o = Open { room: (w, h), from: None, shown: None, pdf: None, missed: None };
+                    let mut o = Open { room: (w, h), from: None, shown: None, pdf: None, missed: None, arke: false };
                     match o.look() {
                         Now::File(p) if aside(needs_space) != Some(true) => {
                             o.load(p, &post);
@@ -233,7 +235,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                         _ => {
                             // There is nothing to see: the folder gets its key after all.
                             crate::keys::PEEKING.store(false, Relaxed);
-                            crate::keys::space();
+                            // Arke has had its key already, and would only ask again.
+                            if !o.arke {
+                                crate::keys::space();
+                            }
                         }
                     }
                 }
@@ -291,14 +296,25 @@ struct Open {
     /// Since when there has been nothing.
     missed: Option<Instant>,
     pdf: Option<Viewer>,
+    /// It is Arke that was asked last.
+    arke: bool,
 }
 impl Open {
     fn look(&mut self) -> Now {
         let Some(at) = list() else {
             // Between two windows there may be none in front, and our own buttons change nothing.
             let front = unsafe { GetForegroundWindow() };
+            self.arke = crate::arke::is(front);
+            if self.arke {
+                return match crate::arke::picked(front) {
+                    Ok(p) => p.map_or(Now::Nothing, Now::File),
+                    Err(_) if self.shown.is_some() => Now::Same,
+                    Err(_) => Now::Nothing,
+                };
+            }
             return if self.shown.is_some() && (front.is_invalid() || crate::keys::ours(front)) { Now::Same } else { Now::Nothing };
         };
+        self.arke = false;
         if self.from.as_ref().is_none_or(|f| f.0 != at) {
             self.from = desktop::view(at).ok().map(|v| (at, v.1));
         }
@@ -308,10 +324,10 @@ impl Open {
         }
     }
     fn load(&mut self, path: String, post: &Post<Event>) {
-        let (room, pdf, p) = (self.room, &mut self.pdf, &path);
+        let (room, pdf, p, arke) = (self.room, &mut self.pdf, &path, self.arke);
         let read = aside(move || {
             std::thread::scope(|s| {
-                let at = s.spawn(icon_at);
+                let at = s.spawn(move || if arke { None } else { icon_at() });
                 let at = std::cell::LazyCell::new(|| at.join().ok().flatten());
                 if pdf.is_none() && kind(p) == Kind::Pdf {
                     // The first one takes a while to begin with. Its paper can already come out of the icon.

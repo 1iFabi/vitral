@@ -71,6 +71,8 @@ pub enum Call {
     Wall = 3,
     /// Something else is on the desktop.
     Look = 4,
+    /// Show the file picked in the window in front, or put it away. 5 is a colour.
+    Peek = 6,
 }
 
 thread_local! {
@@ -235,7 +237,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
             _ if m == call && call != 0 && w.0 == COLOUR => push(Ev::Colour(l.0 as u32)),
-            _ if m == call && call != 0 => push(Ev::Call([Call::Quit, Call::Wall, Call::Look].into_iter().find(|c| *c as usize == w.0).unwrap_or(Call::Show))),
+            _ if m == call && call != 0 => push(Ev::Call([Call::Quit, Call::Wall, Call::Look, Call::Peek].into_iter().find(|c| *c as usize == w.0).unwrap_or(Call::Show))),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)

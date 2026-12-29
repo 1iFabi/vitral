@@ -302,9 +302,12 @@ fn peek(vk: u16, down: bool) -> (bool, bool) {
     if !open && v == VK_ESCAPE {
         return (false, false);
     }
-    let there = crate::peek::list().is_some() || open && ours(unsafe { GetForegroundWindow() });
-    let typing = !open && unsafe { GetTickCount64() }.saturating_sub(TYPED.load(Relaxed)) < NAME;
-    (there && !open && !typing, there && open)
+    let front = unsafe { GetForegroundWindow() };
+    // Arke calls by itself when space is for a file. With one shown, a space right after a letter is for its search.
+    let arke = open && crate::arke::is(front);
+    let there = crate::peek::list().is_some() || arke || open && ours(front);
+    let typing = (!open || arke && v == VK_SPACE) && unsafe { GetTickCount64() }.saturating_sub(TYPED.load(Relaxed)) < NAME;
+    (there && !open && !typing, there && open && !typing)
 }
 
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
