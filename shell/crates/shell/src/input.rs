@@ -109,6 +109,11 @@ impl App {
         if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) || !self.at_edge(&self.screens[n]) {
             return;
         }
+        if crate::layout::strip(&self.st, self.screens[n].m.id).is_some_and(|s| s.0 == crate::layout::Edge::Top) {
+            // The tabs of a browser are there too: it takes a moment longer, and meanwhile clicks go to the window.
+            self.screens[n].called(true);
+            return self.after(Tick::Reveal, 300);
+        }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
         self.screens[n].touched(self.motion, x);
         self.after(Tick::Reveal, 30);

@@ -26,6 +26,11 @@ choice!(
     Hide { Never, Covered, Always }
 );
 choice!(
+    /// Beside the taskbar of Windows the islands are at the top, where a maximised window has its buttons. `Aside`: they
+    /// leave until the edge is touched. `Below`: the window begins below them.
+    Maximised { Aside, Below }
+);
+choice!(
     /// Which limit of an account stands for all of them.
     Number { Fullest, Session, Week }
 );
@@ -277,6 +282,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Only beside the taskbar of Windows, and while the bar never hides.
+    pub maximised: Maximised,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -504,6 +511,7 @@ impl Default for Bar {
 
             hide: Hide::Never,
             reserve_space: true,
+            maximised: Maximised::Aside,
             icon_size: 28.0,
             magnify: true,
             middle_click_closes: false,

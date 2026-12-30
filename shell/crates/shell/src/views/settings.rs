@@ -757,6 +757,11 @@ fn bar_rows(l: &mut List) {
         picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
     );
     l.under(|l| match cfg.bar.hide {
+        Hide::Never if !cfg.general.replace_taskbar => l.pick(
+            tr("Over a maximised window"),
+            tr("They come back with the Windows taskbar, or at the upper edge if that one is always there."),
+            picks!(cfg.bar.maximised, bar.maximised; tr("They leave") => Maximised::Aside, tr("It begins below") => Maximised::Below),
+        ),
         Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
         Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
         Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),

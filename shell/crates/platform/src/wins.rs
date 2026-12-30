@@ -475,7 +475,7 @@ pub enum Change {
     List,
     /// Another process took the foreground.
     Foreground,
-    /// The window in front moved or changed size; only with `FOLLOW`.
+    /// The window in front moved or changed size, or the taskbar of Windows came out; only with `FOLLOW`.
     Moved,
     /// A taskbar window of Explorer was shown.
     Taskbar,
@@ -489,6 +489,7 @@ const MOVES: Duration = Duration::from_millis(50);
 thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
+    static BAR: Cell<Option<(u32, HWINEVENTHOOK)>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -538,6 +539,15 @@ pub fn watch(post: Post<Change>) {
     /// Places are reported for everything that moves, the pointer included, so listen to one thread only.
     fn follow(h: HWND) {
         unsafe {
+            // The taskbar of Windows as well, which may hide by itself. After a restart of Explorer it is another one.
+            let bar = crate::taskbar::explorer_bars().first().map_or(0, |b| GetWindowThreadProcessId(*b, None));
+            if bar != 0 && FOLLOW.load(Relaxed) && BAR.get().is_none_or(|b| b.0 != bar) {
+                if let Some((_, old)) = BAR.take() {
+                    let _ = UnhookWinEvent(old);
+                }
+                let e = EVENT_OBJECT_LOCATIONCHANGE;
+                BAR.set(Some((bar, SetWinEventHook(e, e, None, Some(hook), 0, bar, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS))));
+            }
             if let Some(old) = FOLLOWED.take() {
                 let _ = UnhookWinEvent(old);
             }

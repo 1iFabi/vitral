@@ -743,6 +743,7 @@ impl App {
                 }
             }
             Tick::Reveal => {
+                self.screens.iter_mut().for_each(|s| s.called(false));
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
@@ -1606,12 +1607,11 @@ impl App {
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
-        let c = &self.st.cfg;
         // A window that is maximised or no longer moves the islands, too.
         wins::FOLLOW.store(true, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let on = crate::layout::reserves(&self.st) && !self.run.trial;
         for s in &mut self.screens {
-            s.reserve(on);
+            s.reserve(crate::layout::strip(&self.st, s.m.id).filter(|_| on));
         }
     }
 
@@ -1738,9 +1738,17 @@ impl App {
             self.st.sheet_covered = hides;
             self.dirty |= topic::VIEW;
         }
+        let g = &self.st.cfg.general;
+        let main = self.screens.iter().find(|s| s.m.id == self.st.main).filter(|_| !g.replace_taskbar && !g.only);
+        let win_bar = main.and_then(|s| taskbar::hiding(s.m.id).map(|(h, out)| (h as f32 / s.scale, out)));
+        if win_bar.map(|b| b.0) != self.st.win_bar.map(|b| b.0) {
+            self.dirty |= topic::VIEW;
+        }
+        self.st.win_bar = win_bar;
         for s in &self.screens {
-            let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area());
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+            let area = crate::layout::strip(&self.st, s.m.id).map(|t| s.area(t));
+            let reaches = |w: &wins::Win| !w.minimized && area.is_some_and(|a| wins::reaches(w.hwnd, s.m.id, a));
+            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) || crate::layout::aside(&self.st, s.m.id) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -1768,6 +1776,10 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
+        let main = self.st.main;
+        if self.revealed.is_none() && win_bar.is_some_and(|b| b.1) && crate::layout::lift(&self.st, main).is_some() && self.screens.iter().any(|s| s.m.id == main && self.near(s)) {
+            self.revealed = Some(main);
+        }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
@@ -1786,7 +1798,8 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id);
-            self.screens[n].keep_off(full);
+            let edge = crate::layout::strip(&self.st, id).map(|s| s.0).filter(|_| crate::layout::lift(&self.st, id).is_none());
+            self.screens[n].keep_off(full, edge);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1851,10 +1864,26 @@ impl App {
         (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
+        // The taskbar of Windows is called there, and the islands come along.
+        crate::layout::lift(&self.st, s.m.id).is_none() && self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && self.on_our_side(s)
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
+        let far = match crate::layout::strip(&self.st, s.m.id) {
+            // The tabs of the window begin right there.
+            Some((crate::layout::Edge::Top, h)) => h + crate::layout::lift(&self.st, s.m.id).unwrap_or(0.0),
+            _ => 80.0,
+        };
+        self.depth(s).is_some_and(|d| (d as f32) < far * s.scale) && self.on_our_side(s)
+    }
+    /// Beside the taskbar of Windows the lower edge is not ours, nor is the corner with the buttons of the window.
+    fn on_our_side(&self, s: &Overlay) -> bool {
+        let (x, y) = self.pointer();
+        let (x, y) = s.point(x - s.m.x, y - s.m.y);
+        match crate::layout::strip(&self.st, s.m.id) {
+            _ if crate::layout::lift(&self.st, s.m.id).is_some() => crate::layout::edge_at(s.ctx, y) == crate::layout::Edge::Bottom,
+            Some((crate::layout::Edge::Top, _)) => crate::layout::edge_at(s.ctx, y) == crate::layout::Edge::Top && x < s.ctx.w - crate::layout::BUTTONS,
+            strip => strip.is_some(),
+        }
     }
 
     fn power(&mut self) {
@@ -2621,7 +2650,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), g.peek, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), g.peek, g.clips_key && c.feeds.clipboard, (c.bar.reserve_space, c.bar.maximised), c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

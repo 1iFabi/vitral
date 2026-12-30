@@ -3,7 +3,7 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Balance, End, Island, Place};
+use smooth_core::config::{Balance, End, Hide, Island, Maximised, Place};
 use smooth_core::layout::{fit_apps, side_by_side};
 use smooth_core::{rect, Rect};
 
@@ -17,6 +17,10 @@ const TOP: f32 = 10.0;
 const FOOT: f32 = 8.0;
 /// The strip at the bottom kept free for the apps and what stands beside them.
 pub const STRIP: f32 = bar::DOCK;
+/// The one at the top, for the islands beside the taskbar of Windows.
+const HEAD: f32 = TOP + bar::H + GAP;
+/// What the buttons of a maximised window take of the upper edge, at the right: three, and a fourth in browsers.
+pub const BUTTONS: f32 = 200.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -43,6 +47,38 @@ fn wide(st: &State, monitor: isize) -> bool {
 pub fn both(st: &State, monitor: isize) -> bool {
     monitor == st.main && st.cfg.general.replace_taskbar && !st.cfg.general.only && !wide(st, monitor)
 }
+/// The strip of a screen that belongs to the bar, if there is one: its edge and how high it is.
+pub fn strip(st: &State, monitor: isize) -> Option<(Edge, f32)> {
+    let g = &st.cfg.general;
+    match () {
+        _ if g.replace_taskbar => Some((Edge::Bottom, STRIP)),
+        // The lower edge belongs to the bar of Windows, and only the main screen has islands at the top.
+        _ if !g.only && monitor == st.main => Some((Edge::Top, HEAD)),
+        _ => None,
+    }
+}
+/// Whether the bar keeps maximised windows off its strip.
+pub fn reserves(st: &State) -> bool {
+    let b = &st.cfg.bar;
+    b.hide == Hide::Never && if st.cfg.general.replace_taskbar { b.reserve_space } else { b.maximised == Maximised::Below }
+}
+/// The islands at the top leave, because a maximised window has its buttons there.
+pub fn aside(st: &State, monitor: isize) -> bool {
+    let b = &st.cfg.bar;
+    b.hide == Hide::Never && b.maximised == Maximised::Aside && wide(st, monitor) && strip(st, monitor).is_some_and(|s| s.0 == Edge::Top)
+}
+/// They are on top of a maximised window, and leave its buttons free.
+pub fn on_window(st: &State, monitor: isize) -> bool {
+    wide(st, monitor) && !reserves(st) && strip(st, monitor).is_some_and(|s| s.0 == Edge::Top)
+}
+/// They stand on the taskbar of Windows then, and come and go with it: how high that is.
+pub fn lift(st: &State, monitor: isize) -> Option<f32> {
+    st.win_bar.map(|b| b.0).filter(|_| on_window(st, monitor))
+}
+/// Where a row ends.
+fn end(st: &State, ctx: Ctx) -> f32 {
+    ctx.w - if on_window(st, ctx.monitor) && lift(st, ctx.monitor).is_none() { BUTTONS } else { SIDE }
+}
 /// Which edge an island is at.
 pub fn edge(st: &State, ctx: Ctx, i: Island) -> Edge {
     let low = match st.carried {
@@ -51,6 +87,7 @@ pub fn edge(st: &State, ctx: Ctx, i: Island) -> Edge {
     };
     match () {
         _ if i == Island::Apps || ctx.monitor != st.main => Edge::Bottom,
+        _ if lift(st, ctx.monitor).is_some() => Edge::Bottom,
         // The lower edge belongs to the bar of Windows.
         _ if !st.cfg.general.replace_taskbar => Edge::Top,
         _ if low || wide(st, ctx.monitor) => Edge::Bottom,
@@ -67,7 +104,8 @@ fn low(st: &State, monitor: isize) -> Mode {
 }
 /// The row an island stands in.
 pub fn mode(st: &State, ctx: Ctx, i: Island) -> Mode {
-    if edge(st, ctx, i) == Edge::Top {
+    // On the taskbar of Windows it is the same row, only lower.
+    if edge(st, ctx, i) == Edge::Top || i != Island::Apps && lift(st, ctx.monitor).is_some() {
         Mode::Top
     } else {
         low(st, ctx.monitor)
@@ -185,20 +223,23 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>) -> V
         return all;
     }
     if !st.cfg.general.replace_taskbar {
-        all.retain(|p| edge(st, *ctx, p.0) == Edge::Top);
+        all.retain(|p| mode(st, *ctx, p.0) == Mode::Top);
     }
     if let Some(w) = bar::line_width(st, sh).filter(|_| held.is_none()) {
-        make_room(&mut all, w, *ctx, mode(st, *ctx, Island::Pill));
+        make_room(&mut all, w, *ctx, mode(st, *ctx, Island::Pill), end(st, *ctx));
+    }
+    if let Some(up) = lift(st, ctx.monitor) {
+        all.iter_mut().for_each(|(_, r)| r.y = ctx.h - up - GAP - r.h);
     }
     all
 }
 /// The music takes up to `w` for a line of the song, as far as there is nothing beside it: no other island moves.
-fn make_room(all: &mut [(Island, Rect)], w: f32, ctx: Ctx, mode: Mode) {
+fn make_room(all: &mut [(Island, Rect)], w: f32, ctx: Ctx, mode: Mode, end: f32) {
     let Some(k) = all.iter().position(|p| p.0 == Island::Pill) else { return };
     let me = all[k].1;
     let others = || row(all, ctx, mode).filter(|p| p.0 != Island::Pill).map(|p| p.1);
     let lo = others().filter(|r| r.cx() < me.cx()).map(|r| r.right() + GAP).fold(SIDE, f32::max);
-    let hi = others().filter(|r| r.cx() >= me.cx()).map(|r| r.x - GAP).fold(ctx.w - SIDE, f32::min);
+    let hi = others().filter(|r| r.cx() >= me.cx()).map(|r| r.x - GAP).fold(end, f32::min);
     let off = me.cx() - ctx.w / 2.0;
     // It keeps its middle in the middle of the screen, and elsewhere the end that is nearer to the side.
     let (room, k0) = match () {
@@ -336,7 +377,7 @@ fn line(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>, mode: Mode)
         out.extend(v.into_iter().map(|(i, x, (w, h))| (i, rect(x, if mode == Mode::Top { TOP } else { ctx.h - FOOT - h }, w, h))));
     };
     let Some(dock) = dock else {
-        row(want, SIDE, ctx.w - SIDE);
+        row(want, SIDE, end(st, *ctx));
         return out;
     };
     let (l, r) = want.into_iter().partition(on_left);
@@ -602,8 +643,31 @@ mod tests {
             let all = islands(&st, &sh, &mut ctx, None);
             assert!(!all.is_empty() && all.iter().all(|p| p.1.bottom() < 200.0), "{all:?}");
         }
+        // Over a maximised window they leave, and those called back do not lie on its buttons.
+        assert!(aside(&st, 1) && !reserves(&st) && !aside(&st, 2));
+        assert!(islands(&st, &sh, &mut ctx, None).iter().all(|p| p.1.right() <= 1920.0 - BUTTONS));
+        // Or it begins below them.
+        st.cfg.bar.maximised = Maximised::Below;
+        assert!(reserves(&st) && !aside(&st, 1) && islands(&st, &sh, &mut ctx, None).iter().any(|p| p.1.right() > 1920.0 - BUTTONS));
+        let (edge, h) = strip(&st, 1).unwrap();
+        assert!(edge == Edge::Top && islands(&st, &sh, &mut ctx, None).iter().all(|p| p.1.bottom() <= h));
         st.main = 2;
-        assert!(islands(&st, &sh, &mut ctx, None).is_empty());
+        assert!(islands(&st, &sh, &mut ctx, None).is_empty() && strip(&st, 1).is_none());
+        st.cfg.general.only = true;
+        assert_eq!(strip(&st, 2), None);
+        (st.cfg.general.only, st.cfg.general.replace_taskbar) = (false, true);
+        assert_eq!(strip(&st, 1), Some((Edge::Bottom, STRIP)));
+        st.cfg.bar.maximised = Maximised::Aside;
+        assert!(!aside(&st, 1) && !on_window(&st, 1));
+        // One that hides itself takes them along: the same row, right above it.
+        st.cfg.general.replace_taskbar = false;
+        (st.main, st.wide, st.win_bar) = (1, vec![], Some((48.0, false)));
+        let top = islands(&st, &sh, &mut ctx, None);
+        assert!(top.iter().all(|p| p.1.bottom() < 200.0));
+        st.wide = vec![1];
+        let low = islands(&st, &sh, &mut ctx, None);
+        assert!(aside(&st, 1) && low.len() == top.len() && low.iter().all(|p| p.1.bottom() == 1080.0 - 48.0 - GAP), "{low:?}");
+        assert_eq!(low.iter().map(|p| p.0).collect::<Vec<_>>(), top.iter().map(|p| p.0).collect::<Vec<_>>());
     }
     #[test]
     fn a_window_is_pulled_by_its_sides() {

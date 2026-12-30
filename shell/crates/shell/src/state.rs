@@ -643,6 +643,8 @@ pub struct State {
     pub face: Option<String>,
     /// Screens with a maximised window.
     pub wide: Vec<isize>,
+    /// The taskbar of Windows on the main screen, if it hides itself: how high it is, and whether it is out.
+    pub win_bar: Option<(f32, bool)>,
     /// Where on the wheel of colours the pointer was last, and whether the number is shown.
     pub wheel: (f32, f32),
     pub hex: bool,
@@ -829,6 +831,7 @@ impl State {
             user: String::new(),
             face: None,
             wide: vec![],
+            win_bar: None,
             wheel: (0.0, 0.0),
             hex: false,
             wheel_pic: RefCell::default(),

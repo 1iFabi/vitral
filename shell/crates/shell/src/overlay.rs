@@ -211,6 +211,10 @@ pub struct Overlay {
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
+    /// The edge that brings the bar back.
+    edge: Option<Edge>,
+    /// It has been touched just now, and clicks go through until it is known what for.
+    called: bool,
     hide_at: Option<Instant>,
 }
 
@@ -281,6 +285,8 @@ impl Overlay {
             alone: false,
             unseen: false,
             kept_off: false,
+            edge: layout::strip(st, m.id).map(|s| s.0),
+            called: false,
             hide_at: None,
         };
         win::visible(show, true);
@@ -347,18 +353,19 @@ impl Overlay {
     }
 
     /// Keep maximised windows off the bar.
-    pub fn reserve(&mut self, on: bool) {
-        if !on {
+    pub fn reserve(&mut self, strip: Option<(Edge, f32)>) {
+        let Some((edge, h)) = strip else {
             self.strip = None;
             return;
-        }
-        let height = (layout::STRIP * self.scale).round() as i32;
-        self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, false, height);
+        };
+        let height = (h * self.scale).round() as i32;
+        self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, edge == Edge::Top, height);
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
-    pub fn area(&self) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, (layout::STRIP * self.scale).round() as i32);
-        (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h)
+    pub fn area(&self, (edge, h): (Edge, f32)) -> (i32, i32, i32, i32) {
+        let (m, h) = (&self.m, (h * self.scale).round() as i32);
+        let y = if edge == Edge::Top { m.y } else { m.y + m.h - h };
+        (m.x, y, m.x + m.w, y + h)
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
@@ -893,14 +900,19 @@ impl Overlay {
     fn mask(&mut self) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
-        if self.side != Side::Here && !self.kept_off {
+        if self.side != Side::Here && !self.kept_off && !self.called {
             // A thread at the edge brings the bar back.
             let strip = (2.0 * k).round().max(2.0) as i32;
-            v.push((0, self.m.h - strip, self.m.w, self.m.h, 0));
+            match self.edge {
+                Some(Edge::Bottom) => v.push((0, self.m.h - strip, self.m.w, self.m.h, 0)),
+                Some(Edge::Top) => v.push((0, 0, self.m.w - (layout::BUTTONS * k) as i32, strip, 0)),
+                None => {}
+            }
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
         for r in resting {
-            let r = px(self.to_the_edge(r), k);
+            // Without an edge of our own there is the taskbar of Windows.
+            let r = px(if self.edge.is_some() { self.to_the_edge(r) } else { r }, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain(self.beads.iter().map(|b| &b.1)).chain([&self.pop, &self.sheet, &self.menu, &self.sub].into_iter().flatten()) {
@@ -1005,6 +1017,10 @@ impl Overlay {
     }
     /// Where the islands would stand if this one were let go now, for both rows: what one leaves behind keeps its gaps.
     pub fn settled(&self, st: &State, held: &layout::Held) -> Vec<(String, Vec<smooth_core::config::Place>)> {
+        if layout::on_window(st, self.m.id) {
+            // Pushed aside by the buttons of the window: that is not where they belong.
+            return vec![];
+        }
         let mut ctx = self.ctx;
         let mode = layout::mode(st, ctx, held.island);
         let mut all = layout::islands(st, &self.gfx.shared, &mut ctx, Some(&layout::Held { down: true, y: None, ..held.clone() }));
@@ -1017,7 +1033,7 @@ impl Overlay {
     }
     /// Where all stand now, if the bar has chosen that itself.
     pub fn frozen(&self, st: &State, held: &layout::Held) -> Option<Vec<(String, Vec<smooth_core::config::Place>)>> {
-        layout::balanced(st, layout::mode(st, self.ctx, held.island)).then(|| self.settled(st, held))
+        layout::balanced(st, layout::mode(st, self.ctx, held.island)).then(|| self.settled(st, held)).filter(|p| !p.is_empty())
     }
     /// Where the music would be if it were not wider for a line of its song.
     pub fn music_at_rest(&self, st: &State) -> Option<Rect> {
@@ -1127,8 +1143,16 @@ impl Overlay {
         win::raise(self.input);
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
-    pub fn keep_off(&mut self, on: bool) {
-        if std::mem::replace(&mut self.kept_off, on) != on {
+    /// `edge`: the one that calls the bar.
+    pub fn keep_off(&mut self, on: bool, edge: Option<Edge>) {
+        if (self.kept_off, self.edge) != (on, edge) {
+            (self.kept_off, self.edge) = (on, edge);
+            self.mask();
+        }
+    }
+    /// The edge was touched, and whether the pointer stays there is still to be seen.
+    pub fn called(&mut self, on: bool) {
+        if std::mem::replace(&mut self.called, on) != on {
             self.mask();
         }
     }

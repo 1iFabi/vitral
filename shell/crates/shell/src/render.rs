@@ -65,6 +65,9 @@ pub fn run(args: &[String]) -> Result<()> {
         if has("tools") {
             st.cfg.only_tools(true);
         }
+        if has("taskbar") {
+            st.cfg.general.replace_taskbar = false;
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));

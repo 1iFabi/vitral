@@ -49,6 +49,20 @@ pub fn explorer_bars() -> Vec<HWND> {
     out
 }
 
+/// The taskbar of Windows on that monitor, if it lies along the bottom and hides itself: how high it is, and whether it is
+/// out. Seen from outside, because Explorer may take long to answer.
+pub fn hiding(monitor: isize) -> Option<(i32, bool)> {
+    explorer_bars().into_iter().find_map(|h| unsafe {
+        let on = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+        let there = on.0 as isize == monitor && IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(on, &mut m).as_bool();
+        let (s, high) = (m.rcMonitor, r.bottom - r.top);
+        // One that is always there keeps windows off its place.
+        let hides = m.rcWork.bottom == s.bottom && r.top > (s.top + s.bottom) / 2 && r.right - r.left > high;
+        (there && hides).then(|| (high, (r.bottom.min(s.bottom) - r.top) * 4 > high * 3))
+    })
+}
+
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
