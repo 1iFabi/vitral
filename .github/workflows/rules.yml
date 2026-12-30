@@ -1,0 +1,45 @@
+name: Rules
+
+# pull_request_target: a pull request cannot change its own check, and it needs no approval to run.
+# Safe only while it never checks out or runs anything from the pull request.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  text:
+    name: Title and text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: python
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          import os, re, sys
+
+          title = os.environ["TITLE"]
+          body = re.sub(r"<!--.*?-->", "", os.environ["BODY"].replace("\r", ""), flags=re.S)
+          parts = {}
+          for p in re.split(r"^## ", body, flags=re.M)[1:]:
+              name, _, text = p.partition("\n")
+              parts[name.strip()] = text.strip()
+
+          wrong = []
+          kind = re.match(r"(Feature|Style|Fix|Performance|Translation|Docs): \S", title)
+          if not kind:
+              wrong.append("The title must start with Feature:, Style:, Fix:, Performance:, Translation: or Docs:")
+          for name in ["What it does", "Issue", "Tested", "Not tested", "Pictures", "AI help", "Checklist"]:
+              if not parts.get(name):
+                  wrong.append(f'The part "## {name}" is missing or empty')
+          if parts.get("Checklist") and len(re.findall(r"^- \[[xX]\]", parts["Checklist"], flags=re.M)) < 3:
+              wrong.append("The three boxes of the checklist must be ticked")
+
+          for w in wrong:
+              print(f"::error::{w}")
+          if wrong:
+              sys.exit("Rules: https://github.com/1iFabi/vitral/blob/main/CONTRIBUTING.md")
+          print("All in order")
