@@ -1518,10 +1518,11 @@ impl App {
         self.look_around();
     }
 
-    /// A screenshot goes to the pill, and then Windows need not show it in its corner as well.
+    /// A screenshot goes to the pill, as a picture or as a message, and then Windows need not show it in its corner as well.
     fn hide_snips(&self) {
         if !self.run.trial && !self.run.hands_off {
-            notify::hide_snips(self.offers_shots());
+            let a = &self.st.cfg.alerts;
+            notify::hide_snips(self.offers_shots() || a.in_pill && !a.muted.iter().any(|m| m.starts_with(notify::SNIPPING)));
         }
     }
     fn offers_shots(&self) -> bool {
@@ -2629,7 +2630,7 @@ impl App {
         if !self.offers_shots() {
             self.drop_shot();
         }
-        if (was.alerts.shots, &was.feeds) != (now.alerts.shots, &now.feeds) {
+        if (was.alerts.shots, was.alerts.in_pill, &was.alerts.muted, &was.feeds) != (now.alerts.shots, now.alerts.in_pill, &now.alerts.muted, &now.feeds) {
             self.hide_snips();
         }
         if was.alerts.sounds != now.alerts.sounds {
