@@ -1,4 +1,5 @@
-<!-- Title: start with Feature:, Style:, Fix:, Performance:, Translation: or Docs:
+<!-- Send it to the dev branch, not to main.
+     Title: start with Feature:, Style:, Fix:, Performance:, Translation: or Docs:
      Rules: https://github.com/1iFabi/vitral/blob/main/CONTRIBUTING.md -->
 
 ## What it does

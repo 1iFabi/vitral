@@ -28,12 +28,13 @@ From the command line, where the forms do not appear, write the same headings as
 
 ## Pull requests
 
-1. No issue is needed first. If there is one, name it.
-2. Fill in every part of the [template](.github/pull_request_template.md). A check reads the title and the text, and says what is missing.
-3. Change only what your subject needs. No reformatting (do not run `cargo fmt`: it would rewrite whole files), no renames on the way, no version bump.
-4. **Say what you tested and what you did not.** "Not run on Windows" is a good answer; a test that never happened is not.
-5. For anything that can be seen, add a picture or a short video, before and after.
-6. It is merged when the maintainer has read it, built it and run its tests.
+1. **Start from the `dev` branch and send the pull request to `dev`**, never to `main`. The maintainer passes `dev` to `main` when it is ready, and releases come from there.
+2. No issue is needed first. If there is one, name it.
+3. Fill in every part of the [template](.github/pull_request_template.md). A check reads the title and the text, and says what is missing.
+4. Change only what your subject needs. No reformatting (do not run `cargo fmt`: it would rewrite whole files), no renames on the way, no version bump.
+5. **Say what you tested and what you did not.** "Not run on Windows" is a good answer; a test that never happened is not.
+6. For anything that can be seen, add a picture or a short video, before and after.
+7. It is merged when the maintainer has read it, built it and run its tests.
 
 ## Rules of the code
 

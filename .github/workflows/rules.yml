@@ -16,6 +16,8 @@ jobs:
         env:
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.base_ref }}
+          FROM: ${{ github.event.pull_request.head.label }}
         run: |
           import os, re, sys
 
@@ -27,6 +29,8 @@ jobs:
               parts[name.strip()] = text.strip()
 
           wrong = []
+          if os.environ["BASE"] == "main" and os.environ["FROM"] != "1iFabi:dev":
+              wrong.append("Send it to the dev branch, not to main: Edit, beside the title, changes it")
           kind = re.match(r"(Feature|Style|Fix|Performance|Translation|Docs): \S", title)
           if not kind:
               wrong.append("The title must start with Feature:, Style:, Fix:, Performance:, Translation: or Docs:")
