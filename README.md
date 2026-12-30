@@ -56,7 +56,7 @@ Side by side, the real window in its place, in groups you can rename and rearran
 <td width="50%" valign="top"><img src="docs/glass.webp" width="100%" alt="A capsule of liquid glass over the edge between a window and the wallpaper"><br><b>New liquid glass <sup>new</sup></b><br>Made again from scratch: clearer, and it bends what is behind it at the edges. The earlier one, two blurred ones and a plain colour are there too.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The music island and the clock are carried from the top of the screen to the bottom, beside the dock"><br><b>Islands above or below <sup>new</sup></b><br>Drag each one to where you want it: up, down, left or right. Guides show the free space and the symmetric spot.</td>
+<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The music island and the clock are carried from the top of the screen to the bottom, beside the dock"><br><b>Islands above or below <sup>new</sup></b><br>Drag each one to the top or the bottom of the screen. Guides show the free space and the symmetric spot.</td>
 <td width="50%" valign="top"><img src="docs/quick.webp" width="100%" alt="Quick settings open as separate pieces of glass; sound, light and connection unfold"><br><b>Quick settings in pieces <sup>new</sup></b><br>Sound, light, connection, power and quiet, each in its own piece of glass that unfolds. Every app has its own volume.</td>
 </tr>
 <tr>
