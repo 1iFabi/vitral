@@ -2,6 +2,7 @@
 use std::time::Instant;
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
@@ -25,7 +26,7 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
-    /// The busiest graphics card, as Task Manager counts 3D work.
+    /// The dedicated graphics card, or the integrated one where there is no other, as Task Manager counts 3D work.
     pub gpu: f32,
     pub mem_used: u64,
     pub mem_total: u64,
@@ -172,10 +173,12 @@ struct Cards {
     buf: Vec<PDH_FMT_COUNTERVALUE_ITEM_W>,
     /// The share of each program at the last look, by process.
     programs: std::collections::HashMap<u32, f32>,
+    /// The card that counts, and who knows whether the cards are still the same.
+    main: Option<(IDXGIFactory6, String)>,
 }
 impl Cards {
     fn new() -> Cards {
-        let mut c = Cards { query: Default::default(), counter: Default::default(), buf: vec![], programs: Default::default() };
+        let mut c = Cards { query: Default::default(), counter: Default::default(), buf: vec![], programs: Default::default(), main: None };
         unsafe {
             if PdhOpenQueryW(None, 0, &mut c.query) == 0 {
                 PdhAddEnglishCounterW(c.query, w!(r"\GPU Engine(*engtype_3D)\Utilization Percentage"), 0, &mut c.counter);
@@ -197,7 +200,13 @@ impl Cards {
                 return 0.0;
             }
             let good = self.buf[..n as usize].iter().filter(|i| i.FmtValue.CStatus <= PDH_CSTATUS_NEW_DATA);
-            let all: Vec<_> = good.map(|i| (i.szName.to_string().unwrap_or_default(), i.FmtValue.Anonymous.doubleValue)).collect();
+            let mut all: Vec<_> = good.map(|i| (i.szName.to_string().unwrap_or_default(), i.FmtValue.Anonymous.doubleValue)).collect();
+            if !self.main.as_ref().is_some_and(|m| m.0.IsCurrent().as_bool()) {
+                self.main = strongest().ok();
+            }
+            if let Some((_, card)) = &self.main {
+                all.retain(|(name, _)| on(name, card));
+            }
             self.programs = programs(&all);
             busiest(all.into_iter())
         }
@@ -207,6 +216,18 @@ impl Drop for Cards {
     fn drop(&mut self) {
         unsafe { PdhCloseQuery(self.query) };
     }
+}
+/// The card Windows gives to games: a dedicated one goes before the integrated one.
+fn strongest() -> Result<(IDXGIFactory6, String)> {
+    unsafe {
+        let f: IDXGIFactory6 = CreateDXGIFactory1()?;
+        let id = f.EnumAdapterByGpuPreference::<IDXGIAdapter1>(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)?.GetDesc1()?.AdapterLuid;
+        Ok((f, format!("0x{:08x}_0x{:08x}", id.HighPart, id.LowPart)))
+    }
+}
+/// Whether the engine with this name is on that card.
+fn on(name: &str, card: &str) -> bool {
+    name.split_once("_luid_").and_then(|n| n.1.get(..card.len())).is_some_and(|c| c.eq_ignore_ascii_case(card))
 }
 /// `pid_4_luid_0x0_0x1234_phys_0_eng_0_engtype_3D`: all programs of a card together, then the busiest card.
 fn busiest(all: impl Iterator<Item = (String, f64)>) -> f32 {
@@ -314,6 +335,12 @@ mod tests {
         let p = programs(&[e(1, "0xA", 10.0), e(12, "0xA", 15.0), e(1, "0xB", 20.0)]);
         assert!((p[&1] - 0.3).abs() < 1e-6 && (p[&12] - 0.15).abs() < 1e-6);
     }
+    #[test]
+    fn an_engine_is_on_its_card() {
+        let name = "pid_4_luid_0x00000000_0x00014F55_phys_0_eng_0_engtype_3D";
+        assert!(on(name, "0x00000000_0x00014f55"));
+        assert!(!on(name, "0x00000000_0x00014b44") && !on("pid_4", "0x00000000_0x00014f55"));
+    }
     /// `cargo test -- --ignored --nocapture cards`: what it says here, and what it costs.
     #[test]
     #[ignore]
@@ -321,7 +348,7 @@ mod tests {
         let mut c = Cards::new();
         for _ in 0..4 {
             let t = Instant::now();
-            println!("{:.3} in {:?}", c.busy(), t.elapsed());
+            println!("{:.3} in {:?} on {:?}", c.busy(), t.elapsed(), c.main.as_ref().map(|m| &m.1));
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
     }
