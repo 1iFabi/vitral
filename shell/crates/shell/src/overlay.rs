@@ -107,6 +107,16 @@ pub struct Shown {
     pub window: Option<Panel>,
     /// Where the settings were carried to; without it they are in the middle.
     pub sheet: Option<(f32, f32)>,
+    /// They are being carried. Every screen they reach shows its part.
+    pub tow: Option<Tow>,
+    /// They fill the screen.
+    pub full: bool,
+}
+/// Where the pointer is on the desktop, and where on the window it took hold.
+#[derive(Clone, Copy, Debug)]
+pub struct Tow {
+    pub at: (i32, i32),
+    pub grip: (f32, f32),
 }
 
 /// The layers of a screen, from the top.
@@ -688,7 +698,9 @@ impl Overlay {
     }
     /// The settings on this screen, in their own window.
     fn settle(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
-        let Some(p) = shown.window.as_ref().filter(|p| p.monitor == self.m.id) else {
+        // While it is carried the first window stays, wherever it is: it has the pointer.
+        let here = |p: &&Panel| p.monitor == self.m.id || shown.tow.is_some_and(|t| self.own.is_some() || self.reached(self.towed(st, &p.what, t)));
+        let Some(p) = shown.window.as_ref().filter(here) else {
             if let Some(d) = self.own.take() {
                 win::region(d.input, &[]);
                 d.surface.glass.pop_out(motion.popover().mul_f32(0.8))?;
@@ -697,8 +709,17 @@ impl Overlay {
             return Ok(());
         };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        let s = views::size(st, &self.gfx.shared, self.ctx, &p.what);
-        let r = shown.sheet.map_or_else(|| layout::middle(self.ctx, s), |at| layout::inside(self.ctx, at, s));
+        let s = self.sized(st, &p.what);
+        let mut r = match (shown.tow, shown.sheet) {
+            (Some(t), _) => self.towed(st, &p.what, t),
+            _ if shown.full && matches!(p.what, What::Settings(_)) => self.whole(),
+            (_, Some(at)) => layout::inside(self.ctx, at, s),
+            _ => layout::middle(self.ctx, s),
+        };
+        // Their pages are at the bottom: not under the dock.
+        if shown.tow.is_none() && matches!(p.what, What::Settings(_)) {
+            r.y = r.y.min(self.whole().bottom() - r.h).max(layout::MARGIN);
+        }
         match &mut self.own {
             None => {
                 let m = &self.m;
@@ -710,7 +731,11 @@ impl Overlay {
                 let d = Desk::new(&cx, &self.style, (m.w as f32, m.h as f32), win::window(m.x, m.y, m.w, m.h, name)?, &p.what, r)?;
                 win::visible(d.input, true);
                 win::visible(d.show, true);
-                d.surface.glass.pop_in((r.cx() * self.scale, r.cy() * self.scale), motion.popover())?;
+                if shown.tow.is_some() {
+                    d.surface.glass.show()?;
+                } else {
+                    d.surface.glass.pop_in((r.cx() * self.scale, r.cy() * self.scale), motion.popover())?;
+                }
                 self.own = Some(d);
             }
             Some(d) => {
@@ -718,12 +743,38 @@ impl Overlay {
                 d.covered = st.sheet_covered;
                 // What nobody sees can wait.
                 if !d.covered {
-                    d.surface.update(&cx, &p.what, r, std::mem::take(&mut d.owed), motion.follow().filter(|_| d.surface.what == p.what).or(motion.panel()))?;
+                    let spring = if shown.tow.is_some() { None } else { motion.follow().filter(|_| d.surface.what == p.what).or(motion.panel()) };
+                    d.surface.update(&cx, &p.what, r, std::mem::take(&mut d.owed), spring)?;
                 }
             }
         }
         self.own.iter_mut().for_each(|d| d.cut(self.scale));
         Ok(())
+    }
+    /// The settings go along with the pointer, over the edge of the screen too.
+    pub fn tow(&mut self, st: &State, motion: Motion, shown: &Shown) {
+        let _ = self.settle(st, motion, shown, 0);
+        self.pour(st);
+    }
+    fn towed(&self, st: &State, what: &What, t: Tow) -> Rect {
+        let s = self.sized(st, what);
+        let (x, y) = self.point(t.at.0 - self.m.x, t.at.1 - self.m.y);
+        rect(x - t.grip.0, y - t.grip.1, s.0, s.1)
+    }
+    /// How big their window is here: the settings leave the dock its place.
+    fn sized(&self, st: &State, what: &What) -> (f32, f32) {
+        let (w, h) = views::size(st, &self.gfx.shared, self.ctx, what);
+        (w, if matches!(what, What::Settings(_)) { h.min(self.whole().h.max(views::settings::LEAST.1)) } else { h })
+    }
+    fn reached(&self, r: Rect) -> bool {
+        r.right() > 0.0 && r.x < self.ctx.w && r.bottom() > 0.0 && r.y < self.ctx.h
+    }
+    /// All that windows may take of this screen.
+    fn whole(&self) -> Rect {
+        let (m, k) = (&self.m, self.scale);
+        let (l, t, r, b) = smooth_platform::util::work_area(m.id).unwrap_or((m.x, m.y, m.x + m.w, m.y + m.h));
+        let (l, t, r, b) = (l.max(m.x) - m.x, t.max(m.y) - m.y, r.min(m.x + m.w) - m.x, b.min(m.y + m.h) - m.y);
+        rect(l as f32 / k, t as f32 / k, (r - l) as f32 / k, (b - t) as f32 / k).inset(layout::MARGIN, layout::MARGIN)
     }
     /// The side of the settings that is at this point. The installer has one size.
     pub fn side_of_own(&self, x: f32, y: f32) -> Option<(i8, i8)> {

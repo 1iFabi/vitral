@@ -1489,7 +1489,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         // The settings and the installer are windows: somebody is in the middle of something there.
-        let keep = Shown { window: self.shown.window.take(), sheet: self.shown.sheet, ..Shown::default() };
+        let keep = Shown { window: self.shown.window.take(), sheet: self.shown.sheet, full: self.shown.full, ..Shown::default() };
         self.fronting |= self.own_front;
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (keep, None, None, None, None);
         self.grab = crate::input::Grab::None;
@@ -1657,6 +1657,8 @@ impl App {
         let st = &mut self.st;
         // The settings and the installer are windows like any other. As a minimised one it is in nobody's way.
         st.sheet = list.iter().position(|w| own.contains(&w.hwnd)).map(|i| (i, wins::Win { minimized: true, ..list.remove(i) }));
+        // On their way between two screens there are two of them.
+        list.retain(|w| !own.contains(&w.hwnd));
         if let Some((i, w)) = &st.sheet {
             list.insert(*i, w.clone());
         }
@@ -1727,7 +1729,9 @@ impl App {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
-        let wide: Vec<isize> = self.screens.iter().map(|s| s.m.id).filter(|m| self.st.wins.iter().any(|w| w.monitor == *m && !w.minimized && wins::maximised(w.hwnd))).collect();
+        let full = self.shown.window.as_ref().filter(|p| self.shown.full && matches!(p.what, What::Settings(_))).map(|p| p.monitor);
+        let full = full.filter(|m| self.screen(*m).and_then(|s| s.own()).is_some_and(|h| !win::minimised(h)));
+        let wide: Vec<isize> = self.screens.iter().map(|s| s.m.id).filter(|m| full == Some(*m) || self.st.wins.iter().any(|w| w.monitor == *m && !w.minimized && wins::maximised(w.hwnd))).collect();
         if wide != self.st.wide {
             self.st.wide = wide;
             self.dirty |= topic::VIEW;
@@ -1748,7 +1752,7 @@ impl App {
         for s in &self.screens {
             let area = crate::layout::strip(&self.st, s.m.id).map(|t| s.area(t));
             let reaches = |w: &wins::Win| !w.minimized && area.is_some_and(|a| wins::reaches(w.hwnd, s.m.id, a));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) || crate::layout::aside(&self.st, s.m.id) {
+            if self.st.cfg.bar.hide == Hide::Covered && (full == Some(s.m.id) || self.st.wins.iter().any(reaches)) || crate::layout::aside(&self.st, s.m.id) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -2059,7 +2063,8 @@ impl App {
         self.set_field(None);
         self.focus = None;
         self.own_front = false;
-        self.shown.window = None;
+        (self.shown.window, self.shown.tow, self.shown.full) = (None, None, false);
+        self.after(Tick::Look, 60);
         if self.st.cfg.general.tiny() && !self.st.setup && !self.run.trial {
             // What is left to do needs none of this.
             util::run(&std::env::current_exe().unwrap_or_default().to_string_lossy(), "", false);

@@ -17,6 +17,8 @@ pub const W: f32 = 960.0;
 pub const H: f32 = 700.0;
 /// Smaller than this the pages along the bottom would not fit.
 pub const LEAST: (f32, f32) = (820.0, 600.0);
+/// The upper part, with the name of the page.
+pub const HEAD: f32 = 60.0;
 const STRIP: f32 = 62.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
@@ -74,6 +76,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
     head.cut_right(8.0);
     let field = head.cut_right(250.0);
     ui.field(field.center(field.w, 34.0), Field::Setting, tr("Search in the settings"), Some(g::SEARCH), 13.0);
+    // Which version this is, as quiet as the page allows.
+    let version = concat!("v", env!("CARGO_PKG_VERSION"));
+    head.cut_right(4.0);
+    let q = head.cut_right((ui.p.measure(version, 12.0, 500) + 20.0).ceil());
+    let q = q.center(q.w, 26.0);
+    let newer = st.update.newer().is_some();
+    ui.spot(q, &format!("Vitral {}", env!("CARGO_PKG_VERSION")), 13.0, Act::Open(What::Settings(Page::General)));
+    ui.center(version, q, 12.0, 500, if newer { c.accent } else { c.dim });
     head.cut_left(4.0);
     ui.text(if find.is_some() { tr("Search") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);

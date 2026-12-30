@@ -47,8 +47,8 @@ pub enum Grab {
     Bare { island: Island, x: f32, y: f32 },
     /// An island, and how far from its left side and its top it was taken.
     Island(f32, f32),
-    /// The settings, and where on them they were taken.
-    Sheet(f32, f32),
+    /// The settings, where on them they were taken, where on the desktop that was, and whether they have moved.
+    Sheet { grip: (f32, f32), from: (i32, i32), moved: bool },
     /// Sides of the settings, where they were, and where the pointer took hold.
     Side { edge: (i8, i8), from: Rect, x: f32, y: f32 },
     /// A window hanging on the pointer by its picture.
@@ -240,9 +240,11 @@ impl App {
                 }
             }
             Grab::Island(..) => self.drag_island(x, y),
-            Grab::Sheet(dx, dy) => {
-                let grip = (*dx, *dy);
-                self.carry_sheet(grip);
+            Grab::Sheet { grip, from, moved } => {
+                let (grip, far) = (*grip, (self.last.0 - from.0) as f32);
+                if *moved || far.hypot((self.last.1 - from.1) as f32) > ISLAND_DRAG {
+                    self.carry_sheet(n, grip);
+                }
             }
             Grab::Side { edge, from, x: px, y: py } => {
                 let r = crate::layout::stretched(self.screens[n].ctx, *from, *edge, (x - px, y - py), crate::views::settings::LEAST);
@@ -345,7 +347,7 @@ impl App {
             self.dirty |= topic::PILL;
         }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
-        let side = at.zip(hit.filter(|h| h.1 == Slot::Own)).and_then(|((x, y), _)| self.screens[n].side_of_own(x, y));
+        let side = at.zip(hit.filter(|h| h.1 == Slot::Own)).and_then(|((x, y), _)| self.screens[n].side_of_own(x, y)).filter(|_| !self.shown.full);
         win::cursor(match side {
             Some((0, _)) => IDC_SIZENS,
             Some((_, 0)) => IDC_SIZEWE,
@@ -542,7 +544,7 @@ impl App {
             }
         }
         if let (Slot::Own, Button::Left, Some(s)) = (slot, button, self.screens[n].surface(slot)) {
-            if let Some(edge) = self.screens[n].side_of_own(x, y) {
+            if let Some(edge) = self.screens[n].side_of_own(x, y).filter(|_| !self.shown.full) {
                 let from = s.rect;
                 self.set_field(self.home_field());
                 win::capture(Some(h));
@@ -567,7 +569,7 @@ impl App {
                     let grip = (x - s.rect.x, y - s.rect.y);
                     self.set_field(self.home_field());
                     win::capture(Some(h));
-                    self.grab = Grab::Sheet(grip.0, grip.1);
+                    self.grab = Grab::Sheet { grip, from: self.last, moved: false };
                 }
             } else if button != Button::Right {
                 self.set_field(self.home_field());
@@ -710,6 +712,9 @@ impl App {
                     if to == "+" { self.new_group(Some(h)) } else { self.regroup(h, &to) }
                 }
             }
+            Grab::Sheet { moved: true, .. } => self.drop_sheet(),
+            Grab::Sheet { grip, .. } => self.tap_head(grip.1),
+            Grab::Side { edge: (_, -1), x: px, y: py, .. } if (x - px).hypot(y - py) < ISLAND_DRAG => self.tap_head(0.0),
             Grab::Desk { moved: true, .. } => self.put_down(n),
             Grab::Desk { .. } => {
                 // Twice on the cover brings the player.
@@ -757,7 +762,8 @@ impl App {
                 self.screens.iter_mut().for_each(|s| s.let_go(self.motion, true));
                 self.host(None);
             }
-            Grab::Sheet(..) | Grab::Side { .. } => {}
+            Grab::Sheet { .. } => self.drop_sheet(),
+            Grab::Side { .. } => {}
             Grab::Desk { moved: true, .. } => (0..self.screens.len()).for_each(|n| self.put_down(n)),
             Grab::Text(..) | Grab::Desk { .. } | Grab::Bare { .. } => {}
         }
@@ -970,21 +976,53 @@ impl App {
         self.shown.held = Some(held);
         self.grab = Grab::Island((x - r.x).clamp(0.0, r.w), (y - r.y).clamp(0.0, r.h));
     }
-    /// The settings follow the pointer, also to another screen.
-    fn carry_sheet(&mut self, (dx, dy): (f32, f32)) {
-        let (x, y) = self.last;
-        let on = |m: &smooth_platform::util::Monitor| (m.x..m.x + m.w).contains(&x) && (m.y..m.y + m.h).contains(&y);
-        let Some(k) = self.screens.iter().position(|s| on(&s.m)) else { return };
-        let (id, (x, y)) = (self.screens[k].m.id, self.screens[k].point(x - self.screens[k].m.x, y - self.screens[k].m.y));
-        let to = (x - dx, y - dy);
-        self.shown.sheet = Some(to);
+    /// The settings follow the pointer, also to another screen. While they are between two, both show their part.
+    fn carry_sheet(&mut self, n: usize, mut grip: (f32, f32)) {
+        if std::mem::take(&mut self.shown.full) {
+            // They get their size back, and stay under the pointer.
+            if let (Some(p), Some(s)) = (&self.shown.window, self.screens[n].surface(Slot::Own)) {
+                grip.0 *= crate::views::size(&self.st, &self.gfx.shared, self.screens[n].ctx, &p.what).0 / s.rect.w;
+            }
+            self.after(Tick::Look, 60);
+        }
+        if let Grab::Sheet { grip: g, moved, .. } = &mut self.grab {
+            (*g, *moved) = (grip, true);
+        }
+        let mut at = self.last;
+        let on = |x: i32, y: i32| self.screens.iter().position(|s| (s.m.x..s.m.x + s.m.w).contains(&x) && (s.m.y..s.m.y + s.m.h).contains(&y));
+        let Some(k) = on(at.0, at.1) else { return };
+        let s = &self.screens[k];
+        let (x, y) = s.point(at.0 - s.m.x, at.1 - s.m.y);
+        // Their upper side is what they are carried by, so it does not get lost above.
+        let low = crate::layout::MARGIN - (y - grip.1);
+        let low = if low > 0.0 && on(at.0, s.m.y - 1).is_none() { low } else { 0.0 };
+        at.1 += (low * s.scale).round() as i32;
         let Some(p) = &mut self.shown.window else { return };
-        if p.monitor == id {
-            self.screens[k].shift(&self.st, self.motion, to, None);
-        } else {
-            p.monitor = id;
-            self.fronting = true;
+        p.monitor = s.m.id;
+        self.shown.sheet = Some((x - grip.0, y - grip.1 + low));
+        self.shown.tow = Some(crate::overlay::Tow { at, grip });
+        for s in &mut self.screens {
+            s.tow(&self.st, self.motion, &self.shown);
+        }
+    }
+    /// Let go, they are on one screen again, and all of them.
+    fn drop_sheet(&mut self) {
+        if self.shown.tow.take().is_some() {
+            self.fronting = !self.run.hands_off;
             self.dirty |= topic::VIEW;
+            self.after(Tick::Look, 60);
+        }
+    }
+    /// Twice on the upper part, so many units from the top: the whole screen, and back.
+    fn tap_head(&mut self, y: f32) {
+        let now = Instant::now();
+        if y > crate::views::settings::HEAD || !matches!(self.shown.window, Some(Panel { what: What::Settings(_), .. })) {
+            self.tapped = None;
+        } else if self.tapped.replace(now).is_some_and(|t| now - t < win::double_click()) {
+            self.tapped = None;
+            self.shown.full ^= true;
+            self.dirty |= topic::VIEW;
+            self.after(Tick::Look, 60);
         }
     }
     fn drag_island(&mut self, x: f32, y: f32) {

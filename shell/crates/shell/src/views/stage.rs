@@ -189,6 +189,8 @@ fn fit(ui: &mut Ui, st: &State, w: &What, r: Rect) {
 fn desk(ui: &mut Ui, r: Rect, wide: f32, here: Page) {
     let st = ui.st;
     wall(ui, r);
+    // Never larger than life: it is only so high, and its pieces would lie on each other.
+    let wide = wide.max(r.w);
     let k = r.w / wide;
     let mut ctx = Ctx { apps: 0, monitor: st.main, w: wide, h: r.h / k };
     st.model.set(true);

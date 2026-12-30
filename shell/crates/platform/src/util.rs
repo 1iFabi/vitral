@@ -182,6 +182,11 @@ pub struct Monitor {
     pub scale: f32,
     pub primary: bool,
 }
+/// What windows may take of a monitor: `left, top, right, bottom`.
+pub fn work_area(id: isize) -> Option<(i32, i32, i32, i32)> {
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(HMONITOR(id as _), &mut m) }.as_bool().then(|| (m.rcWork.left, m.rcWork.top, m.rcWork.right, m.rcWork.bottom))
+}
 pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         unsafe {
