@@ -261,14 +261,12 @@ pub fn at_rest(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>) -> V
     }
     out
 }
-/// One row of islands; the apps are in the lower one.
-fn line(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>, mode: Mode) -> Vec<(Island, Rect)> {
+/// Where each island of a row would like to be, from the places kept for `mode`: its left side and its size.
+fn wishes(st: &State, sh: &Shared, ctx: Ctx, mode: Mode, here: impl Fn(&Island) -> bool) -> Vec<(Island, f32, (f32, f32))> {
     let order = &st.cfg.bar.order;
-    let screen = *ctx;
-    let here = |i: &Island| belongs(st, screen, *i, mode) && !held.is_some_and(|h| h.monitor == screen.monitor && h.y.is_some() && h.island == *i);
     let (left, middle, right): (Vec<Island>, _, Vec<Island>) = match mode {
         Mode::Top => {
-            let order: Vec<_> = order.iter().copied().filter(here).collect();
+            let order: Vec<_> = order.iter().copied().filter(&here).collect();
             // Without a clock everything but the menu is on the left.
             let at = order.iter().position(|i| *i == Island::Clock);
             let split = at.or(order.iter().position(|i| *i == Island::Status)).unwrap_or(order.len());
@@ -294,13 +292,12 @@ fn line(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>, mode: Mode)
     };
     let usual_right: Vec<_> = right.iter().rev().copied().collect();
     let ends = [(End::Left, of(End::Left, &left)), (End::Right, of(End::Right, &usual_right)), (End::Middle, of(End::Middle, middle.as_slice()))];
-    // Where each would like to be.
     let mut want: Vec<(Island, f32, (f32, f32))> = vec![];
     for (end, list) in &ends {
         if *end == End::Middle {
             // One in the very middle, and those that joined it on either side.
             let k = list.iter().position(|p| p.1 == 0.0).unwrap_or(0);
-            let sizes: Vec<_> = list.iter().map(|p| bar::size(st, sh, *ctx, p.0)).collect();
+            let sizes: Vec<_> = list.iter().map(|p| bar::size(st, sh, ctx, p.0)).collect();
             let half = sizes.get(k).map_or(0.0, |s| s.0) / 2.0;
             let mut put = |n: usize, x: f32| {
                 if sizes[n].0 > 0.0 {
@@ -323,7 +320,7 @@ fn line(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>, mode: Mode)
         }
         let mut at = 0.0;
         for (i, gap) in list {
-            let s = bar::size(st, sh, *ctx, *i);
+            let s = bar::size(st, sh, ctx, *i);
             if s.0 <= 0.0 {
                 continue;
             }
@@ -333,6 +330,21 @@ fn line(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>, mode: Mode)
             want.push((*i, x, s));
         }
     }
+    want
+}
+/// One row of islands; the apps are in the lower one.
+fn line(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>, mode: Mode) -> Vec<(Island, Rect)> {
+    let screen = *ctx;
+    let here = |i: &Island| belongs(st, screen, *i, mode) && !held.is_some_and(|h| h.monitor == screen.monitor && h.y.is_some() && h.island == *i);
+    let mut want = if mode == Mode::Foot {
+        // Those a maximised window has sent there stand where they always do then, and move none that was put there.
+        let put = |i: &Island| st.cfg.bar.below.contains(i) || st.carried.is_some_and(|c| c.0 == *i);
+        let mut all = wishes(st, sh, screen, Mode::Foot, |i| here(i) && put(i));
+        all.extend(wishes(st, sh, screen, Mode::Strip, |i| here(i) && !put(i)));
+        all
+    } else {
+        wishes(st, sh, screen, mode, here)
+    };
     if let Some(h) = held.filter(|h| h.monitor == ctx.monitor) {
         for w in &mut want {
             if w.0 == h.island {
@@ -446,6 +458,16 @@ pub fn free(all: &[(Island, Rect)], ctx: Ctx, mode: Mode) -> (Vec<(f32, f32)>, f
     let left = out.iter().map(|g| (g.1.min(half) - g.0).max(0.0)).sum();
     let right = out.iter().map(|g| (g.1 - g.0.max(half)).max(0.0)).sum();
     (out, left, right)
+}
+/// What to remember of a row once one of it was let go, and under which name. Over a maximised window there may be two
+/// kinds in it, those put there and those sent there: the other kind keeps what it has.
+pub fn keep(st: &State, all: &[(Island, Rect)], ctx: Ctx, mode: Mode, island: Island) -> (String, Vec<Place>) {
+    let put = |i: Island| st.cfg.bar.below.contains(&i);
+    if mode != Mode::Foot || !wide(st, ctx.monitor) {
+        return (mode.name().into(), places(all, ctx, mode));
+    }
+    let same: Vec<_> = all.iter().filter(|p| put(p.0) == put(island)).copied().collect();
+    (if put(island) { Mode::Foot } else { Mode::Strip }.name().into(), places(&same, ctx, mode))
 }
 /// How to remember that they are there.
 pub fn places(all: &[(Island, Rect)], ctx: Ctx, mode: Mode) -> Vec<Place> {
@@ -763,6 +785,24 @@ mod tests {
         st.wide = vec![1];
         let at = places(&st, &mut ctx);
         assert!([Island::Pill, Island::Clock, Island::Status].iter().all(|i| at(*i).unwrap().y > 1000.0) && at(Island::Cpu).is_none());
+        // The clock and the menu are where they always are then, and the music where it was put, all of them at rest.
+        let music = at(Island::Pill).unwrap();
+        st.cfg.bar.below.clear();
+        let alone = places(&st, &mut ctx);
+        assert!([Island::Clock, Island::Status].iter().all(|i| at(*i) == alone(*i)) && alone(Island::Pill).unwrap().x == 18.0);
+        st.cfg.bar.below = vec![Island::Pill];
+        st.wide.clear();
+        assert_eq!(places(&st, &mut ctx)(Island::Pill).unwrap(), music);
+        // Whoever moves the clock over that window moves neither the music nor what is kept of it.
+        st.wide = vec![1];
+        let now = islands(&st, &sh, &mut ctx, None);
+        let held = Held { island: Island::Clock, monitor: 1, x: 1400.0, y: None, was: now.iter().map(|p| (p.0, p.1.x)).collect(), down: true };
+        let now = islands(&st, &sh, &mut ctx, Some(&held));
+        let (name, list) = keep(&st, &now, ctx, Mode::Foot, Island::Clock);
+        assert!(name == "strip" && list.iter().all(|p| p.island != Island::Pill));
+        st.cfg.bar.places.insert(name, list);
+        let at = places(&st, &mut ctx);
+        assert!(at(Island::Pill).unwrap() == music && (at(Island::Clock).unwrap().x - 1400.0).abs() < 1.0);
         // On the other screens it is as always.
         st.cfg.bar.below = vec![Island::Cpu];
         ctx.monitor = 2;

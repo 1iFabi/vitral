@@ -1093,7 +1093,7 @@ impl Overlay {
         }
         let other = if mode == layout::Mode::Top { layout::Mode::Foot } else { layout::Mode::Top };
         let two = layout::both(st, self.m.id).then_some(other);
-        [mode].into_iter().chain(two).map(|m| (m.name().into(), layout::places(&all, ctx, m))).collect()
+        [mode].into_iter().chain(two).map(|m| layout::keep(st, &all, ctx, m, held.island)).collect()
     }
     /// Where all stand now, if the bar has chosen that itself.
     pub fn frozen(&self, st: &State, held: &layout::Held) -> Option<Vec<(String, Vec<smooth_core::config::Place>)>> {
