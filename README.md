@@ -26,7 +26,7 @@ and panels that open out of the glass. Fast, light, native: no Electron, no brow
 **[Lock screen](#lock-screen)** &nbsp;·&nbsp;
 **[Credits](#credits)**
 
-<img src="docs/hero.webp" width="100%" alt="The music island opens, a message arrives, the search finds an app and the dock grows under the pointer">
+<img src="docs/hero.webp" width="100%" alt="The music island opens with its lyrics, a message arrives, Alt+Tab turns the windows into stained glass, the search finds an app and the dock grows under the pointer">
 
 </div>
 
@@ -36,7 +36,7 @@ A bar is open all day, so what it costs matters as much as how it looks. The who
 
 | | |
 |---|---|
-| **One file** | About 10 MB, installer included. No runtime to download, nothing else to install. |
+| **One file** | About 11.5 MB, installer included. No runtime to download, nothing else to install. |
 | **Light** | [25 MB in use at rest](#memory), against 140 MB for Windows' own taskbar, Start and search. |
 | **Fast** | A search through 167,000 files answers in 5 to 20 ms. |
 | **Nothing in between** | Rust talks straight to Windows and the graphics card. Many desktop tools carry a whole browser to draw a bar. |
@@ -45,10 +45,23 @@ Rust compiles to native code, has no garbage collector to stop for, and catches 
 
 ## Tour
 
+<img src="docs/alttab.webp" width="100%" alt="The four kinds of Alt+Tab one after the other: side by side, the real window, in groups and as stained glass">
+
+**Four kinds of Alt+Tab <sup>new</sup>**<br>
+Side by side, the real window in its place, in groups you can rename and rearrange, or the whole screen broken into panes of stained glass. Pick yours under *Settings > Tools*, and type to filter.
+
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/walls.webp" width="100%" alt="A fan of wallpapers opens, a search fills it with hills, it turns and one is chosen"><br><b>A fan of wallpapers <sup>new</sup></b><br><kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> opens it. Search <a href="https://wallhaven.cc">Wallhaven</a> or go through your Wallpaper Engine, turn the fan and press Enter. Vitral takes its colours from the one you choose.</td>
+<td width="50%" valign="top"><img src="docs/player.webp" width="100%" alt="The words of the song fill with light as they are sung, the volume opens and the song changes"><br><b>A new player on the desktop <sup>new</sup></b><br>The title fills as the song goes on, and each line of the lyrics fills as it is sung. The classic player is still there.</td>
+<td width="50%" valign="top"><img src="docs/glass.webp" width="100%" alt="A capsule of liquid glass over the edge between a window and the wallpaper"><br><b>New liquid glass <sup>new</sup></b><br>Made again from scratch: clearer, and it bends what is behind it at the edges. The earlier one, two blurred ones and a plain colour are there too.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The music island and the clock are carried from the top of the screen to the bottom, beside the dock"><br><b>Islands above or below <sup>new</sup></b><br>Drag each one to where you want it: up, down, left or right. Guides show the free space and the symmetric spot.</td>
+<td width="50%" valign="top"><img src="docs/quick.webp" width="100%" alt="Quick settings open as separate pieces of glass; sound, light and connection unfold"><br><b>Quick settings in pieces <sup>new</sup></b><br>Sound, light, connection, power and quiet, each in its own piece of glass that unfolds. Every app has its own volume.</td>
+</tr>
+<tr>
 <td width="50%" valign="top"><img src="docs/music.webp" width="100%" alt="Next song, lyrics, mixer and heard songs in the music panel"><br><b>Music</b><br>The queue, the lyrics, a volume for every app and what you have heard, all in one island. Click a heard song and Spotify plays it again.</td>
+<td width="50%" valign="top"><img src="docs/walls.webp" width="100%" alt="A fan of wallpapers opens from the left edge, turns from one to the next, and the chosen one fills the screen"><br><b>A fan of wallpapers</b><br><kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> opens it from the nearest edge of the screen. Search <a href="https://wallhaven.cc">Wallhaven</a> or go through your Wallpaper Engine, turn the fan and press Enter. Vitral takes its colours from the one you choose.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/search.webp" width="100%" alt="Typing three letters finds an app, then another, then another"><br><b>Search</b><br>Press <kbd>Win</kbd> and type: apps, settings, the web. <a href="#file-search">Your files</a> appear as you type, by any part of their name.</td>
@@ -56,31 +69,27 @@ Rust compiles to native code, has no garbage collector to stop for, and catches 
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/dock.webp" width="100%" alt="Previews of open windows, then the icons grow as the pointer passes"><br><b>Dock</b><br>Icons grow under the pointer, and open windows show a live preview. Drag to reorder, right click to change an icon.</td>
-<td width="50%" valign="top"><img src="docs/desk.webp" width="100%" alt="The menu of the desktop, then the menu of a folder with Orca and T3 Code"><br><b>Right click <sup>new</sup></b><br>A clean menu on the desktop and in your folders. It opens a folder in a terminal, Orca or T3 Code. The original is one click away.</td>
+<td width="50%" valign="top"><img src="docs/desk.webp" width="100%" alt="The menu of the desktop, then the menu of a folder with Orca and T3 Code"><br><b>Right click</b><br>A clean menu on the desktop and in your folders. It opens a folder in a terminal, Orca or T3 Code. The original is one click away.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/quick.webp" width="100%" alt="Quick settings open, then the sound page with a volume for every app"><br><b>Quick settings</b><br>Wi-Fi, Bluetooth, sound and power, with night light, focus, screenshots and a colour picker. Every app has its own volume.</td>
 <td width="50%" valign="top"><img src="docs/day.webp" width="100%" alt="The calendar opens and a dinner is added by typing it"><br><b>Calendar</b><br>Click the clock. Type <i>dinner 20:30</i> and it is on your day. It can also show the calendars you already have.</td>
-</tr>
-<tr>
 <td width="50%" valign="top"><img src="docs/notes.webp" width="100%" alt="Notifications from Orca, WhatsApp and Discord"><br><b>Notifications</b><br>They arrive in the middle island with the face of who wrote. The bell keeps them until you clear them.</td>
-<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The processor island is dragged beside the clock"><br><b>Movable islands</b><br>Drag any island along the bar. Guides show the free space and the symmetric spot.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/peek.webp" width="100%" alt="A picture shown large over the desktop"><br><b>A look at a file <sup>new</sup></b><br>Click a file and press <kbd>Space</kbd>: pictures, videos, songs, PDFs and text, without opening a program. Press it again and it closes.</td>
-<td width="50%" valign="top"><img src="docs/tasks.webp" width="100%" alt="The list of processes, with what each one uses"><br><b>Task Manager <sup>new</sup></b><br><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Esc</kbd>. What the PC is busy with, and a page that says in plain words what makes it slow.</td>
+<td width="50%" valign="top"><img src="docs/peek.webp" width="100%" alt="A picture shown large over the desktop"><br><b>A look at a file</b><br>Click a file and press <kbd>Space</kbd>: pictures, videos, songs, PDFs and text, without opening a program. Press it again and it closes.</td>
+<td width="50%" valign="top"><img src="docs/tasks.webp" width="100%" alt="The list of processes, with what each one uses"><br><b>Task Manager</b><br><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Esc</kbd>. What the PC is busy with, and a page that says in plain words what makes it slow.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/wide.webp" width="100%" alt="A window is maximised and the islands move next to the dock"><br><b>Room for your windows</b><br>Maximise one and it gets the whole screen. Music, clock and system icons shrink and settle beside the dock.</td>
-<td width="50%" valign="top"><img src="docs/lock.webp" width="100%" alt="The padlock gives way to the clock, then the four cards open and the colour follows the song"><br><b>Lock screen <sup>optional</sup></b><br>The time and the line being sung. Four icons open music, weather, notifications and power. <a href="#lock-screen">Installed apart</a>.</td>
+<td width="50%" valign="top"><img src="docs/settings.webp" width="100%" alt="Several pages of the settings, then a search in them"><br><b>Settings</b><br>A picture of your own desktop on top: click the part you want to change. Every change shows at once, and there is a search.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/tray.webp" width="100%" alt="An icon is dragged from the panel to the bar"><br><b>Background apps</b><br>They wait behind the arrow. Drag one out to keep it on the bar, right click to take it off.</td>
-<td width="50%" valign="top"><img src="docs/settings.webp" width="100%" alt="Several pages of the settings, then a search in them"><br><b>Settings <sup>new</sup></b><br>A picture of your own desktop on top: click the part you want to change. Every change shows at once, and there is a search.</td>
+<td width="50%" valign="top"><img src="docs/lock.webp" width="100%" alt="The padlock gives way to the clock, then the four cards open and the colour follows the song"><br><b>Lock screen <sup>optional</sup></b><br>The time and the line being sung. Four icons open music, weather, notifications and power. <a href="#lock-screen">Installed apart</a>.</td>
 </tr>
 </table>
 
-<sub>The clips show the real program, some of them sped up. The songs, messages and names in them are examples, and the wallpaper with the character, also on the cover of the installer and in the logo, is not our work.</sub>
+<sub>The clips show the real program, some of them sped up. The songs, messages and names in them are examples, and the wallpapers with characters or drawn scenes are not our work: that goes for the ones in the fan and for the one on the cover of the installer and in the logo.</sub>
 
 ## Everything it does
 
@@ -94,11 +103,11 @@ Take all of it or only a few pieces: each one has its own switch.
 | **Music** | Spotify and any player Windows knows. Lyrics with the line being sung, also on the bar, a cover on the desktop, and the volume of each app. |
 | **Search** | Apps, files, settings and the web with Google, Bing, Brave or DuckDuckGo. `timer 10` starts a timer; `yt`, `gh`, `wiki` or `maps` and some words search there. |
 | **Clipboard** | What you copied, texts, files and pictures, under <kbd>Win</kbd> + <kbd>V</kbd>. Pin what you use often. Off until you allow it. |
-| **Windows** | Its own <kbd>Alt</kbd> + <kbd>Tab</kbd>, where you type to filter, and it steps aside for full-screen games. |
-| **Look** | Four kinds of glass, from thick liquid to one plain colour. Dark, light or automatic, colours from your wallpaper or your own, four sizes of letters. |
+| **Windows** | Its own <kbd>Alt</kbd> + <kbd>Tab</kbd> in four kinds, where you type to filter, and it steps aside for full-screen games. |
+| **Look** | Four kinds of glass, from thick liquid to one plain colour. Dark, light or automatic, colours from your wallpaper, from a wheel or by their code, four sizes of letters. The islands go at the top, at the bottom or some in each place. |
 | **Several screens** | A bar on each one, with all your apps or only those open there. |
 | **For developers** | Folders open in Orca or T3 Code, a new Orca workspace from the right click, and a word when an agent needs you. |
-| **Languages** | English and Spanish. |
+| **Languages** | English, Spanish and French, the last one thanks to [Redmask1974](https://github.com/Redmask1974). |
 
 **Only want the tools?** The installer can leave the Windows taskbar as it is and add just the ones you choose: the search, the look at a file, the fan of wallpapers, the Task Manager and more.
 
@@ -108,7 +117,7 @@ After an update Vitral shows what is new once, with pictures. It stays under *Se
 
 Download **vitral-shell-*version*.exe** from the [latest release](https://github.com/1iFabi/vitral/releases/latest) and open it. It goes step by step, one question at a time: what each piece is, what it changes and whether it is for you. No need to know about computers. In a hurry, go straight to the summary. At the end it shows what to try first, and the tour can be opened again under *Settings > Vitral and you*.
 
-<img src="docs/setup.webp" width="100%" alt="Two pages of the installer: all of Vitral or only the tools, and whether to add the wallpaper picker, each with pictures and an explanation">
+<img src="docs/setup.webp" width="100%" alt="Two pages of the installer: where the islands go and which Alt+Tab to use, each with pictures and an explanation">
 
 **Nothing is installed until you press Install.** *Try without installing* leaves the bar there until you quit it, and the cross at the top closes everything. No administrator rights needed, and every piece can be switched later in the settings.
 
@@ -192,7 +201,7 @@ This compares what each one needs, not what you save: Windows keeps its own part
 <summary>How this was measured, and what it does not mean</summary>
 
 - **In use** is the private working set, the number Task Manager shows. **Reserved** is private bytes, all that a program has asked for, in RAM or not.
-- At rest: nothing open or clicked, about two minutes after starting. Windows was read four times on 26 December 2026. Vitral was read on 28 December: 11 to 21 MB in the first three minutes at rest, up to 25 MB later. Once nothing has been open for 40 seconds it hands back what it no longer needs; before that it holds about 80 MB. With its panels open and music playing Vitral needs more.
+- At rest: nothing open or clicked, about two minutes after starting. Windows was read four times on 26 December 2026. Vitral was read on 29 December in a copy started for the test: 21 to 25 MB. The installed one, on two screens and after hours of use, showed 37 to 46 MB in use and 220 to 295 MB reserved. Once nothing has been open for 15 seconds it hands back what it no longer needs; before that it holds about 80 MB. With its panels open and music playing Vitral needs more.
 - The Windows row, in use and reserved: `explorer.exe` 89 and 426 MB (it also draws the desktop and the folder windows), `SearchHost` with its WebView2 processes 32 and 328 MB, `StartMenuExperienceHost` 17 and 145 MB, `ShellHost` 2 and 50 MB, `ShellExperienceHost` 0 and 83 MB. They were idle behind Vitral, which favours them.
 - **Vitral does not free that memory.** Windows keeps those programs loaded, so Vitral comes on top. The table compares what each one needs, not what you save.
 - The file search is included.
