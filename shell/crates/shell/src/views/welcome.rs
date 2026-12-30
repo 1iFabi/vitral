@@ -38,6 +38,10 @@ const LAST_NEWS: u8 = NEWS + PICTURED;
 pub fn size(step: u8) -> (f32, f32) {
     if is_news(step) { (640.0, 612.0) } else { SIZE }
 }
+/// The scale at which the installer leaves some of the screen to be seen, `h` pixels tall. Its letters stay readable.
+pub fn fitting(scale: f32, h: f32) -> f32 {
+    scale.min((0.7 * h / SIZE.1).max(0.9))
+}
 pub fn is_news(step: u8) -> bool {
     (NEWS..=LAST_NEWS).contains(&step)
 }
@@ -991,6 +995,15 @@ pub fn mark(ui: &Ui, r: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_installer_leaves_room() {
+        // 1080 lines at 125, 150 and 175 %; a large screen and a small one stay as they were.
+        for s in [1.25, 1.5, 1.75] {
+            assert!((fitting(s, 1080.0) * SIZE.1 / 1080.0 - 0.7).abs() < 0.001);
+        }
+        assert_eq!((fitting(1.5, 1440.0), fitting(1.0, 1440.0), fitting(0.88, 768.0)), (1.5, 1.0, 0.88));
+        assert!(fitting(1.25, 768.0) * SIZE.1 < 768.0);
+    }
     #[test]
     fn the_pages_follow_the_answers() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
