@@ -782,10 +782,13 @@ impl Overlay {
     pub fn pour(&self, st: &State) {
         let Some(l) = &self.liquid else { return };
         let bar = self.bar.iter().filter(|b| self.side.shows(b.0)).map(|(i, s)| Pane { rainbow: *i == Island::Apps && st.look.animations, turns: *i == Island::Apps && st.look.animations && self.near.get(), ..s.glass.pane() });
-        let above = [&self.pop, &self.sheet, &self.menu, &self.sub, &self.tip, &self.cargo].into_iter().flatten();
+        // All glass is one picture, and a panel shows whatever is painted where it is. So what lies on panels, or is
+        // on its way out, is painted before them, or its outline would show through them while it fades.
+        let first = self.leaving.iter().map(|x| &x.0).chain([&self.sub, &self.menu].into_iter().flatten());
+        let above = [&self.pop, &self.sheet, &self.cargo].into_iter().flatten().chain(self.beads.iter().map(|b| &b.1));
         let desk = self.desk.iter().chain(&self.nook).chain(&self.own).chain(&self.parting).filter(|d| !d.covered).map(|d| d.surface.glass.pane());
-        // A tip is one plain colour: its glass would only show through the panel below while it fades.
-        l.panes(bar.chain(above.chain(self.beads.iter().map(|b| &b.1)).chain(self.leaving.iter().map(|x| &x.0)).filter(|s| !matches!(s.what, What::Tip(_))).map(|s| s.glass.pane())).chain(desk).collect(), (st.pal.dark, st.pal.accent, st.cfg.look.liquid == LiquidStyle::Early));
+        // A tip is one plain colour and needs no glass.
+        l.panes(first.filter(|s| !matches!(s.what, What::Tip(_))).map(|s| s.glass.pane()).chain(bar).chain(above.map(|s| s.glass.pane())).chain(desk).collect(), (st.pal.dark, st.pal.accent, st.cfg.look.liquid == LiquidStyle::Early));
     }
 
     /// The picture of a carried window, if any of it is on this screen.
