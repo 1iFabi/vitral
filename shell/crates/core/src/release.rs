@@ -52,6 +52,25 @@ pub struct Release {
     pub sum: String,
     pub page: String,
 }
+impl Release {
+    /// What changed in it, in the language of the user if the notes have it, and nothing on how to install it.
+    pub fn changes(&self) -> &[Note] {
+        self.changes_in(crate::i18n::spanish())
+    }
+    fn changes_in(&self, spanish: bool) -> &[Note] {
+        let all = &self.notes[..];
+        let head = |from: usize, is: &dyn Fn(&str) -> bool| all[from..].iter().position(|n| matches!(n, Note::Head(t) if is(t))).map(|i| from + i);
+        let part = match head(0, &|t| t == SPANISH).filter(|_| spanish) {
+            Some(i) => &all[i + 1..head(i + 1, &|_| true).unwrap_or(all.len())],
+            None => &all[..head(0, &|t| t == SPANISH || t.starts_with("Install")).unwrap_or(all.len())],
+        };
+        // The words after the list are about the file.
+        let end = part.iter().rposition(|n| matches!(n, Note::Item(_))).map_or(part.len(), |i| i + 1);
+        &part[..end]
+    }
+}
+/// The part of the notes that says it all again in Spanish.
+const SPANISH: &str = "En español";
 
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
 pub fn read(json: &str) -> Option<Release> {
@@ -104,7 +123,7 @@ fn notes(md: &str) -> Vec<Note> {
     v.truncate(60);
     v
 }
-/// Without the signs that make words bold, and with links reduced to their words.
+/// Without the signs that make words stand out, and with links reduced to their words.
 fn plain(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -115,7 +134,7 @@ fn plain(s: &str) -> String {
         rest = &rest[c + 1..];
     }
     out += rest;
-    out.replace("**", "").replace('`', "").trim().chars().take(400).collect()
+    out.replace(['*', '`'], "").trim().chars().take(400).collect()
 }
 
 /// Kept in `update.json`.
@@ -165,7 +184,7 @@ mod tests {
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
             "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/1iFabi/vitral/releases/tag/v0.3.0",
-            "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
+            "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with *some* `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": "vitral-shell.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
                 "url": "https://api.github.com/repos/1iFabi/vitral/releases/assets/1",
@@ -191,7 +210,16 @@ mod tests {
         let r = answer(|_| {}).unwrap();
         assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
         assert!(r.sum.starts_with("ba7816bf"));
-        assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
+        assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with some notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
+    }
+    #[test]
+    fn only_what_changed_in_one_language() {
+        let body = "Fixes.\n\n## Fixed\n- One\n\n## Install or update\nDownload it.\n\n## En español\nArreglos.\n- Uno\n- Dos\n\nPara instalar, ábrelo.\n\n## If Defender blocks it\n1. Check";
+        let r = answer(|v| v["body"] = body.into()).unwrap();
+        assert_eq!(r.changes_in(false), [Note::Text("Fixes.".into()), Note::Head("Fixed".into()), Note::Item("One".into())]);
+        assert_eq!(r.changes_in(true), [Note::Text("Arreglos.".into()), Note::Item("Uno".into()), Note::Item("Dos".into())]);
+        // Notes without that part are shown as they are.
+        assert_eq!(answer(|_| {}).unwrap().changes_in(true).len(), 3);
     }
     #[test]
     fn the_file_has_the_number_of_the_release() {

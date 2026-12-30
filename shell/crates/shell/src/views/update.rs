@@ -17,7 +17,7 @@ const NOTES: f32 = 280.0;
 /// Each note with its place in a column of this width, and the height of them all.
 fn places<'a>(sh: &Shared, r: &'a Release, w: f32) -> (Vec<(&'a Note, Rect)>, f32) {
     let mut y = 0.0;
-    let list = r.notes.iter().enumerate().map(|(i, n)| {
+    let list = r.changes().iter().enumerate().map(|(i, n)| {
         let (text, x, size, weight, gap) = match n {
             Note::Head(t) => (t, 0.0, 12.5, 600, if i > 0 { 12.0 } else { 0.0 }),
             Note::Item(t) => (t, 16.0, 13.0, 400, 7.0),

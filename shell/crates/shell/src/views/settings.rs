@@ -76,13 +76,13 @@ pub fn draw(ui: &mut Ui, p: Page) {
     head.cut_right(8.0);
     let field = head.cut_right(250.0);
     ui.field(field.center(field.w, 34.0), Field::Setting, tr("Search in the settings"), Some(g::SEARCH), 13.0);
-    // Which version this is, as quiet as the page allows.
+    // Which version this is, as quiet as the page allows. A click says what changed in it.
     let version = concat!("v", env!("CARGO_PKG_VERSION"));
     head.cut_right(4.0);
     let q = head.cut_right((ui.p.measure(version, 12.0, 500) + 20.0).ceil());
     let q = q.center(q.w, 26.0);
     let newer = st.update.newer().is_some();
-    ui.spot(q, &format!("Vitral {}", env!("CARGO_PKG_VERSION")), 13.0, Act::Open(What::Settings(Page::General)));
+    ui.spot(q, &format!("Vitral {}", env!("CARGO_PKG_VERSION")), 13.0, Act::Toggle(What::Update));
     ui.center(version, q, 12.0, 500, if newer { c.accent } else { c.dim });
     head.cut_left(4.0);
     ui.text(if find.is_some() { tr("Search") } else { page(p).1 }, head, 20.0, 600, c.text);
