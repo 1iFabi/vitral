@@ -39,8 +39,9 @@ pub fn size(step: u8) -> (f32, f32) {
     if is_news(step) { (640.0, 612.0) } else { SIZE }
 }
 /// The scale at which the installer leaves some of the screen to be seen, `h` pixels tall. Its letters stay readable.
-pub fn fitting(scale: f32, h: f32) -> f32 {
-    scale.min((0.7 * h / SIZE.1).max(0.9))
+/// The `size` that is chosen in it is always to be seen, as long as the window is on the screen.
+pub fn fitting(scale: f32, size: f32, h: f32) -> f32 {
+    (scale.min((0.7 * h / SIZE.1).max(0.9)) * size).min(0.95 * h / SIZE.1)
 }
 pub fn is_news(step: u8) -> bool {
     (NEWS..=LAST_NEWS).contains(&step)
@@ -263,8 +264,8 @@ fn page(ui: &mut Ui, step: u8) {
             let size = st.cfg.general.size;
             let room = ui.ctx.h * size.factor();
             for (s, name) in [(Size::Small, tr("Small")), (Size::Normal, tr("Normal")), (Size::Large, tr("Large")), (Size::Larger, tr("Larger"))] {
-                // One in which this window does not fit could not be undone here.
-                if s != size && room / s.factor() < SIZE.1 + 24.0 {
+                // One in which this window does not fit could not be undone here. The installer always fits.
+                if !st.setup && s != size && room / s.factor() < SIZE.1 + 24.0 {
                     continue;
                 }
                 let r = q.cut_top(66.0);
@@ -999,10 +1000,14 @@ mod tests {
     fn the_installer_leaves_room() {
         // 1080 lines at 125, 150 and 175 %; a large screen and a small one stay as they were.
         for s in [1.25, 1.5, 1.75] {
-            assert!((fitting(s, 1080.0) * SIZE.1 / 1080.0 - 0.7).abs() < 0.001);
+            assert!((fitting(s, 1.0, 1080.0) * SIZE.1 / 1080.0 - 0.7).abs() < 0.001);
         }
-        assert_eq!((fitting(1.5, 1440.0), fitting(1.0, 1440.0), fitting(0.88, 768.0)), (1.5, 1.0, 0.88));
-        assert!(fitting(1.25, 768.0) * SIZE.1 < 768.0);
+        assert_eq!((fitting(1.5, 1.0, 1440.0), fitting(1.0, 1.0, 1440.0), fitting(1.0, 0.88, 1440.0)), (1.5, 1.0, 0.88));
+        // Every size is another one to look at, and none is larger than the screen.
+        for (scale, h) in [(1.0, 768.0), (1.25, 768.0), (1.0, 1080.0), (1.25, 1080.0), (1.5, 1080.0), (1.0, 1440.0), (1.5, 2160.0)] {
+            let all = [Size::Small, Size::Normal, Size::Large, Size::Larger].map(|s| fitting(scale, s.factor(), h));
+            assert!(all.windows(2).all(|p| p[1] > p[0] * 1.08) && all[3] * SIZE.1 < h, "{scale} {h} {all:?}");
+        }
     }
     #[test]
     fn the_pages_follow_the_answers() {

@@ -239,8 +239,8 @@ impl Overlay {
         })
     }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
-        let scale = m.scale * st.cfg.general.size.factor();
-        let scale = if st.setup { views::welcome::fitting(scale, m.h as f32) } else { scale };
+        let size = st.cfg.general.size.factor();
+        let scale = if st.setup { views::welcome::fitting(m.scale, size, m.h as f32) } else { m.scale * size };
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
