@@ -246,7 +246,7 @@ Thank you to everyone who has helped make Vitral better:
 
 [**Redmask1974**](https://github.com/Redmask1974) · [**Xikooooo**](https://github.com/Xikooooo)
 
-Want to see your name here? Fixes, translations and ideas are welcome: open a [pull request](https://github.com/1iFabi/vitral/pulls), or an [issue](https://github.com/1iFabi/vitral/issues) if you want to talk about it first.
+Want to see your name here? Fixes, translations and ideas are welcome: open a [pull request](https://github.com/1iFabi/vitral/pulls), or an [issue](https://github.com/1iFabi/vitral/issues) if you want to talk about it first. The rules, for people and for AI agents, are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 

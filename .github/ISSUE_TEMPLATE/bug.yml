@@ -1,0 +1,55 @@
+name: Bug
+description: Something fails or does not work as it should
+title: "Bug: "
+labels: [bug]
+body:
+  - type: textarea
+    id: happens
+    attributes:
+      label: What happens
+      description: What you saw, and what you expected. A picture or video helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What to do to see it, from the beginning. If it only happens sometimes, say so.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Vitral version
+      description: It is in Vitral's Settings.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win+R and write winver.
+    validations:
+      required: true
+  - type: textarea
+    id: pc
+    attributes:
+      label: Screens and PC
+      description: How many screens, their size and scale, and the graphics card.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Other programs that change the desktop, or what you think the cause is.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I searched the open and closed issues and it is not there
+          required: true
