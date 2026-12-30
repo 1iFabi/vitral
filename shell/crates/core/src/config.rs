@@ -1,5 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
-use crate::color::Color;
+use crate::color::{Color, Palette};
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -98,6 +98,10 @@ choice!(
     LiquidStyle { Clear, Early }
 );
 choice!(
+    /// How much of its colour clear liquid glass shows in the light theme. `White`: hardly any, as it was until 2.3.3.
+    LightGlass { Strong, Soft, White }
+);
+choice!(
     /// The music on the desktop. `Liquid`: the title is of glass and fills with the colours of the cover as the song goes
     /// on; so do the words. `Classic`: with a line for the song and one for the volume.
     Player { Liquid, Classic }
@@ -111,6 +115,16 @@ choice!(Lang { Auto, En, Es, Fr });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
+impl Look {
+    /// How much colour light glass has; `None`: this one is not made of it.
+    pub fn light(&self, dark: bool) -> Option<LightGlass> {
+        (!dark && self.glass == Glass::Liquid && self.liquid == LiquidStyle::Clear).then_some(self.light)
+    }
+    pub fn palette(&self, dark: bool, accent: Color) -> Palette {
+        let p = Palette::new(dark, accent, self.tint);
+        if matches!(self.light(dark), Some(LightGlass::Strong | LightGlass::Soft)) { p.coloured() } else { p }
+    }
+}
 impl Size {
     pub fn factor(self) -> f32 {
         match self {
@@ -234,6 +248,7 @@ pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
     pub liquid: LiquidStyle,
+    pub light: LightGlass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
@@ -488,6 +503,7 @@ impl Default for Look {
             theme: Theme::Dark,
             glass: Glass::Liquid,
             liquid: LiquidStyle::Clear,
+            light: LightGlass::Strong,
             tint: 0.3,
             accent: String::new(),
             font: String::new(),

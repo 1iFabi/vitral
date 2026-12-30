@@ -10,7 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::Color;
 use smooth_core::config::{Agents, Chime, Config, Glass, Hide, Island, Lang, LiquidStyle, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -1407,7 +1407,7 @@ impl App {
         os::lock::colour(&accent.hex());
         os::lock::plan(&self.st.lock_plan());
         self.gfx.shared.halo.set(dark && sys.transparency && cfg.look.glass == Glass::Liquid && cfg.look.liquid == LiquidStyle::Clear);
-        let pal = Palette::new(dark, accent, cfg.look.tint);
+        let pal = cfg.look.palette(dark, accent);
         if std::mem::replace(&mut self.st.pal, pal) != pal && winrust_tasks::is_open() {
             self.dress_tasks();
         }

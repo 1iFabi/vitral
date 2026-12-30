@@ -7,10 +7,10 @@ use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
-use smooth_compose::liquid::Pane;
+use smooth_compose::liquid::{Pane, Shade};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Liquid, Thumbs};
-use smooth_core::config::{Island, LiquidStyle};
+use smooth_core::config::{Island, LightGlass, LiquidStyle};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -858,8 +858,13 @@ impl Overlay {
         let first = self.leaving.iter().map(|x| &x.0).chain([&self.sub, &self.menu].into_iter().flatten());
         let above = [&self.pop, &self.sheet, &self.cargo].into_iter().flatten().chain(self.beads.iter().map(|b| &b.1));
         let desk = self.desk.iter().chain(&self.nook).chain(&self.own).chain(&self.parting).filter(|d| !d.covered).map(|d| d.surface.glass.pane());
+        let theme = match st.cfg.look.light(st.pal.dark) {
+            Some(LightGlass::Strong) => (Shade::Strong, st.pal.glass),
+            Some(LightGlass::Soft) => (Shade::Soft, st.pal.glass),
+            _ => (if st.pal.dark { Shade::Dark } else { Shade::White }, st.pal.accent),
+        };
         // A tip is one plain colour and needs no glass.
-        l.panes(first.filter(|s| !matches!(s.what, What::Tip(_))).map(|s| s.glass.pane()).chain(bar).chain(above.map(|s| s.glass.pane())).chain(desk).collect(), (st.pal.dark, st.pal.accent, st.cfg.look.liquid == LiquidStyle::Early));
+        l.panes(first.filter(|s| !matches!(s.what, What::Tip(_))).map(|s| s.glass.pane()).chain(bar).chain(above.map(|s| s.glass.pane())).chain(desk).collect(), (theme.0, theme.1, st.cfg.look.liquid == LiquidStyle::Early));
     }
 
     /// The picture of a carried window, if any of it is on this screen.

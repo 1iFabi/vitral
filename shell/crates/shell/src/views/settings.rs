@@ -726,6 +726,9 @@ fn look_rows(l: &mut List) {
     if cfg.look.glass == Glass::Liquid {
         l.pick(tr("Kind of liquid glass"), tr("The one of now is clearer and shines; the one of before is more tinted"), picks!(cfg.look.liquid, look.liquid; tr("The one of now") => LiquidStyle::Clear, tr("The one of before") => LiquidStyle::Early));
     }
+    if cfg.look.light(st.pal.dark).is_some() {
+        l.pick(tr("Colour of light glass"), tr("How much of your colour it shows in the light theme"), picks!(cfg.look.light, look.light; tr("White") => LightGlass::White, tr("Soft") => LightGlass::Soft, tr("Intense") => LightGlass::Strong));
+    }
     if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
         let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
         l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);

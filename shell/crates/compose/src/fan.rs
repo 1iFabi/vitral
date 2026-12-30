@@ -386,7 +386,7 @@ impl Brush {
             let near = liquid::cut(px, 60.0 * k, self.w, self.h, 1.0);
             let from = D3D11_BOX { left: near.left as u32, top: near.top as u32, front: 0, right: near.right as u32, bottom: near.bottom as u32, back: 1 };
             self.lens.copy(to, &from);
-            self.lens.draw(target, &[liquid::Place::new(px, px.h / 2.0, true)], (true, Color::WHITE, false), s.there - 3.0);
+            self.lens.draw(target, &[liquid::Place::new(px, px.h / 2.0, true)], (liquid::Shade::Dark, Color::WHITE, false), s.there - 3.0);
         }
         self.ctx.OMSetRenderTargets(None, None);
         self.places.borrow_mut().clear();

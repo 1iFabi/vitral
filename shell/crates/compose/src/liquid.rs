@@ -91,8 +91,16 @@ const STEP: Duration = Duration::from_millis(66);
 const SETTLE: Duration = Duration::from_millis(150);
 const AGAIN: Duration = Duration::from_millis(1200);
 
-/// Whether the glass is dark, the colour it takes, and whether it is the early one, which takes none.
-pub type Theme = (bool, Color, bool);
+/// How the glass is coloured. `White`: light, with hardly any colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shade {
+    Dark,
+    White,
+    Soft,
+    Strong,
+}
+/// Its shade, the colour it takes, and whether it is the early one, which takes none.
+pub type Theme = (Shade, Color, bool);
 type Tx = (Vec<Pane>, Theme);
 
 pub struct Liquid {
@@ -354,7 +362,7 @@ impl Lens {
         })
     }
     /// Every pane, onto a picture as large as the window. What is between them is left as it was.
-    pub(crate) fn draw(&self, to: &ID3D11RenderTargetView, panes: &[Place], (dark, tint, early): Theme, turn: f32) {
+    pub(crate) fn draw(&self, to: &ID3D11RenderTargetView, panes: &[Place], (shade, tint, early): Theme, turn: f32) {
         let glass = if early { self.early() } else { &self.glass };
         unsafe {
             let c = &self.ctx;
@@ -364,7 +372,14 @@ impl Lens {
             let buffer = [Some(self.params.clone())];
             c.PSSetConstantBuffers(0, Some(&buffer));
             c.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-            let base = Params { canvas: [self.w as f32, self.h as f32], scale: self.scale, dark: dark as u8 as f32, tint: [tint.r, tint.g, tint.b, 1.0], ..Default::default() };
+            // The numbers the shader knows them by.
+            let dark = match shade {
+                Shade::Dark => 1.0,
+                Shade::White => 0.0,
+                Shade::Soft => -1.0,
+                Shade::Strong => -2.0,
+            };
+            let base = Params { canvas: [self.w as f32, self.h as f32], scale: self.scale, dark, tint: [tint.r, tint.g, tint.b, 1.0], ..Default::default() };
             let [a, b] = &self.soft;
             for Place { r, radius, rainbow, glow, bare } in panes {
                 let whole = cut(*r, 1.0, self.w, self.h, 1.0);
@@ -405,7 +420,7 @@ unsafe impl Send for Worker {}
 
 impl Worker {
     fn run(mut self, rx: Receiver<Tx>) {
-        let (mut panes, mut theme): Tx = (vec![], (true, Color::WHITE, false));
+        let (mut panes, mut theme): Tx = (vec![], (Shade::Dark, Color::WHITE, false));
         let (mut shown, mut missed, mut settling) = (Instant::now(), false, false);
         let mut again = Instant::now();
         // How far round the rainbow is, 0–1. It stops where it is.
@@ -587,8 +602,8 @@ mod tests {
             let mut t = None;
             d.CreateTexture2D(&read, None, Some(&mut t)).unwrap();
             let t = t.unwrap();
-            let shot = |turn: f32, glow: f32, early: bool| {
-                lens.draw(&target(&d, &out).unwrap(), &[Place { glow: (120.0, 92.0, glow), ..Place::new(rect(40.0, 60.0, 340.0, 64.0), 32.0, false) }, Place::new(rect(420.0, 60.0, 180.0, 46.0), 23.0, true)], (true, Color { r: 0.455, g: 0.706, b: 1.0, a: 1.0 }, early), turn);
+            let tinted = |shade: Shade, tint: Color, turn: f32, glow: f32, early: bool| {
+                lens.draw(&target(&d, &out).unwrap(), &[Place { glow: (120.0, 92.0, glow), ..Place::new(rect(40.0, 60.0, 340.0, 64.0), 32.0, false) }, Place::new(rect(420.0, 60.0, 180.0, 46.0), 23.0, true)], (shade, tint, early), turn);
                 lens.ctx.CopyResource(&t, &out);
                 let mut m = D3D11_MAPPED_SUBRESOURCE::default();
                 lens.ctx.Map(&t, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
@@ -596,6 +611,8 @@ mod tests {
                 lens.ctx.Unmap(&t, 0);
                 got
             };
+            let blue = Color { r: 0.455, g: 0.706, b: 1.0, a: 1.0 };
+            let shot = |turn: f32, glow: f32, early: bool| tinted(Shade::Dark, blue, turn, glow, early);
             let (got, later, pressed) = (shot(0.25, 0.0, false), shot(0.75, 0.0, false), shot(0.25, 1.0, false));
             let at = |x: usize, y: usize| { let i = (y * w as usize + x) * 4; (got[i..i + 4].to_vec(), px[i..i + 4].to_vec()) };
             for p in [(5, 5), (400, 80), (630, 190)] {
@@ -616,6 +633,15 @@ mod tests {
             let before = shot(0.25, 0.0, true);
             assert!(green(&before, 400, 80) == green(&got, 400, 80) && (44..376).filter(|x| green(&before, *x, 92).abs_diff(green(&got, *x, 92)) > 12).count() > 100);
             assert!((44..376).all(|x| green(&before, x, 92) < 190));
+            // Light glass shows the colour that was chosen, and dark letters stay readable on it.
+            let pink = Color { r: 0.97, g: 0.6, b: 0.73, a: 1.0 };
+            let apart = |s: Shade| {
+                let (a, b) = (tinted(s, blue, 0.25, 0.0, false), tinted(s, pink, 0.25, 0.0, false));
+                assert!((44..376).all(|x| green(&a, x, 92) > 130 && green(&b, x, 92) > 130), "{s:?}");
+                (44..376).map(|x| (0..3).map(|c| a[(92 * w as usize + x) * 4 + c].abs_diff(b[(92 * w as usize + x) * 4 + c]) as u32).sum::<u32>()).sum::<u32>() / 332
+            };
+            let (white, soft, strong) = (apart(Shade::White), apart(Shade::Soft), apart(Shade::Strong));
+            assert!(soft > white * 2 && strong > white * 2, "{white} {soft} {strong}");
             if let Ok(f) = std::env::var("LIQUID_OUT") {
                 std::fs::write(f, got).unwrap();
             }

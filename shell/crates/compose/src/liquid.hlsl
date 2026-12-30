@@ -13,6 +13,7 @@ cbuffer Params : register(b0) {
     float radius;
     float scale;
     float2 blur_dir;
+    // 1 is dark glass, 0 is white. Below that it is light and has the colour of Vitral: -1 softly, -2 strongly.
     float dark;
     // How far the rainbow has gone round, 0 to 1; less than 0: there is none.
     // From -3 to -2: nothing else cuts this glass out, and it is there from not at all to wholly.
@@ -104,6 +105,21 @@ float4 ps_glass(VSOut i) : SV_TARGET {
         col = lerp(held, dyed, saturate(over * 2.0) * grey * 0.75 * tint.a);
         // On black glass would not show at all: a breath of its colour.
         col += hue * 0.07 * tint.a * (1.0 - l);
+    } else if (dark < -0.5) {
+        float strong = saturate(-1.0 - dark);
+        float own = lum(tint.rgb);
+        float room = max(1.0 - own, 0.01);
+        // Dark is lifted only as far as dark letters need, and by light of that colour instead of white.
+        // What has a colour of its own keeps some of it.
+        float3 lamp = lerp(tint.rgb, 1.0, saturate((lerp(0.82, 0.78, strong) - own) / room));
+        float3 self = saturate(col / max(max(col.r, max(col.g, col.b)), 0.02));
+        self = lerp(self, 1.0, saturate((lum(lamp) - lum(self)) / max(1.0 - lum(self), 0.01)));
+        lamp = lerp(lamp, self, 0.6 * strong * (1.0 - grey));
+        float now = lum(col);
+        col = lerp(col, lamp, saturate((lerp(0.67, 0.66, strong) - now) / max(lum(lamp) - now, 0.01)));
+        // What is bright comes through as through a coloured pane.
+        float3 pane = lerp(tint.rgb, 1.0, saturate((0.86 - own) / room));
+        col *= lerp(1.0, pane, lerp(0.1, lerp(0.8, 1.0, strong), grey));
     } else {
         float3 pale = lerp(1.0, tint.rgb, 0.3 * tint.a);
         col = lerp(col, pale, 0.25 + 0.40 * (1.0 - l));
@@ -142,7 +158,7 @@ float4 ps_glass(VSOut i) : SV_TARGET {
     float3 film = 0.5 + 0.5 * cos(6.2832 * (depth * 0.16 + dot(lp / size, float2(0.9, 0.6)) + float3(0.0, 0.33, 0.67)));
     col += (film - 0.35) * smoothstep(0.8, 2.2, depth) * saturate(1.0 - depth / 6.5) * (0.15 * drawn + streak) * 0.14;
     // A sheen on the face, from the lit side; dark letters need no help from it.
-    float sheen = pow(saturate(1.0 - f.y * 1.5 - f.x * 0.35), 2.0) * dark;
+    float sheen = pow(saturate(1.0 - f.y * 1.5 - f.x * 0.35), 2.0) * (dark < -0.5 ? 0.5 : dark);
     col += light * sheen * 0.12 * (1.0 - 0.7 * l);
     // The edge itself is a hair of light, and swells to a drop where the light enters and leaves.
     float swell = saturate(streak);

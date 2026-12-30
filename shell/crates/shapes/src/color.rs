@@ -163,6 +163,8 @@ pub struct Palette {
     pub line: Color,
     pub accent: Color,
     pub on_accent: Color,
+    /// What coloured glass takes: as light on light glass as on dark.
+    pub glass: Color,
     /// The names of things pointed at: what they lie on, and the letters.
     pub label: (Color, Color),
     /// Glass tint, top and bottom.
@@ -199,6 +201,7 @@ impl Palette {
                 line: ink.alpha(0.18),
                 accent,
                 on_accent: tone(0.29, 0.06),
+                glass: accent,
                 label,
                 tint: (surface.alpha(strength), surface.alpha(strength)),
                 solid: surface,
@@ -212,9 +215,12 @@ impl Palette {
             let strength = 1.0 - (1.0 - strength) * 0.62;
             let (h, ..) = accent.hsl();
             let base = Color::from_hsl(h, 0.30, 0.97);
-            let mut accent = accent;
+            let glass = accent;
+            // Deeper, not dirtier: black mixed in would take the colour away.
+            let (mut accent, mut l) = (accent, 0.92);
             while accent.contrast(Color::WHITE) < 4.5 {
-                accent = accent.mix(Color::BLACK, 0.06);
+                l -= 0.01;
+                accent = tone(l, 0.16);
             }
             Self {
                 dark,
@@ -229,6 +235,7 @@ impl Palette {
                 line: Color::BLACK.alpha(0.08),
                 accent,
                 on_accent: Color::WHITE,
+                glass,
                 label,
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
@@ -238,6 +245,19 @@ impl Palette {
                 bad: rgb(0xdc2626),
             }
         }
+    }
+    /// Light glass that shows its colour: so do the cards on it, and what a stronger tint covers it with.
+    pub fn coloured(self) -> Self {
+        let (_, chroma, h) = self.glass.oklch();
+        let tone = |l: f32, c: f32| Color::from_oklch(l, chroma.min(c), h);
+        let cover = tone(0.88, 0.08);
+        // Letters in the accent stand on glass of that same colour here.
+        let (mut accent, mut l) = (self.accent, 0.6);
+        while accent.contrast(self.glass) < 3.0 && l > 0.2 {
+            l -= 0.01;
+            accent = tone(l, 0.16);
+        }
+        Self { accent, card: tone(0.955, 0.035).alpha(0.4), tint: (cover.alpha(self.tint.0.a), cover.alpha(self.tint.1.a)), ..self }
     }
 }
 
@@ -293,6 +313,10 @@ mod tests {
             for dark in [true, false] {
                 let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
                 assert!(p.text.contrast(p.solid) > 7.0);
+                let q = p.coloured();
+                assert!(dark || q.text.contrast(q.tint.0.alpha(1.0)) > 7.0 && q.text.contrast(q.card.alpha(1.0)) > 7.0);
+                assert!(dark || q.accent.contrast(q.glass) >= 3.0 && q.on_accent.contrast(q.accent) > 4.5);
+                assert!(p.accent.oklch().1 > 0.09, "hue {h} dark {dark}: a dull accent");
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
         }
