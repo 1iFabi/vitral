@@ -8,6 +8,7 @@ use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -42,43 +43,60 @@ pub enum Backdrop {
 
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
-    pub shadow_reach: f32,
+    /// How far glass on other glass blurs that.
+    frost: f32,
+    shades: Rc<Shades>,
+}
+/// The shadows, by depth and corner. Each is made when the first piece needs it.
+struct Shades {
+    strength: f32,
+    made: RefCell<HashMap<(u32, u32), (CompositionNineGridBrush, f32)>>,
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
-        let inset = reach + corner;
-        let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
-        let layer = gfx.layer()?;
-        layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
-        layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
-        nine.SetInsets(inset)?;
-        nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+    pub fn new(backdrop: Backdrop, scale: f32, strength: f32) -> GlassStyle {
+        GlassStyle { backdrop, frost: 20.0 * scale, shades: Rc::new(Shades { strength, made: Default::default() }) }
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+/// The shadow of a card, `k` times as deep as that of the player on the desktop: how far it reaches, how far in from
+/// there it no longer changes, and its pixels. Two layers, as light makes them: a wide one that falls down, and a thin one where it rests.
+fn card_shadow(k: f32, corner: f32, strength: f32) -> (f32, f32, u32, Vec<u8>) {
+    let layers = [(20.0 * k, 14.0 * k, 0.42 * strength), (3.5 * k, 2.0 * k, 0.20 * strength)];
+    let reach = (layers[0].0 * 3.0 + layers[0].1).ceil();
+    let inset = reach + corner.max(layers[0].0 * 2.5).ceil();
+    let n = inset as usize * 2 + 2;
     let half = n as f32 / 2.0;
     let edge = half - reach;
-    let mut out = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
-            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
-            out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
+    let mut left = vec![1.0f32; n * n];
+    for (soft, down, dark) in layers {
+        let shape = |x: usize, y: usize| {
+            let (qx, qy) = ((x as f32 + 0.5 - half).abs() - edge + corner, (y as f32 + 0.5 - half - down).abs() - edge + corner);
+            (0.5 - (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner)).clamp(0.0, 1.0)
+        };
+        let far = (soft * 3.0).ceil() as usize;
+        let mut bell: Vec<f32> = (0..=2 * far).map(|i| (-((i as f32 - far as f32) / soft).powi(2) / 2.0).exp()).collect();
+        let sum: f32 = bell.iter().sum();
+        bell.iter_mut().for_each(|b| *b /= sum);
+        // Along the rows, then along the columns. Beyond the picture there is nothing, and its right half is its left one.
+        let blur = |at: &dyn Fn(usize, usize) -> f32, wide: usize, high: usize| -> Vec<f32> {
+            let mut out = Vec::with_capacity(n * n / 2);
+            for a in 0..high {
+                let line: Vec<f32> = (0..n).map(|b| at(b, a)).collect();
+                out.extend((0..wide).map(|b| (b.saturating_sub(far)..(b + far + 1).min(n)).map(|i| line[i] * bell[i + far - b]).sum::<f32>()));
+            }
+            out
+        };
+        let rows = blur(&shape, n / 2, n);
+        // Turned over once more, so this comes out column by column.
+        let all = blur(&|y, x| rows[y * (n / 2) + x], n, n / 2);
+        for y in 0..n {
+            for x in 0..n {
+                left[y * n + x] *= 1.0 - dark * all[x.min(n - 1 - x) * n + y];
+            }
         }
     }
-    out
+    (reach, inset, n as u32, left.into_iter().flat_map(|l| [0, 0, 0, ((1.0 - l) * 255.0).round() as u8]).collect())
 }
 
 /// Where a piece of glass is, in physical pixels of its overlay. `ax`/`ay` say which point of it
@@ -96,6 +114,8 @@ pub struct Glass {
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     shadow: SpriteVisual,
+    shades: RefCell<Option<Rc<Shades>>>,
+    card: Cell<(u32, u32)>,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
@@ -180,6 +200,8 @@ impl Glass {
             backdrop,
             tint,
             shadow,
+            shades: Default::default(),
+            card: Default::default(),
             rim,
             content,
             above,
@@ -250,7 +272,7 @@ impl Glass {
             let live = matches!(s.backdrop, Backdrop::Live | Backdrop::Liquid(..));
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.frost))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
@@ -290,10 +312,39 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(edge.alpha(edge.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        self.shadow.SetBrush(&s.shadow)?;
-        let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        self.shades.replace(Some(s.shades.clone()));
+        self.cast()
+    }
+
+    /// How deep its shadow is, and the corners of that in pixels.
+    pub fn as_card(&self, k: f32, corner: f32) -> Result<()> {
+        let card = (((k * 64.0).round() as u32).max(1), corner.round() as u32);
+        if self.card.replace(card) == card {
+            return Ok(());
+        }
+        self.cast()
+    }
+    fn cast(&self) -> Result<()> {
+        let (shades, card) = (self.shades.borrow(), self.card.get());
+        let Some(s) = shades.as_ref().filter(|_| card.0 > 0) else { return Ok(()) };
+        let made = s.made.borrow().get(&card).cloned();
+        let (brush, r) = match made {
+            Some(m) => m,
+            None => {
+                let (r, inset, n, px) = card_shadow(card.0 as f32 / 64.0, card.1 as f32, s.strength);
+                let layer = self.gfx.layer()?;
+                layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+                layer.stretch()?;
+                let nine = self.gfx.compositor.CreateNineGridBrush()?;
+                nine.SetInsets(inset)?;
+                nine.SetSource(layer.brush())?;
+                s.made.borrow_mut().insert(card, (nine.clone(), r));
+                (nine, r)
+            }
+        };
+        self.shadow.SetBrush(&brush)?;
+        self.shadow.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r}, 0)")))?)?;
+        self.shadow.StartAnimation(h!("Size"), &self.expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -618,4 +669,24 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// It once was made for smaller corners than the card has, and stuck out behind them.
+    #[test]
+    fn the_shadow_has_the_shape_of_the_card() {
+        let (reach, inset, n, px) = card_shadow(1.0, 47.0, 1.0);
+        let at = |x: f32, y: f32| px[(y as usize * n as usize + x as usize) * 4 + 3];
+        let (r, far) = (reach, n as f32 - 1.0);
+        assert!(inset - reach < 173.0, "the player is 346 wide");
+        // Just outside its corners it is fainter than beside its edges, and it ends before the picture does.
+        assert!(at(r + 6.0, r + 6.0) < at(r - 1.0, n as f32 / 2.0) && at(r + 6.0, far - r - 6.0) < at(n as f32 / 2.0, far - r + 1.0));
+        assert!((0..n).all(|i| at(i as f32, 0.0) <= 1 && at(0.0, i as f32) <= 1 && at(i as f32, far) <= 1));
+        // More of it below than above, the same on both sides, and never a black line.
+        assert!(at(n as f32 / 2.0, far - r + 1.0) > at(n as f32 / 2.0, r - 1.0));
+        assert!((0..n).all(|y| at(3.0 + r / 2.0, y as f32) == at(far - (3.0 + r / 2.0).floor(), y as f32)));
+        assert!(at(n as f32 / 2.0, far - r + 1.0) < 128);
+    }
 }

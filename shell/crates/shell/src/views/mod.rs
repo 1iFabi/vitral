@@ -257,6 +257,18 @@ pub fn radius(w: &What, r: smooth_core::Rect) -> f32 {
     }
 }
 
+/// How deep the shadow is, 1 being that of a player 493 high. What is small lies closer to what is behind it.
+pub fn depth(w: &What, r: smooth_core::Rect) -> f32 {
+    let k = match w {
+        What::Music => r.h / 493.0,
+        What::Island(_) | What::Tip(_) | What::Nook(_) | What::Carried(_) | What::Bead(..) => 0.4,
+        What::Menu(_) => 0.5,
+        _ => 0.8,
+    };
+    // Its corners have to fit in.
+    k.min(r.w.min(r.h) / 100.0)
+}
+
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),

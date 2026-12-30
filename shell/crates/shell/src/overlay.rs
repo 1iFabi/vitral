@@ -261,7 +261,7 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            style: GlassStyle::new(Backdrop::Solid, scale, Self::shadow(st)),
             wall: None,
             liquid: None,
             lens: Lens::new(gfx)?,
@@ -337,7 +337,7 @@ impl Overlay {
             }
             None => self.liquid.as_ref().map_or(Ok(Backdrop::Live), |l| l.brush.cast().map(|b| Backdrop::Liquid(b, st.cfg.look.liquid == LiquidStyle::Clear)))?,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style = GlassStyle::new(backdrop, self.scale, Self::shadow(st));
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let desk = [&mut self.desk, &mut self.nook, &mut self.own].into_iter().flatten().map(|d| &mut d.surface);
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.beads.iter_mut().map(|b| &mut b.1)).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.sub, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(desk) {

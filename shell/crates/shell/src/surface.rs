@@ -941,6 +941,7 @@ impl Surface {
             glass.bare();
         }
         glass.style(style, &ground(cx, what))?;
+        glass.as_card(views::depth(what, r) * cx.scale, views::radius(what, r).min(r.h / 2.0) * cx.scale)?;
         glass.shade(cx.st.cfg.look.shadow)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
@@ -1006,6 +1007,7 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
+        self.glass.as_card(views::depth(what, r) * cx.scale, views::radius(what, r).min(r.h / 2.0) * cx.scale)?;
         self.glass.move_to(self.shape(cx, r), spring)
     }
     /// Colours or sizes changed: start over, without a transition.
