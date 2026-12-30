@@ -33,7 +33,7 @@ From the command line, where the forms do not appear, write the same headings as
 3. Change only what your subject needs. No reformatting (do not run `cargo fmt`: it would rewrite whole files), no renames on the way, no version bump.
 4. **Say what you tested and what you did not.** "Not run on Windows" is a good answer; a test that never happened is not.
 5. For anything that can be seen, add a picture or a short video, before and after.
-6. GitHub builds Vitral and runs its tests on every pull request. It is merged only when that passes and the maintainer has read it.
+6. It is merged when the maintainer has read it, built it and run its tests.
 
 ## Rules of the code
 
