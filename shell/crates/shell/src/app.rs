@@ -534,7 +534,7 @@ impl App {
         let now = Instant::now();
         let mut next = None::<Instant>;
         for s in &mut self.screens {
-            if let Some(t) = s.tick(now) {
+            if let Some(t) = s.tick(&self.st, now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }

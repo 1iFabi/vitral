@@ -784,7 +784,8 @@ impl Overlay {
         let bar = self.bar.iter().filter(|b| self.side.shows(b.0)).map(|(i, s)| Pane { rainbow: *i == Island::Apps && st.look.animations, turns: *i == Island::Apps && st.look.animations && self.near.get(), ..s.glass.pane() });
         let above = [&self.pop, &self.sheet, &self.menu, &self.sub, &self.tip, &self.cargo].into_iter().flatten();
         let desk = self.desk.iter().chain(&self.nook).chain(&self.own).chain(&self.parting).filter(|d| !d.covered).map(|d| d.surface.glass.pane());
-        l.panes(bar.chain(above.chain(self.beads.iter().map(|b| &b.1)).chain(self.leaving.iter().map(|x| &x.0)).map(|s| s.glass.pane())).chain(desk).collect(), (st.pal.dark, st.pal.accent, st.cfg.look.liquid == LiquidStyle::Early));
+        // A tip is one plain colour: its glass would only show through the panel below while it fades.
+        l.panes(bar.chain(above.chain(self.beads.iter().map(|b| &b.1)).chain(self.leaving.iter().map(|x| &x.0)).filter(|s| !matches!(s.what, What::Tip(_))).map(|s| s.glass.pane())).chain(desk).collect(), (st.pal.dark, st.pal.accent, st.cfg.look.liquid == LiquidStyle::Early));
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -1220,7 +1221,7 @@ impl Overlay {
     }
 
     /// Finish what was scheduled. Returns when to look again.
-    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+    pub fn tick(&mut self, st: &State, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut soon = |t: Option<Instant>| {
             if let Some(t) = t {
@@ -1231,6 +1232,7 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.beads.iter_mut().map(|b| &mut b.1)).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.sub, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(desk) {
             soon(s.tick(now));
         }
+        let glasses = self.leaving.len() + self.parting.iter().len();
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);
@@ -1249,6 +1251,10 @@ impl Overlay {
             if !d.surface.glass.leaving() {
                 self.parting = None;
             }
+        }
+        // The painter of the glass keeps what it was last told: the outline of what is gone would show through the panel below.
+        if self.leaving.len() + self.parting.iter().len() < glasses {
+            self.pour(st);
         }
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
@@ -1385,7 +1391,7 @@ mod tests {
         }
         st.peek = Some(p);
         let open = Shown { panel: Some(Panel { what: What::Peek, monitor: 1, from: Rect::default() }), ..Default::default() };
-        let run = |o: &mut Overlay, name: &str, ms: u64| {
+        let run = |o: &mut Overlay, st: &State, name: &str, ms: u64| {
             let since = Instant::now();
             while since.elapsed() < Duration::from_millis(ms) {
                 // As in `main_loop`: only this sends what was changed.
@@ -1396,22 +1402,22 @@ mod tests {
                     let _ = GetMessageW(&mut m, None, 0, 0);
                     DispatchMessageW(&m);
                 }
-                o.tick(Instant::now());
+                o.tick(st, Instant::now());
                 shot(format!("{name}-{:04}", since.elapsed().as_millis()));
             }
         };
         let t = Instant::now();
         o.refresh(&st, motion, &open, u32::MAX).unwrap();
         println!("painted in {:?}", t.elapsed());
-        run(&mut o, "a", 800);
+        run(&mut o, &st, "a", 800);
         if let Ok(next) = std::env::var("NEXT") {
             st.peek = Some(Peek::new(smooth_platform::peek::file(&next, (1200, 720)), 1.0, gfx.shared.clone()));
             o.refresh(&st, motion, &open, u32::MAX).unwrap();
-            run(&mut o, "c", 500);
+            run(&mut o, &st, "c", 500);
         }
         st.peek = None;
         o.refresh(&st, motion, &Shown::default(), u32::MAX).unwrap();
-        run(&mut o, "b", 400);
+        run(&mut o, &st, "b", 400);
         assert!(o.leaving.is_empty() && o.sheet.is_none());
     }
     thread_local!(static SHOW: std::cell::Cell<isize> = const { std::cell::Cell::new(0) });
