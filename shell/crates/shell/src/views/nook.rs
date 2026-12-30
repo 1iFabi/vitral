@@ -55,14 +55,14 @@ pub fn draw(ui: &mut Ui, open: bool) {
         // Half a window: the other half would be below the line it stands on.
         ui.p.clip(rect(a.x, a.y, 92.0, hub.1 - a.y));
         let petals: Vec<_> = tones.iter().enumerate().map(|(i, c)| (*c, (i as f32 - 3.0) * 28f32.to_radians(), 1.0)).collect();
-        ui.p.rose(hub, 0.62, true, 1.0, &petals);
+        ui.p.rose(hub, 0.62, smooth_compose::fan::Side::Bottom, 1.0, &petals);
         ui.p.unclip();
         ui.text(label, rect(a.x + 94.0, a.y, a.w - 106.0, a.h), 13.5, 600, ui.c.text);
     } else {
         let stops: Vec<_> = tones.iter().enumerate().map(|(i, c)| (i as f32 / (PETALS - 1) as f32, c.alpha(0.85))).collect();
         ui.p.fill_gradient(a, a.h / 2.0, &stops, true);
     }
-    ui.spot(a, label, a.h / 2.0, Act::Walls(true)).glow = open.then_some(a.h / 2.0);
+    ui.spot(a, label, a.h / 2.0, Act::Walls).glow = open.then_some(a.h / 2.0);
 }
 
 #[cfg(test)]

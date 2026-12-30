@@ -112,6 +112,12 @@ pub fn long_date(d: crate::date::Date) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The Spanish ones are checked against the sources, in the shell.
+    #[test]
+    fn french_has_every_text() {
+        let missing: Vec<_> = table().keys().filter(|k| !french_table().contains_key(*k)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
     #[test]
     fn plurals_and_dates() {
         let f = |n| plural(n, "file", "files", ["archivo", "archivos"]);

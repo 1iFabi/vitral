@@ -58,7 +58,7 @@ pub fn draw(ui: &mut Ui) {
         }
         if !st.cfg.feeds.clipboard {
             ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Clipboard"));
-            ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Clips)));
+            ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Tools)));
             return;
         }
         return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));

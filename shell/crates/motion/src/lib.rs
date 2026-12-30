@@ -222,6 +222,10 @@ impl Motion {
             self.time(560.0)
         }
     }
+    /// Light in the glass going out after a press.
+    pub fn fade(&self) -> Option<Spring> {
+        self.spring(20.0, 1.0)
+    }
     /// Hover and press feedback drawn by the app itself.
     pub fn feedback(&self) -> Option<Spring> {
         self.spring(32.0, 1.0)

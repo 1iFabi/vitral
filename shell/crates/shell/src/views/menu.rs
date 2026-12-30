@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Island, Part};
+use smooth_core::config::{Island, Part, Player};
 use smooth_core::i18n::tr;
 use smooth_core::color::Color;
 use smooth_core::{rect, Rect};
@@ -74,8 +74,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
             let mut v = vec![];
             if open {
                 head.push(top(g::CLOSE, tr("Close"), Act::CloseApp(id.clone())));
-                // Explorer is also the desktop.
-                if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+                // Explorer is also the desktop, and Vitral all that is here.
+                if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && !st.windows_on(id, monitor).iter().any(|w| st.is_own(w.hwnd)) {
                     head.push(red(g::STOP, tr("End"), Act::EndTask(id.clone())));
                 }
                 v.extend(admin.map(|a| i(g::SHIELD, tr("Run as administrator"), a)));
@@ -128,13 +128,26 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
             // Where what it shows is chosen.
             let page = match &what {
                 Off::Island(Island::Ai) => Page::Ai,
-                Off::Part(Part::Music | Part::Previous | Part::Next) => Page::Music,
-                Off::Part(Part::Weather) => Page::Weather,
+                Off::Part(Part::Music) => Page::Music,
+                Off::Part(Part::Weather) => Page::Home,
                 Off::Part(Part::Notifications) => Page::Alerts,
                 Off::Part(Part::Desktop | Part::Bin) => Page::Bar,
                 _ => Page::Islands,
             };
-            vec![i(g::HIDE, tr("Remove from the bar"), act), i(g::SETTINGS, tr("Vitral settings"), Act::Open(What::Settings(page)))]
+            let mut v = vec![i(g::HIDE, tr("Remove from the bar"), act)];
+            let island = match &what {
+                Off::Island(i) => Some(*i),
+                Off::Part(Part::Music) => Some(Island::Pill),
+                Off::Part(Part::Cpu | Part::Gpu) => Some(Island::Cpu),
+                Off::Part(Part::Desktop | Part::Bin) => None,
+                _ => Some(Island::Status),
+            };
+            if let Some(x) = island.filter(|_| crate::layout::both(st, monitor)) {
+                let low = st.cfg.bar.below.contains(&x);
+                v.push(if low { i(g::UP, tr("Move to the top"), Act::Carry(x, false)) } else { i(g::DOWN, tr("Move to the bottom"), Act::Carry(x, true)) });
+            }
+            v.push(i(g::SETTINGS, tr("Vitral settings"), Act::Open(What::Settings(page))));
+            v
         }
         Menu::Power => {
             let ask = |s| Act::Open(What::Menu(Menu::Ask(s)));
@@ -144,7 +157,16 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
             );
         }
         Menu::Desk(d) => return desk(st, *d),
-        Menu::Music => vec![i(g::HIDE, tr("Remove this widget"), Act::Set(std::rc::Rc::new(|c| c.widgets.music = false)))],
+        // It is painted by itself.
+        Menu::Colour => return Default::default(),
+        Menu::Music => {
+            let other = if st.cfg.widgets.player == Player::Classic { Player::Liquid } else { Player::Classic };
+            vec![
+                i(g::MUSIC_NOTE, if other == Player::Classic { tr("Use the classic player") } else { tr("Use the liquid player") }, Act::Set(std::rc::Rc::new(move |c| c.widgets.player = other))),
+                None,
+                i(g::HIDE, tr("Remove this widget"), Act::Set(std::rc::Rc::new(|c| c.widgets.music = false))),
+            ]
+        }
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.out_of_tray().contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(st, key))];
@@ -280,7 +302,7 @@ fn desk(st: &State, d: Desk) -> Items {
             if s.terminal {
                 head.push(top(g::CODE, tr("Terminal"), Act::Terminal(None)));
             }
-            head.push(top(g::PICTURE, tr("Background"), if st.cfg.general.fan { Act::Walls(false) } else { Act::Url("ms-settings:personalization-background".into()) }));
+            head.push(top(g::PICTURE, tr("Background"), if st.cfg.general.fan { Act::Walls } else { Act::Url("ms-settings:personalization-background".into()) }));
             let mut v = layout();
             v.extend([i(g::SPEED, tr("Task Manager"), Act::Tasks), i(g::SETTINGS, tr("Vitral settings"), Act::Open(What::Settings(Page::General))), None, to(g::MORE, tr("More options"), Desk::More)]);
             return (head, v);
@@ -326,7 +348,82 @@ fn desk(st: &State, d: Desk) -> Items {
     (vec![], rows)
 }
 
+/// What is going to be made has the icon it will have here. Of a shortcut Windows only knows an empty page.
+fn kind(act: &Act) -> Option<String> {
+    use smooth_platform::desktop::{Cmd, New};
+    let ext = match act {
+        Act::Desk(Cmd::New(New::Folder, _)) => "",
+        Act::Desk(Cmd::New(New::File(ext, _), _)) => ext,
+        _ => return None,
+    };
+    Some(format!("{}{ext}", crate::icons::KIND))
+}
+
+/// The wheel of colours, and the row under it.
+const WHEEL: f32 = 200.0;
+const PAD: f32 = 14.0;
+/// The most colour anything of the interface has, as in `Palette`.
+const CHROMA: f32 = 0.16;
+/// The colour at an angle, that far (0–1) from the middle: exactly the one that buttons and rings will have.
+pub fn wheel_at(angle: f32, out: f32) -> Color {
+    Color::from_oklch(0.765 + 0.155 * (1.0 - out * CHROMA / 0.05).max(0.0), out * CHROMA, angle)
+}
+/// Where on the wheel the colour of now is.
+pub fn wheel_place(st: &State) -> (f32, f32) {
+    let now = st.accent_now();
+    // Not every colour of the wheel can be shown as it is: where the pointer left it counts.
+    if wheel_at(st.wheel.0, st.wheel.1).hex() == now.hex() {
+        return st.wheel;
+    }
+    let (_, c, h) = now.oklch();
+    (h, (c / CHROMA).min(1.0))
+}
+fn wheel(n: u32) -> std::rc::Rc<smooth_compose::Bitmap> {
+    let half = n as f32 / 2.0;
+    let px = (0..n * n).flat_map(|i| {
+        let (x, y) = ((i % n) as f32 + 0.5 - half, (i / n) as f32 + 0.5 - half);
+        let c = wheel_at(y.atan2(x), (x.hypot(y) / half).min(1.0));
+        [c.b, c.g, c.r, 1.0].map(|v| (v * 255.0).round() as u8)
+    });
+    smooth_compose::Bitmap::new(n, n, px.collect())
+}
+/// The one that leads to it.
+pub fn wheel_small(st: &State) -> std::rc::Rc<smooth_compose::Bitmap> {
+    st.wheel_small.get_or_init(|| wheel(40)).clone()
+}
+fn colour(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let r = a.cut_top(WHEEL).center(WHEEL, WHEEL);
+    let pic = st.wheel_pic.borrow_mut().get_or_insert_with(|| wheel(400)).clone();
+    ui.p.image(&pic, r, WHEEL / 2.0, 1.0);
+    let (angle, out) = wheel_place(st);
+    let (x, y) = (r.cx() + angle.cos() * out * WHEEL / 2.0, r.cy() + angle.sin() * out * WHEEL / 2.0);
+    ui.p.circle(x, y, 13.0, Color::BLACK.alpha(0.25));
+    ui.p.circle(x, y, 12.0, Color::WHITE);
+    ui.p.circle(x, y, 9.0, wheel_at(angle, out));
+    let s = ui.spot(r, tr("Any colour"), WHEEL / 2.0, Act::Slide(Slide::Wheel));
+    (s.role, s.glow, s.value) = (Role::Slider, None, angle.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU);
+    a.cut_top(12.0);
+    let r = a.cut_top(34.0);
+    let button = rect(r.right() - 34.0, r.y, 34.0, 34.0);
+    ui.p.fill(button, 12.0, if st.hex { c.accent } else { c.track });
+    ui.center("#", button, 15.0, 600, if st.hex { c.on_accent } else { c.dim });
+    let s = ui.spot(button, tr("Its number"), 12.0, Act::Hex);
+    (s.role, s.tip) = (Role::Toggle(st.hex), Some(tr("Its number").into()));
+    let left = rect(r.x, r.y, r.w - 42.0, r.h);
+    if st.hex {
+        ui.field(left, Field::Accent, "#7aa2f7", None, 13.0);
+    } else {
+        ui.p.fill(left, 12.0, c.accent);
+        ui.center(tr("Your colour"), left, 13.0, 600, c.on_accent);
+    }
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if *m == Menu::Colour {
+        return (WHEEL + 2.0 * PAD, WHEEL + 12.0 + 34.0 + 2.0 * PAD);
+    }
     let (head, v) = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, LINE.0, if i.glyph == QUESTION { 600 } else { LINE.1 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0).ceil() + 68.0 + if v.iter().flatten().any(|i| i.mark.is_some()) { 26.0 } else { 0.0 };
@@ -340,6 +437,9 @@ fn line(ui: &Ui, r: Rect) {
     ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, ui.c.line);
 }
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    if *m == Menu::Colour {
+        return colour(ui);
+    }
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);
     let (head, rows) = items(ui.st, ui.ctx.monitor, m);
@@ -376,10 +476,13 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), LINE.0, 600, c.text);
             continue;
         }
+        let own = kind(&i.act).and_then(|k| ui.st.icon(&k));
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let pic = q.cut_left(16.0);
-        if first || !grouped {
+        if let Some(b) = own {
+            ui.p.image_fit(&b, pic.center(20.0, 20.0), 1.0);
+        } else if first || !grouped {
             ui.p.icon(i.glyph, pic, 14.0, if i.bad { c.bad } else { c.dim });
         }
         first = false;
@@ -395,6 +498,30 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
 mod tests {
     use super::*;
     use smooth_platform::desktop::{Cmd, Picked};
+    #[test]
+    fn the_wheel_gives_back_the_colour_it_was_asked_for() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        for n in 0..24 {
+            let at = (n as f32 * 0.26, n as f32 / 23.0);
+            st.cfg.look.accent = wheel_at(at.0, at.1).hex();
+            st.wheel = at;
+            assert_eq!(wheel_place(&st), at, "the knob stays under the pointer");
+            assert!(smooth_core::color::Palette::new(true, wheel_at(at.0, at.1), 0.5).accent.contrast(Color::BLACK) > 5.0);
+        }
+        // One that was typed has its place too, on the wheel.
+        st.cfg.look.accent = "#ff0000".into();
+        let (_, out) = wheel_place(&st);
+        assert!((0.0..=1.0).contains(&out));
+    }
+    #[test]
+    fn what_is_new_has_its_own_icon() {
+        use smooth_platform::desktop::New;
+        let of = |n| kind(&Act::Desk(Cmd::New(n, String::new())));
+        assert_eq!(of(New::Folder).as_deref(), Some("kind:"));
+        assert_eq!(of(New::File("xlsx", None)).as_deref(), Some("kind:xlsx"));
+        assert_eq!((of(New::Shortcut), kind(&Act::Tasks)), (None, None));
+    }
     /// Fewer rows, but nothing that could be done before is out of reach.
     #[test]
     fn everything_is_still_there() {

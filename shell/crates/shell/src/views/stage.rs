@@ -35,6 +35,15 @@ pub fn draw(ui: &mut Ui, p: Page, r: Rect) {
         }
         Page::General | Page::Look | Page::Islands => desk(ui, r, 1240.0, p),
         Page::Bar => bar(ui, r),
+        Page::Home if cfg.general.only => {
+            wall(ui, r);
+            if st.weather.is_some() {
+                fit(ui, st, &What::Weather, r);
+            } else {
+                sampled(st, |s| fit(ui, s, &What::Weather, r));
+                veil(ui, r);
+            }
+        }
         Page::Home => {
             wall(ui, r);
             sampled(st, |s| {
@@ -60,7 +69,7 @@ pub fn draw(ui: &mut Ui, p: Page, r: Rect) {
                 if !st.cfg.bar.has(Part::Music) {
                     veil(ui, rect(r.x, r.y, r.w, size.1 + 24.0));
                 }
-                fit(ui, s, &What::Players, a);
+                fit(ui, s, &What::Music, a);
             });
         }
         Page::Alerts => alerts(ui, r),
@@ -70,15 +79,13 @@ pub fn draw(ui: &mut Ui, p: Page, r: Rect) {
             let menu = Shown("menu", "win-menu", tr("Menu of the desktop and folders"), cfg.general.desktop_menu, |c| c.general.desktop_menu ^= true);
             kept(vec![files, peek, menu], ui)
         }
-        Page::Clips => {
+        Page::Tools => {
             // It has nothing to show unless what is copied is remembered.
             let turn = |c: &mut Config| {
                 let on = c.feeds.clipboard && c.general.clips_key;
                 (c.general.clips_key, c.feeds.clipboard) = (!on, c.feeds.clipboard || !on);
             };
-            kept(vec![Shown("clips", "win-clips", "Win+V", cfg.feeds.clipboard && cfg.general.clips_key, turn)], ui)
-        }
-        Page::Keys => {
+            let clips = Shown("clips", "win-clips", "Win+V", cfg.feeds.clipboard && cfg.general.clips_key, turn);
             let (key, turn): (_, fn(&mut Config)) =
                 if cfg.general.only { (cfg.general.search_key, |c| c.general.search_key ^= true) } else { (cfg.general.win_key, |c| c.general.win_key ^= true) };
             let mut v = vec![Shown("start", "win-start", tr("Windows key"), key, turn), Shown("alttab", "win-alttab", "Alt+Tab", cfg.general.alt_tab, |c| c.general.alt_tab ^= true)];
@@ -86,17 +93,11 @@ pub fn draw(ui: &mut Ui, p: Page, r: Rect) {
                 v.push(Shown("volume", "win-volume", tr("Volume keys"), cfg.general.media_keys, |c| c.general.media_keys ^= true));
             }
             v.push(Shown("fan", "", "Win+Shift+F", cfg.general.fan, |c| c.general.fan ^= true));
+            v.push(clips);
             kept(v, ui)
         }
-        Page::Weather => {
-            wall(ui, r);
-            if st.weather.is_some() {
-                fit(ui, st, &What::Weather, r);
-            } else {
-                sampled(st, |s| fit(ui, s, &What::Weather, r));
-                veil(ui, r);
-            }
-        }
+        // A list, over all the room there is.
+        Page::Keys => {}
         Page::Ai => {
             wall(ui, r);
             let what = What::Widget(Island::Ai);
@@ -153,9 +154,8 @@ fn veil(ui: &Ui, r: Rect) {
 
 /// One of the pieces on its glass.
 fn piece(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, behind: &Behind) {
-    let q = views::radius(w, r.h);
-    let flat = !st.cfg.look.shadow && matches!(w, What::Island(_));
-    for i in (1..=if flat { 0 } else { 7 }).rev() {
+    let q = views::radius(w, r);
+    for i in (1..=if st.cfg.look.shadow { 7 } else { 0 }).rev() {
         let g = i as f32 * 2.0;
         p.fill(rect(r.x - g, r.y - g + 4.0, r.w + 2.0 * g, r.h + 2.0 * g), q + g, Color::BLACK.alpha(if st.pal.dark { 0.03 } else { 0.012 }));
     }
@@ -206,12 +206,14 @@ fn desk(ui: &mut Ui, r: Rect, wide: f32, here: Page) {
     let at = |q: Rect| rect(r.x + q.x * k, r.y + q.y * k, q.w * k, (q.h * k).min(r.bottom() - r.y - q.y * k));
     let mut tags = vec![(r.cx(), r.y + r.h * 0.52, Page::Look)];
     let mut named = [false; 2];
+    // Under what is at the top, over what is at the bottom.
+    let beside = |q: Rect| if q.cy() < r.cy() { q.bottom() + 17.0 } else { q.y - 17.0 };
     for (i, q) in &all {
         let q = at(*q);
         let page = match i {
             Island::Pill => Page::Music,
             Island::Apps => Page::Bar,
-            Island::Clock => Page::Weather,
+            Island::Clock => Page::Home,
             Island::Ai => Page::Ai,
             _ => Page::Islands,
         };
@@ -219,13 +221,13 @@ fn desk(ui: &mut Ui, r: Rect, wide: f32, here: Page) {
         ui.spot(q, super::settings::island_name(*i), q.h / 2.0, if page == here { Act::None } else { to(page) }).glow = (page != here).then_some(q.h / 2.0);
         match i {
             _ if !map => {}
-            Island::Pill => tags.push((q.cx(), q.bottom() + 17.0, page)),
+            Island::Pill => tags.push((q.cx(), beside(q), page)),
             Island::Apps => tags.push((q.cx(), q.y - 17.0, page)),
             // One name for those on either side.
             _ if page == Page::Islands => {
                 let side = (q.cx() > r.cx()) as usize;
                 if !std::mem::replace(&mut named[side], true) {
-                    tags.push((q.cx().clamp(r.x + 50.0, r.right() - 50.0), q.bottom() + 17.0, page));
+                    tags.push((q.cx().clamp(r.x + 50.0, r.right() - 50.0), beside(q), page));
                 }
             }
             _ => {}
@@ -250,8 +252,8 @@ fn bar(ui: &mut Ui, r: Rect) {
     let k = 1.2;
     let mut ctx = Ctx { apps: 0, monitor: st.main, w: r.w / k, h: r.h / k };
     st.model.set(true);
-    let all = layout::islands(st, ui.p.shared(), &mut ctx, None);
-    let dock = all.iter().find(|p| p.0 == Island::Apps).map(|p| p.1);
+    // Alone: this is too narrow for the islands beside it.
+    let dock = (st.cfg.general.replace_taskbar && !st.cfg.general.only).then(|| layout::dock(st, ui.p.shared(), &mut ctx, None));
     let behind = Behind::new(ui, r).from(r, k);
     ui.p.scaled(r, k, |p| {
         let c = st.pal;
@@ -291,7 +293,10 @@ fn alerts(ui: &mut Ui, r: Rect) {
         let said: [(_, _, fn(&mut Config)); 3] = [
             (tr("Notifications"), a.in_pill && !quiet, |c| {
                 let on = c.alerts.in_pill && !c.alerts.do_not_disturb;
-                (c.alerts.in_pill, c.alerts.do_not_disturb) = (!on, c.alerts.do_not_disturb && on);
+                c.alerts.in_pill = !on;
+                if !on {
+                    c.alerts.hush(false, 0);
+                }
             }),
             (tr("Login codes"), a.codes, |c| c.alerts.codes ^= true),
             (tr("Agents"), a.agents != Agents::Off, |c| c.alerts.agents = if c.alerts.agents == Agents::Off { Agents::Needed } else { Agents::Off }),

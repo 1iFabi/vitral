@@ -9,6 +9,9 @@ pub static SIZE: AtomicI32 = AtomicI32::new(64);
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
 
+/// What Windows shows for a kind of file, by its ending; for folders, nothing follows.
+pub const KIND: &str = "kind:";
+
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
@@ -24,6 +27,10 @@ pub const SOFT: &str = "now:soft:";
 const SHOWN: &[(&str, &[u8])] = &[
     ("ai", include_bytes!("../res/show/ai.jpg")),
     ("alttab", include_bytes!("../res/show/alttab.jpg")),
+    ("alttab-glass", include_bytes!("../res/show/alttab-glass.jpg")),
+    ("alttab-groups-en", include_bytes!("../res/show/alttab-groups-en.jpg")),
+    ("alttab-groups-es", include_bytes!("../res/show/alttab-groups-es.jpg")),
+    ("alttab-live", include_bytes!("../res/show/alttab-live.jpg")),
     ("app-en", include_bytes!("../res/show/app-en.jpg")),
     ("app-es", include_bytes!("../res/show/app-es.jpg")),
     ("auto", include_bytes!("../res/show/auto.jpg")),
@@ -53,12 +60,17 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("menu-es", include_bytes!("../res/show/menu-es.jpg")),
     ("messages", include_bytes!("../res/show/messages.jpg")),
     ("network", include_bytes!("../res/show/network.jpg")),
-    ("news-code-en", include_bytes!("../res/show/news-code-en.jpg")),
-    ("news-code-es", include_bytes!("../res/show/news-code-es.jpg")),
+    ("news-alttab", include_bytes!("../res/show/news-alttab.jpg")),
+    ("news-fan", include_bytes!("../res/show/news-fan.jpg")),
+    ("news-glass", include_bytes!("../res/show/news-glass.jpg")),
+    ("news-player", include_bytes!("../res/show/news-player.jpg")),
+    ("news-quick-en", include_bytes!("../res/show/news-quick-en.jpg")),
+    ("news-quick-es", include_bytes!("../res/show/news-quick-es.jpg")),
     ("news-settings-en", include_bytes!("../res/show/news-settings-en.jpg")),
     ("news-settings-es", include_bytes!("../res/show/news-settings-es.jpg")),
-    ("news-tools-en", include_bytes!("../res/show/news-tools-en.jpg")),
-    ("news-tools-es", include_bytes!("../res/show/news-tools-es.jpg")),
+    ("news-wheel-en", include_bytes!("../res/show/news-wheel-en.jpg")),
+    ("news-wheel-es", include_bytes!("../res/show/news-wheel-es.jpg")),
+    ("news-where", include_bytes!("../res/show/news-where.jpg")),
     ("peek-en", include_bytes!("../res/show/peek-en.jpg")),
     ("peek-es", include_bytes!("../res/show/peek-es.jpg")),
     ("peek-none", include_bytes!("../res/show/peek-none.jpg")),
@@ -66,6 +78,7 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("quick-en", include_bytes!("../res/show/quick-en.jpg")),
     ("quick-es", include_bytes!("../res/show/quick-es.jpg")),
     ("screentime", include_bytes!("../res/show/screentime.jpg")),
+    ("song-classic", include_bytes!("../res/show/song-classic.jpg")),
     ("song-none", include_bytes!("../res/show/song-none.jpg")),
     ("song", include_bytes!("../res/show/song.jpg")),
     ("start-en", include_bytes!("../res/show/start-en.jpg")),
@@ -74,6 +87,7 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("tasks-en", include_bytes!("../res/show/tasks-en.jpg")),
     ("tasks-es", include_bytes!("../res/show/tasks-es.jpg")),
     ("volume", include_bytes!("../res/show/volume.jpg")),
+    ("where-below", include_bytes!("../res/show/where-below.jpg")),
     ("win-alttab-en", include_bytes!("../res/show/win-alttab-en.jpg")),
     ("win-alttab-es", include_bytes!("../res/show/win-alttab-es.jpg")),
     ("win-clips-en", include_bytes!("../res/show/win-clips-en.jpg")),
@@ -125,6 +139,9 @@ pub fn load(key: &str) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
+    }
+    if let Some(ext) = key.strip_prefix(KIND) {
+        return apps::kind_icon(ext);
     }
     if key.starts_with("tray:") || key.is_empty() {
         return None;

@@ -8,7 +8,9 @@
 //! screen altogether, so a game or a video has it to itself.
 use crate::gfx::Gfx;
 use smooth_motion::Animated;
+use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
+use std::cell::OnceCell;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -32,19 +34,47 @@ pub struct Pane {
     pub rainbow: bool,
     /// The colours are on the move. Every step is a new picture for Windows, so only while somebody looks.
     pub turns: bool,
+    /// How brightly it is lit where it is pressed, 0–1, and that point of the window.
+    pub glow: Animated,
+    pub lit: (f32, f32),
+    /// Without the light around its edge; only clear glass can do that.
+    pub bare: bool,
 }
-/// Where a piece of glass is right now, how round its corners are, and whether it has the rainbow.
-pub(crate) type Place = (Rect, f32, bool);
+/// A piece of glass right now.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Place {
+    r: Rect,
+    radius: f32,
+    rainbow: bool,
+    /// Where it is lit, and how brightly.
+    glow: (f32, f32, f32),
+    bare: bool,
+}
+impl Place {
+    pub(crate) fn new(r: Rect, radius: f32, rainbow: bool) -> Place {
+        Place { r, radius, rainbow, glow: (0.0, 0.0, 0.0), bare: false }
+    }
+}
 impl Pane {
     fn at(&self, now: Instant) -> Place {
         let [px, py, w, h, r] = self.values.map(|v| v.value(now));
-        (rect(px - w * self.anchor.0, py - h * self.anchor.1, w, h), r, self.rainbow)
+        Place {
+            glow: (self.lit.0, self.lit.1, self.glow.value(now)),
+            bare: self.bare,
+            ..Place::new(rect(px - w * self.anchor.0, py - h * self.anchor.1, w, h), r, self.rainbow)
+        }
     }
     fn settled(&self, now: Instant) -> bool {
-        self.values.iter().all(|v| v.settled(now))
+        self.values.iter().chain([&self.glow]).all(|v| v.settled(now))
     }
     fn same(&self, o: &Pane) -> bool {
-        self.anchor == o.anchor && self.rainbow == o.rainbow && self.turns == o.turns && self.values.iter().zip(&o.values).all(|(a, b)| a.target() == b.target())
+        self.anchor == o.anchor
+            && self.rainbow == o.rainbow
+            && self.turns == o.turns
+            && self.lit == o.lit
+            && self.bare == o.bare
+            && self.glow.target() == o.glow.target()
+            && self.values.iter().zip(&o.values).all(|(a, b)| a.target() == b.target())
     }
 }
 
@@ -61,7 +91,9 @@ const STEP: Duration = Duration::from_millis(66);
 const SETTLE: Duration = Duration::from_millis(150);
 const AGAIN: Duration = Duration::from_millis(1200);
 
-type Tx = (Vec<Pane>, bool);
+/// Whether the glass is dark, the colour it takes, and whether it is the early one, which takes none.
+pub type Theme = (bool, Color, bool);
+type Tx = (Vec<Pane>, Theme);
 
 pub struct Liquid {
     tx: Sender<Tx>,
@@ -102,13 +134,13 @@ impl Liquid {
         }
     }
     /// The glass on show. Cheap when nothing is different.
-    pub fn panes(&self, panes: Vec<Pane>, dark: bool) {
+    pub fn panes(&self, panes: Vec<Pane>, theme: Theme) {
         let mut sent = self.sent.borrow_mut();
-        if sent.as_ref().is_some_and(|(p, d)| *d == dark && p.len() == panes.len() && p.iter().zip(&panes).all(|(a, b)| a.same(b))) {
+        if sent.as_ref().is_some_and(|(p, t)| *t == theme && p.len() == panes.len() && p.iter().zip(&panes).all(|(a, b)| a.same(b))) {
             return;
         }
-        let _ = self.tx.send((panes.clone(), dark));
-        *sent = Some((panes, dark));
+        let _ = self.tx.send((panes.clone(), theme));
+        *sent = Some((panes, theme));
     }
 }
 
@@ -170,6 +202,8 @@ struct Params {
     blur_dir: [f32; 2],
     dark: f32,
     turn: f32,
+    tint: [f32; 4],
+    glow: [f32; 4],
 }
 
 type Target = (ID3D11RenderTargetView, ID3D11ShaderResourceView);
@@ -181,6 +215,7 @@ pub(crate) struct Lens {
     vs: ID3D11VertexShader,
     blur: ID3D11PixelShader,
     glass: ID3D11PixelShader,
+    early: OnceCell<ID3D11PixelShader>,
     params: ID3D11Buffer,
     sampler: ID3D11SamplerState,
     raster: ID3D11RasterizerState,
@@ -276,6 +311,7 @@ impl Lens {
                 vs: vs.ok_or(E_FAIL)?,
                 blur: blur.ok_or(E_FAIL)?,
                 glass: glass.ok_or(E_FAIL)?,
+                early: OnceCell::new(),
                 params: params.ok_or(E_FAIL)?,
                 sampler: sampler.ok_or(E_FAIL)?,
                 raster: raster.ok_or(E_FAIL)?,
@@ -306,8 +342,20 @@ impl Lens {
     pub(crate) fn copy(&self, from: &ID3D11Texture2D, part: &D3D11_BOX) {
         unsafe { self.ctx.CopySubresourceRegion(&self.behind, 0, part.left, part.top, 0, from, 0, Some(part)) }
     }
+    /// Made when it is first asked for: most never do.
+    fn early(&self) -> &ID3D11PixelShader {
+        self.early.get_or_init(|| {
+            let mut glass = None;
+            let made = shader(s!("ps_early"), s!("ps_4_0")).and_then(|b| unsafe { self.device.CreatePixelShader(&b, None, Some(&mut glass)) });
+            if let Err(e) = made {
+                eprintln!("liquid: early: {e}");
+            }
+            glass.unwrap_or_else(|| self.glass.clone())
+        })
+    }
     /// Every pane, onto a picture as large as the window. What is between them is left as it was.
-    pub(crate) fn draw(&self, to: &ID3D11RenderTargetView, panes: &[Place], dark: bool, turn: f32) {
+    pub(crate) fn draw(&self, to: &ID3D11RenderTargetView, panes: &[Place], (dark, tint, early): Theme, turn: f32) {
+        let glass = if early { self.early() } else { &self.glass };
         unsafe {
             let c = &self.ctx;
             c.RSSetState(&self.raster);
@@ -316,19 +364,22 @@ impl Lens {
             let buffer = [Some(self.params.clone())];
             c.PSSetConstantBuffers(0, Some(&buffer));
             c.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-            let base = Params { canvas: [self.w as f32, self.h as f32], scale: self.scale, dark: dark as u8 as f32, ..Default::default() };
+            let base = Params { canvas: [self.w as f32, self.h as f32], scale: self.scale, dark: dark as u8 as f32, tint: [tint.r, tint.g, tint.b, 1.0], ..Default::default() };
             let [a, b] = &self.soft;
-            for (r, radius, rainbow) in panes {
+            for Place { r, radius, rainbow, glow, bare } in panes {
                 let whole = cut(*r, 1.0, self.w, self.h, 1.0);
                 if empty(&whole) {
                     continue;
                 }
                 let near = cut(*r, 44.0 * self.scale, self.w, self.h, 2.0);
                 let (x, y) = (2.0 * self.scale / self.w as f32, 2.0 * self.scale / self.h as f32);
-                for (from, to, dir) in [(&self.behind_view, &a.0, [x * 0.8, 0.0]), (&a.1, &b.0, [0.0, y * 0.8]), (&b.1, &a.0, [x * 1.7, 0.0]), (&a.1, &b.0, [0.0, y * 1.7])] {
+                // A panel has more to read on it than an island, so what is behind it is softer.
+                let large = ((r.w.min(r.h) / self.scale - 60.0) / 120.0).clamp(0.0, 1.0);
+                let (one, two) = if early { (0.8, 1.7) } else { (0.35 + 0.4 * large, 0.5 + 0.8 * large) };
+                for (from, to, dir) in [(&self.behind_view, &a.0, [x * one, 0.0]), (&a.1, &b.0, [0.0, y * one]), (&b.1, &a.0, [x * two, 0.0]), (&a.1, &b.0, [0.0, y * two])] {
                     self.pass(to, [from, from], &self.blur, Params { blur_dir: dir, ..base }, near, 2.0);
                 }
-                self.pass(to, [&b.1, &self.behind_view], &self.glass, Params { origin: [r.x, r.y], size: [r.w, r.h], radius: *radius, turn: if *rainbow { turn } else { -1.0 }, ..base }, whole, 1.0);
+                self.pass(to, [&b.1, &self.behind_view], glass, Params { origin: [r.x, r.y], size: [r.w, r.h], radius: *radius, turn: if *rainbow { turn } else { -1.0 }, glow: [glow.0 - r.x, glow.1 - r.y, glow.2, *bare as u8 as f32], ..base }, whole, 1.0);
             }
             c.PSSetShaderResources(0, Some(&[None, None]));
             c.OMSetRenderTargets(None, None);
@@ -354,7 +405,7 @@ unsafe impl Send for Worker {}
 
 impl Worker {
     fn run(mut self, rx: Receiver<Tx>) {
-        let (mut panes, mut dark): Tx = (vec![], true);
+        let (mut panes, mut theme): Tx = (vec![], (true, Color::WHITE, false));
         let (mut shown, mut missed, mut settling) = (Instant::now(), false, false);
         let mut again = Instant::now();
         // How far round the rainbow is, 0–1. It stops where it is.
@@ -370,7 +421,7 @@ impl Worker {
             };
             match first {
                 Ok(m) => {
-                    (panes, dark) = rx.try_iter().last().unwrap_or(m);
+                    (panes, theme) = rx.try_iter().last().unwrap_or(m);
                     wanted = true;
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -424,7 +475,7 @@ impl Worker {
                 if turning {
                     turn = (turn + shown.elapsed().min(2 * STEP).as_secs_f32() / ROUND) % 1.0;
                 }
-                if let Err(e) = self.present(&places, dark, turn) {
+                if let Err(e) = self.present(&places, theme, turn) {
                     // shortcut: after a driver reset the glass keeps its last picture until the screens are
                     // set up again; tell the shell if that turns out to happen in daily use.
                     eprintln!("liquid: stopped: {e}");
@@ -472,7 +523,7 @@ impl Worker {
             changed.extend_from_slice(&self.rects[..got as usize / size_of::<RECT>()]);
         }
         let k = self.lens.scale;
-        let around: Vec<_> = panes.iter().map(|(r, ..)| (cut(*r, REACH * k, self.lens.w, self.lens.h, 1.0), cut(*r, 40.0 * k, self.lens.w, self.lens.h, 1.0))).collect();
+        let around: Vec<_> = panes.iter().map(|p| (cut(p.r, REACH * k, self.lens.w, self.lens.h, 1.0), cut(p.r, 40.0 * k, self.lens.w, self.lens.h, 1.0))).collect();
         let mut seen = Seen::Nothing;
         for r in changed {
             let r = RECT { left: r.left.max(all.left), top: r.top.max(all.top), right: r.right.min(all.right), bottom: r.bottom.min(all.bottom) };
@@ -492,11 +543,11 @@ impl Worker {
         Ok(seen)
     }
 
-    fn present(&mut self, panes: &[Place], dark: bool, turn: f32) -> Result<()> {
+    fn present(&mut self, panes: &[Place], theme: Theme, turn: f32) -> Result<()> {
         unsafe {
             let to = target(&self.lens.device, &self.swap.GetBuffer(0)?)?;
-            self.lens.draw(&to, panes, dark, turn);
-            let now: Vec<RECT> = panes.iter().map(|(r, ..)| cut(*r, 1.0, self.lens.w, self.lens.h, 1.0)).filter(|r| !empty(r)).collect();
+            self.lens.draw(&to, panes, theme, turn);
+            let now: Vec<RECT> = panes.iter().map(|p| cut(p.r, 1.0, self.lens.w, self.lens.h, 1.0)).filter(|r| !empty(r)).collect();
             let first = self.drawn.is_empty();
             let mut dirty = std::mem::replace(&mut self.drawn, now.clone());
             dirty.extend(now);
@@ -536,8 +587,8 @@ mod tests {
             let mut t = None;
             d.CreateTexture2D(&read, None, Some(&mut t)).unwrap();
             let t = t.unwrap();
-            let shot = |turn: f32| {
-                lens.draw(&target(&d, &out).unwrap(), &[(rect(40.0, 60.0, 340.0, 64.0), 32.0, false), (rect(420.0, 60.0, 180.0, 46.0), 23.0, true)], true, turn);
+            let shot = |turn: f32, glow: f32, early: bool| {
+                lens.draw(&target(&d, &out).unwrap(), &[Place { glow: (120.0, 92.0, glow), ..Place::new(rect(40.0, 60.0, 340.0, 64.0), 32.0, false) }, Place::new(rect(420.0, 60.0, 180.0, 46.0), 23.0, true)], (true, Color { r: 0.455, g: 0.706, b: 1.0, a: 1.0 }, early), turn);
                 lens.ctx.CopyResource(&t, &out);
                 let mut m = D3D11_MAPPED_SUBRESOURCE::default();
                 lens.ctx.Map(&t, 0, D3D11_MAP_READ, 0, Some(&mut m)).unwrap();
@@ -545,7 +596,7 @@ mod tests {
                 lens.ctx.Unmap(&t, 0);
                 got
             };
-            let (got, later) = (shot(0.25), shot(0.75));
+            let (got, later, pressed) = (shot(0.25, 0.0, false), shot(0.75, 0.0, false), shot(0.25, 1.0, false));
             let at = |x: usize, y: usize| { let i = (y * w as usize + x) * 4; (got[i..i + 4].to_vec(), px[i..i + 4].to_vec()) };
             for p in [(5, 5), (400, 80), (630, 190)] {
                 assert_eq!(at(p.0, p.1).0, at(p.0, p.1).1);
@@ -555,8 +606,16 @@ mod tests {
             // Only the second one has the rainbow, and only at its edge.
             let moved = |x: usize, y: usize| { let i = (y * w as usize + x) * 4; (0..3).map(|c| got[i + c].abs_diff(later[i + c])).max().unwrap() };
             assert!(moved(510, 104) > 40 && moved(510, 83) == 0 && moved(200, 122) == 0, "{}", moved(510, 104));
-            // White letters stay readable even over white.
-            assert!((40..380).all(|x| at(x, 92).0[1] < 190));
+            // Pressed, it is lit there and not at the far end, and nothing beside it changes.
+            let green = |p: &[u8], x: usize, y: usize| p[(y * w as usize + x) * 4 + 1] as i32;
+            assert!(green(&pressed, 120, 92) > green(&got, 120, 92) + 8 && (green(&pressed, 370, 92) - green(&got, 370, 92)).abs() < 8);
+            assert!(green(&pressed, 400, 80) == green(&got, 400, 80));
+            // White letters stay readable even over white. The bright line of the edge itself holds none.
+            assert!((44..376).all(|x| at(x, 92).0[1] < 190));
+            // The early glass is another one, in the same place and as readable.
+            let before = shot(0.25, 0.0, true);
+            assert!(green(&before, 400, 80) == green(&got, 400, 80) && (44..376).filter(|x| green(&before, *x, 92).abs_diff(green(&got, *x, 92)) > 12).count() > 100);
+            assert!((44..376).all(|x| green(&before, x, 92) < 190));
             if let Ok(f) = std::env::var("LIQUID_OUT") {
                 std::fs::write(f, got).unwrap();
             }

@@ -415,6 +415,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## AndroidLiquidGlass
+
+How the glass bends at its edge in `shell/crates/compose/src/liquid.hlsl` is adapted from it, with changes: written in HLSL,
+as deep as the glass allows, with three colours split instead of seven. Copyright 2025 Kyant, Apache License 2.0; full text above.
+https://github.com/Kyant0/AndroidLiquidGlass
+
 ## WinRust
 
 The Task Manager in `shell/vendor/winrust` is adapted from it; what was changed is in the `README.md` there.

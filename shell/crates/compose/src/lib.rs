@@ -4,10 +4,12 @@ pub mod effect;
 pub mod fan;
 pub mod gfx;
 pub mod glass;
+pub mod ink;
 pub mod liquid;
 pub mod painter;
 pub mod parts;
 pub mod play;
+pub mod stained;
 pub mod thumbs;
 
 pub use gfx::{Gfx, Layer};

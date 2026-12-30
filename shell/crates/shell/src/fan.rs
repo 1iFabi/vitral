@@ -1,6 +1,6 @@
 //! Choosing a wallpaper: a fan of panes over the whole screen, every one of them a window onto a picture as it would
 //! lie on the desktop. It is a process of its own, so that the pictures and the graphics card's memory go with it.
-use smooth_compose::fan::{Loader, Pane, Pic, Scene, Sight, Sign, Stage};
+use smooth_compose::fan::{Loader, Pane, Pic, Scene, Side, Sight, Sign, Stage};
 use smooth_compose::Gfx;
 use smooth_core::color::{self, Color};
 use smooth_core::config::{Config, Lang};
@@ -34,11 +34,11 @@ pub fn tell(look: bool) {
     win::call(if look { win::Call::Look } else { win::Call::Wall });
 }
 
-/// `up`: the panes stand up from the bottom edge of the screen instead of hanging from the top.
-pub fn launch(up: bool, monitor: isize) {
+/// The panes come out of the edge nearest to this point of the desktop, in pixels.
+pub fn launch((x, y): (i32, i32)) {
     thread("walls", move || {
         let exe = std::env::current_exe().unwrap_or_default();
-        util::run(&exe.to_string_lossy(), &format!("{FLAG} {} {monitor}", if up { "bottom" } else { "top" }), false);
+        util::run(&exe.to_string_lossy(), &format!("{FLAG} {x} {y}"), false);
     });
 }
 
@@ -358,7 +358,7 @@ fn look_for(n: u32, ask: Ask, m: &Monitor, post: &Post) {
 
 struct Chooser {
     m: Monitor,
-    up: bool,
+    side: Side,
     items: Vec<Item>,
     fan: Fan,
     typed: String,
@@ -426,8 +426,7 @@ impl Chooser {
     /// The angle and the distance of a point from the hub.
     fn polar(&self, x: i32, y: i32) -> (f32, f32) {
         let u = self.m.h as f32 / 720.0;
-        let (x, y) = (x as f32 / u - self.m.w as f32 / u / 2.0, if self.up { 720.0 - y as f32 / u } else { y as f32 / u } - HUB);
-        (x.atan2(y), x.hypot(y))
+        self.side.polar((x as f32 / u, y as f32 / u), (self.m.w as f32 / u, 720.0), HUB)
     }
     fn input(&mut self, e: Ev, input: isize, sign: impl Fn(i32, i32) -> Option<Sign>) {
         if !self.fan.free() {
@@ -491,7 +490,7 @@ impl Chooser {
                     self.turn(self.fan.to + n as i64);
                 }
             }
-            Ev::Key(k) => match VIRTUAL_KEY(k) {
+            Ev::Key(k) => match straight(self.side, VIRTUAL_KEY(k)) {
                 VK_LEFT => self.turn(self.fan.to - 1),
                 VK_RIGHT => self.turn(self.fan.to + 1),
                 VK_RETURN => self.choose(),
@@ -757,7 +756,17 @@ fn save(w: &Wall, b: &[u8]) -> std::io::Result<String> {
     Ok(to.to_string_lossy().into_owned())
 }
 
-/// `top` or `bottom`, and the screen.
+/// The arrow keys as they are with the hub above or below: from a side, up and down turn, and into the screen is up.
+fn straight(side: Side, k: VIRTUAL_KEY) -> VIRTUAL_KEY {
+    match (side, k) {
+        (Side::Left | Side::Right, VK_UP) => VK_LEFT,
+        (Side::Left | Side::Right, VK_DOWN) => VK_RIGHT,
+        (Side::Left, VK_RIGHT) | (Side::Right, VK_LEFT) => VK_UP,
+        (Side::Left, VK_LEFT) | (Side::Right, VK_RIGHT) => VK_DOWN,
+        _ => k,
+    }
+}
+/// The point it was opened from; without one, where the pointer is.
 pub fn run(args: &[String]) -> Result<()> {
     // One is enough: the same keys that opened it close it.
     let one = unsafe { CreateEventW(None, false, false, w!("VitralWalls"))? };
@@ -766,10 +775,12 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     let _queue = unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
-    let up = args.first().is_some_and(|a| a == "bottom");
-    let id = args.get(1).and_then(|n| n.parse::<isize>().ok());
+    let given = |n: usize| args.get(n).and_then(|n| n.parse::<i32>().ok());
+    let (x, y) = given(0).zip(given(1)).unwrap_or_else(util::cursor);
+    let id = util::monitor_at(x, y);
     let all = util::monitors();
-    let m = all.iter().find(|m| Some(m.id) == id).or(all.first()).cloned().ok_or(E_FAIL)?;
+    let m = all.iter().find(|m| m.id == id).or(all.first()).cloned().ok_or(E_FAIL)?;
+    let side = Side::near(((x - m.x) as f32, (y - m.y) as f32), (m.w as f32, m.h as f32));
     let cfg = Config::load(&crate::app::file("config.toml"));
     match cfg.general.language {
         Lang::Es => smooth_core::i18n::set_spanish(true),
@@ -786,7 +797,7 @@ pub fn run(args: &[String]) -> Result<()> {
         engine,
         // Whoever has one of those now most likely wants another.
         live: engine && wallpaper::engine_draws(),
-        up,
+        side,
         items: around(std::iter::once(From::Now).chain(std::iter::repeat_n(From::Later, MANY - 1)).map(|f| Item::new(f, grey)).collect()),
         fan: Fan::new(MANY, calm),
         typed: String::new(),
@@ -818,7 +829,7 @@ pub fn run(args: &[String]) -> Result<()> {
     gfx.shared.set_family(&cfg.look.font);
     let (show, input) = win::pair(m.x, m.y, m.w, m.h, true)?;
     let target = unsafe { gfx.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(util::hwnd(show), false)? };
-    let stage = Stage::new(&gfx, m.id, (m.w as u32, m.h as u32), m.scale, up, HUB)?;
+    let stage = Stage::new(&gfx, m.id, (m.w as u32, m.h as u32), m.scale, side, HUB)?;
     target.SetRoot(stage.visual())?;
     for n in 0..4 {
         let (o, p, m, l) = (c.orders.clone(), post.clone(), m.clone(), stage.loader());
@@ -942,6 +953,13 @@ fn settle(gfx: &Rc<Gfx>, stage: &Stage, m: &Monitor, rx: &Receiver<News>, show: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_arrows_go_the_way_the_panes_go() {
+        let all = |s| [VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN].map(|k| straight(s, k));
+        assert_eq!(all(Side::Top), [VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN]);
+        assert_eq!(all(Side::Left), [VK_LEFT, VK_RIGHT, VK_DOWN, VK_UP, VK_RETURN]);
+        assert_eq!(all(Side::Right), [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN]);
+    }
     #[test]
     fn the_nearest_stand_beside_the_middle() {
         assert_eq!(around((0..7).collect()), [0, 1, 3, 5, 6, 4, 2]);

@@ -1,6 +1,7 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
+use smooth_compose::ink::Ink;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
 use smooth_core::{rect, Rect};
@@ -55,7 +56,6 @@ pub mod g {
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
-    pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
     pub const PERSON: char = '\u{E77B}';
@@ -67,7 +67,6 @@ pub mod g {
     pub const PICTURE: char = '\u{E8B9}';
     pub const TEXT: char = '\u{E8D2}';
     pub const MORE: char = '\u{E712}';
-    pub const LEAF: char = '\u{EC0A}';
     pub const SPEED: char = '\u{EC4A}';
     pub const CODE: char = '\u{E943}';
     pub const HOME: char = '\u{E80F}';
@@ -78,7 +77,6 @@ pub mod g {
     pub const STASH: char = '\u{F0E3}';
     pub const BOLT: char = '\u{E945}';
     pub const SCREEN: char = '\u{E7F4}';
-    pub const PLACE: char = '\u{E707}';
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
@@ -89,6 +87,7 @@ pub mod g {
     pub const SORT: char = '\u{E8CB}';
     pub const REFRESH: char = '\u{E72C}';
     /// Two halves alike.
+    pub const TOOLS: char = '\u{E90F}';
     pub const EVEN: char = '\u{E746}';
     // Material Symbols, drawn by the font of the interface (compose/src/icons.txt).
     pub const PAUSE_ON: char = '\u{F0005}';
@@ -112,6 +111,14 @@ pub mod g {
     pub const BEDTIME: char = '\u{F0001}';
     pub const RESTART_ALT: char = '\u{F0017}';
     pub const POWER_NEW: char = '\u{F0018}';
+    // Those of the player on the desktop, all of one family (made by ref/cordillera/iconos.py).
+    pub const PLAYER_PLAY: char = '\u{F0019}';
+    pub const PLAYER_PAUSE: char = '\u{F001A}';
+    pub const PLAYER_NEXT: char = '\u{F001B}';
+    pub const PLAYER_PREVIOUS: char = '\u{F001C}';
+    pub const PLAYER_LYRICS: char = '\u{F001D}';
+    pub const PLAYER_VOLUME: char = '\u{F001E}';
+    pub const PLAYER_MUTED: char = '\u{F001F}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
@@ -181,6 +188,15 @@ impl PartialEq for Drawn {
     }
 }
 
+/// `line`: thickness of the outline; 0 for a filled one.
+#[derive(Clone)]
+pub struct Plate {
+    pub key: String,
+    pub r: Rect,
+    pub radius: f32,
+    pub line: f32,
+    pub color: Color,
+}
 /// Everything a view declares besides what it paints.
 /// A line of a song that is being sung.
 #[derive(Clone)]
@@ -206,9 +222,13 @@ pub struct Out {
     pub follow: Option<f32>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// Letters of glass, how much of them is full of colour, and in how long the rest will be.
+    pub inks: Vec<(Ink, f32, Option<std::time::Duration>)>,
     /// Where the film plays, and how round its corners are.
     pub film: Option<(Rect, f32)>,
     pub thumbs: Vec<(isize, Rect)>,
+    /// Plates and frames under what is painted. One with the same name glides to its new place.
+    pub plates: Vec<Plate>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     pub sung: Option<Sung>,
@@ -222,6 +242,8 @@ pub struct Ui<'a, 'p> {
     pub c: Palette,
     pub out: Out,
     pub ctx: Ctx,
+    /// Nothing moves here, so plates are painted right away.
+    pub flat: bool,
 }
 
 /// What depends on the screen the view is on.
@@ -243,7 +265,15 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c: st.pal, out: Out::default(), ctx, flat: false }
+    }
+    pub fn plate(&mut self, key: &str, r: Rect, radius: f32, line: f32, color: Color) {
+        if self.flat && line > 0.0 {
+            self.p.stroke(r, radius, line, color);
+        } else if self.flat {
+            self.p.fill(r, radius, color);
+        }
+        self.out.plates.push(Plate { key: key.into(), r, radius, line, color });
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }

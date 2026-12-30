@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
 use smooth_core::color::Color;
-use smooth_core::config::{Config, Glass, Island, MotionStyle, Size, Theme};
+use smooth_core::config::{Config, Glass, Island, MotionStyle, Player, Size, SwitchStyle, Theme};
 use smooth_core::i18n::{spanish, tr};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -25,8 +25,12 @@ const READY: u8 = FAN + 1;
 const PEEK: u8 = READY + 1;
 /// The search without the Windows key.
 const SEARCH: u8 = PEEK + 1;
+/// The islands above or below, how Alt+Tab looks, and which player.
+const WHERE: u8 = SEARCH + 1;
+const STYLE: u8 = WHERE + 1;
+const PLAYER: u8 = STYLE + 1;
 /// What is new since the last version, one thing a page. These come after an update, not in the installer.
-pub const NEWS: u8 = SEARCH + 1;
+pub const NEWS: u8 = PLAYER + 1;
 /// How many of them have a picture. One more lists what works better.
 const PICTURED: u8 = 8;
 const LAST_NEWS: u8 = NEWS + PICTURED;
@@ -62,6 +66,12 @@ fn flow(st: &State) -> Vec<u8> {
         if !st.cfg.general.win_key {
             // Without Vitral's search there is nothing that would find files.
             v.retain(|p| *p != 7);
+        }
+    }
+    let g = &st.cfg.general;
+    for (after, more, wanted) in [(5, WHERE, g.replace_taskbar), (9, STYLE, g.alt_tab), (13, PLAYER, st.cfg.widgets.music)] {
+        if let Some(i) = v.iter().position(|p| *p == after).filter(|_| wanted) {
+            v.insert(i + 1, more);
         }
     }
     v.extend([15, LAST]);
@@ -209,11 +219,11 @@ fn page(ui: &mut Ui, step: u8) {
         2 => {
             title(ui, &mut a, tr("How should it look?"));
             say(ui, &mut a, tr("Only the colours change. Choose the one that is easiest for you to read; it can be changed later."), c.text);
-            let mut q = a.cut_bottom(96.0);
+            let mut q = a.cut_bottom(114.0);
             ui.text(tr("Colour of the details"), q.cut_top(22.0), 14.0, 600, c.text);
             let mut line = q.cut_top(36.0);
-            super::settings::swatches(ui, line.cut_left(309.0));
-            ui.text(tr("With A, Vitral takes it from your wallpaper."), q.cut_top(20.0), 13.0, 400, c.dim);
+            super::settings::swatches(ui, line.cut_left(340.0));
+            ui.para(tr("With A, Vitral takes it from your wallpaper. The wheel has all the others, and there you can also write the code of one, like #7aa2f7."), q, 13.0, c.dim);
             let t = st.cfg.look.theme;
             let set = |t: Theme| set(move |c| c.look.theme = t);
             let all = vec![
@@ -267,9 +277,40 @@ fn page(ui: &mut Ui, step: u8) {
                 option(ui, q.cut_top(72.0), name, what, s == style, set(move |c| c.look.style = s));
             }
         }
+        WHERE => {
+            title(ui, &mut a, tr("Where do you want the islands?"));
+            say(ui, &mut a, tr("The islands are the small capsules with the clock, the music and the network. Your apps are always at the bottom."), c.text);
+            say(ui, &mut a, tr("If you are used to having everything below, as in Windows, choose the bottom."), c.dim);
+            say(ui, &mut a, tr("Later you can also move them one by one: drag an island up or down, or right-click it."), c.dim);
+            let (top, below) = above_or_below(st);
+            let all = || Island::ALL.iter().copied().filter(|i| *i != Island::Apps).collect();
+            halves(ui, right, [("taskbar", tr("At the top"), tr("The islands above, and your apps below."), top, set(|c| c.bar.below.clear())), ("where-below", tr("At the bottom"), tr("Everything in one row, beside your apps."), below, set(move |c| c.bar.below = all()))]);
+        }
+        STYLE => {
+            title(ui, &mut a, tr("Which Alt+Tab do you like best?"));
+            say(ui, &mut a, tr("All four do the same: hold Alt, press Tab until you reach the window you want, and let go."), c.text);
+            say(ui, &mut a, tr("If you are not sure, leave the first one: it is the one we recommend."), c.dim);
+            say(ui, &mut a, tr("It can be changed later: Settings > Tools."), c.dim);
+            let now = st.cfg.general.alt_tab_style;
+            let all = [
+                ("alttab", tr("Side by side"), tr("Recommended. All the windows as pictures, the latest first."), SwitchStyle::Grid),
+                ("alttab-live", tr("The real window"), tr("You see the chosen one where it is, and the others in a row below."), SwitchStyle::Live),
+                ("alttab-groups", tr("In groups"), tr("Sorted by what they are for: work, chats, music. You can change the groups."), SwitchStyle::Groups),
+                ("alttab-glass", tr("As stained glass"), tr("The screen breaks into panes, one for each window. The most showy."), SwitchStyle::Glass),
+            ];
+            rows(ui, right, 1.62, true, all.into_iter().map(|(pic, name, what, s)| Tile(pic, name, what, now == s, set(move |c| c.general.alt_tab_style = s))).collect());
+        }
+        PLAYER => {
+            title(ui, &mut a, tr("Which music player do you want?"));
+            say(ui, &mut a, tr("Both show the song that is playing on the wallpaper, and can pause, skip and change the volume."), c.text);
+            say(ui, &mut a, tr("Drag it to where you want it. To change to the other one, right-click it."), c.dim);
+            let now = st.cfg.widgets.player;
+            let which = |p: Player| set(move |c| c.widgets.player = p);
+            halves(ui, right, [("song", tr("Liquid"), tr("The title fills with colour as the song goes on."), now == Player::Liquid, which(Player::Liquid)), ("song-classic", tr("Classic"), tr("With a bar for the song and one for the volume."), now == Player::Classic, which(Player::Classic))]);
+        }
         14 => {
             title(ui, &mut a, tr("What do you want to see on the bar?"));
-            say(ui, &mut a, tr("The islands are small capsules on the bar above, each with one fact. Press the ones you want, or none."), c.text);
+            say(ui, &mut a, tr("The islands are small capsules, each with one fact. Press the ones you want, or none."), c.text);
             let cfg = &st.cfg;
             let all = islands().map(|i| {
                 let on = cfg.bar.order.contains(&i);
@@ -327,7 +368,29 @@ fn page(ui: &mut Ui, step: u8) {
             if there.contains(&3) {
                 all.push((3, tr("Glass"), glass.to_string(), true));
             }
-            all.extend(there.iter().filter_map(|&n| ask(st, n).map(|q| (n, q.name, if q.replaces { if q.on { "Vitral" } else { "Windows" } } else { yes(q.on) }.to_string(), q.on))));
+            for &n in &there {
+                match n {
+                    WHERE => {
+                        let what = match above_or_below(st) {
+                            (true, _) => tr("At the top"),
+                            (_, true) => tr("At the bottom"),
+                            _ => tr("Some above, some below"),
+                        };
+                        all.push((n, tr("Place of the islands"), what.into(), true));
+                    }
+                    STYLE => {
+                        let what = match st.cfg.general.alt_tab_style {
+                            SwitchStyle::Grid => tr("Side by side"),
+                            SwitchStyle::Live => tr("The real window"),
+                            SwitchStyle::Groups => tr("In groups"),
+                            SwitchStyle::Glass => tr("As stained glass"),
+                        };
+                        all.push((n, tr("Kind of Alt+Tab"), what.into(), true));
+                    }
+                    PLAYER => all.push((n, tr("Kind of player"), if st.cfg.widgets.player == Player::Classic { tr("Classic") } else { tr("Liquid") }.into(), true)),
+                    _ => all.extend(ask(st, n).map(|q| (n, q.name, if q.replaces { if q.on { "Vitral" } else { "Windows" } } else { yes(q.on) }.to_string(), q.on))),
+                }
+            }
             let many = islands().filter(|i| st.cfg.bar.order.contains(i)).count();
             if there.contains(&14) {
                 all.push((14, tr("Islands on the bar"), many.to_string(), many > 0));
@@ -373,12 +436,12 @@ fn page(ui: &mut Ui, step: u8) {
             say(ui, &mut a, tr("Nothing here can break anything: press, look and close."), c.text);
             say(ui, &mut a, tr("To see this again: Settings > Vitral and you."), c.dim);
             let all = [
-                ("home", tr("The capsule in the middle"), tr("Press it: your music, a timer, your to-do list, the messages and the calendar.")),
-                ("quick", tr("The icons at the top right"), tr("Press them for Wi-Fi, sound, Bluetooth, the brightness and turning the PC off.")),
+                ("home", tr("The island with the music"), tr("Press it: your music, a timer, your to-do list, the messages and the calendar.")),
+                ("quick", tr("The island with the Wi-Fi and the sound"), tr("Press them for Wi-Fi, sound, Bluetooth, the brightness and turning the PC off.")),
                 ("start", tr("The button at the left end below"), tr("It opens the search. Try an app, a sum, or “timer 10” to be told in ten minutes.")),
                 ("preview", tr("Rest the pointer on an app below"), tr("You see its windows. If it plays music, you can pause it right there.")),
                 ("app", tr("Right button on almost anything"), tr("On an app: keep it on the bar or close it. On something you do not want: take it off.")),
-                ("cpu", tr("Drag the islands"), tr("Hold one and take it along the bar; it stays where you let it go.")),
+                ("cpu", tr("Drag the islands"), tr("Hold one and take it along, or up and down; it stays where you let it go.")),
             ];
             rows(ui, right, 1.75, false, all.into_iter().map(|(pic, name, what)| Tile(pic, name, what, false, Act::None)).collect());
         }
@@ -403,14 +466,14 @@ fn new(st: &State, i: u8) -> New {
     let g = &st.cfg.general;
     let n = |pic, title, what, keys| New { pic, title, what, keys, on: None, flip: |_| () };
     match i {
-        0 => New { on: Some(g.fan), flip: |c| c.general.fan ^= true, ..n("fan", tr("A fan of wallpapers"), tr("Choose a new wallpaper without opening anything else: from Wallhaven or from your Wallpaper Engine."), "Win+Shift+F") },
-        1 => New { on: Some(g.peek), flip: |c| c.general.peek ^= true, ..n("peek", tr("Look at a file without opening it"), tr("Click a file and press the space bar. Press it again and it closes."), tr("Space")) },
-        2 => New { on: Some(g.tasks), flip: |c| c.general.tasks ^= true, ..n("tasks", tr("Its own Task Manager"), tr("See what your PC is busy with, and a page that says what makes it slow."), "Ctrl+Shift+Esc") },
-        3 => New { on: Some(g.desktop_menu), flip: |c| c.general.desktop_menu ^= true, ..n("menu", tr("A new right-click menu"), tr("On the desktop and in folders: what you use most is at the top, in round buttons."), tr("Right click")) },
-        4 => n("news-code", tr("Your folders, straight to Orca or T3 Code"), tr("Right-click a folder to open it there, or to start a new workspace in Orca. You see it if you have those programs."), tr("Right click")),
-        5 => n("news-settings", tr("New settings, with pictures"), tr("Each thing shows what it changes, and a search finds it for you."), ""),
-        6 => n("taskbar", tr("The bar the way you want it"), tr("Choose the islands you want to see, put them in your order and lock them so that they do not move by mistake."), ""),
-        _ => n("news-tools", tr("Only the tools, if you prefer"), tr("Keep Windows as it is and take only what is of use to you. Open the installer again to choose."), ""),
+        0 => n("news-where", tr("The islands, above or below"), tr("Drag an island up or down, or right-click it. Each one goes where you want it, and your apps stay below."), tr("Settings > Islands")),
+        1 => n("news-alttab", tr("Four kinds of Alt+Tab"), tr("Side by side, the real window, in groups or as stained glass. Choose yours in Settings > Tools."), "Alt+Tab"),
+        2 => n("news-glass", tr("Liquid glass, made again from scratch"), tr("It is clearer, bends what is behind and lights up where you press. The one of before is still there to choose."), tr("Settings > Appearance")),
+        3 => n("news-player", tr("A new music player"), tr("The title and the lyrics fill with colour as the song goes on. If you prefer the classic one, right-click the player."), tr("Settings > Music")),
+        4 => n("news-quick", tr("New quick settings"), tr("Sound, light, connection, power and quiet, each in its own piece. Press one and it opens right there."), ""),
+        5 => New { on: Some(g.fan), flip: |c| c.general.fan ^= true, ..n("news-fan", tr("The wallpapers come out of the sides too"), tr("Take the pointer near any edge of the screen and press the keys: the fan opens from there."), "Win+Shift+F") },
+        6 => n("news-settings", tr("The settings, tidied up"), tr("Choose with a click what each island shows. Every page shows what it changes, and the search finds the rest."), ""),
+        _ => n("news-wheel", tr("Any colour you want"), tr("Choose it on the wheel, or press # and write its code, like #7aa2f7. All of Vitral takes it."), tr("Settings > Appearance")),
     }
 }
 fn news(ui: &mut Ui, step: u8) {
@@ -443,16 +506,17 @@ fn news(ui: &mut Ui, step: u8) {
     }
     if step == LAST_NEWS {
         let all = [
-            (tr("Alt+Tab in games"), tr("The switcher of Windows no longer shows over the one of Vitral.")),
-            (tr("Moving wallpapers"), tr("They no longer freeze when you open something of Vitral.")),
-            (tr("The words of the song"), tr("They can also be shown in the island at the top: Settings > Music.")),
-            (tr("Codes that arrive in a message"), tr("They can be copied by themselves: Settings > Notifications.")),
+            (tr("Less memory"), tr("It lets go of it sooner, also when you close the settings.")),
+            (tr("Notifications"), tr("Choose how long they stay, for all or app by app: Settings > Notifications.")),
+            (tr("Moving wallpapers"), tr("They start again by themselves if Wallpaper Engine had stayed paused.")),
+            (tr("Shadows"), tr("One switch takes them off everything: Settings > Islands.")),
+            (tr("In French"), tr("Vitral now speaks French too.")),
         ];
         let mut q = a.inset(26.0, 0.0);
         q.cut_top(8.0);
         ui.text(tr("And this works better"), q.cut_top(44.0), 17.0, 600, c.text);
         for (name, what) in all {
-            let r = q.cut_top(88.0);
+            let r = q.cut_top(80.0);
             ui.p.fill(rect(r.x, r.y, r.w, 1.0), 0.0, c.line);
             tick(ui, r.x + 13.0, r.cy(), 11.0, true);
             ui.text(name, rect(r.x + 42.0, r.cy() - 23.0, r.w - 42.0, 23.0), 15.5, 600, c.text);
@@ -511,7 +575,7 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
             was: "win-taskbar",
             title: tr("Do you want Vitral's bar?"),
             is: tr("The taskbar is the strip at the bottom of the screen, with your apps and the clock."),
-            does: tr("The Windows one hides and two float in its place: your apps below, and the clock, the volume and the network above."),
+            does: tr("The Windows one hides. In its place your apps float below, and the clock, the volume and the network in small islands."),
             good: tr("It is for you if you want your PC to look different: it is what you notice most. If you are used to yours, leave it."),
             yes: tr("The Windows one hides while Vitral is open."),
             no: tr("Your taskbar stays where it is."),
@@ -581,9 +645,9 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
             was: "win-volume",
             title: tr("Which volume notice do you want?"),
             is: tr("What appears on the screen when you turn the sound up or down with the keyboard."),
-            does: tr("You see it in the capsule at the top of the screen, for a moment. The keys and the sound are the same."),
+            does: tr("You see it for a moment in the island with the music. The keys and the sound are the same."),
             good: tr("It is for you if the Windows box gets in your way. It is only a matter of looks."),
-            yes: tr("It appears at the top, in the capsule."),
+            yes: tr("It appears in the island."),
             no: tr("The usual Windows box appears."),
             replaces: true,
             on: g.media_keys,
@@ -607,11 +671,11 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
             name: tr("Messages"),
             pic: "messages",
             was: "win-messages",
-            title: tr("Do you want your messages in the capsule?"),
+            title: tr("Do you want your messages in the pill?"),
             is: tr("The notices of your apps: a WhatsApp message, an e-mail, a reminder."),
-            does: tr("They also appear in the capsule at the top of the screen, and a press opens them. Windows goes on showing its own in the corner, unless you turn them off in its settings."),
+            does: tr("They also appear in the island with the music, and a press opens them. Windows goes on showing its own in the corner, unless you turn them off in its settings."),
             good: tr("It is for you if you miss notices in the corner. They are the same ones you get today."),
-            yes: tr("They appear at the top, in the capsule."),
+            yes: tr("They appear in the island."),
             no: tr("Only the Windows one, in the corner."),
             replaces: false,
             on: cfg.alerts.in_pill,
@@ -786,6 +850,11 @@ fn say(ui: &Ui, a: &mut Rect, s: &str, color: Color) {
     let h = ui.para(s, *a, 14.5, color);
     a.cut_top(h + 12.0);
 }
+/// Whether all islands are above, or all below. Moved one by one, neither.
+fn above_or_below(st: &State) -> (bool, bool) {
+    let b = &st.cfg.bar;
+    (b.below.is_empty(), !b.below.is_empty() && b.order.iter().all(|i| *i == Island::Apps || b.below.contains(i)))
+}
 /// Those one can do without. The gear is not among them: there would be no way to change one's mind. The wallpaper has a
 /// page of its own.
 fn islands() -> impl Iterator<Item = Island> {
@@ -935,14 +1004,17 @@ mod tests {
             v
         };
         st.cfg.general.win_key = true;
-        assert_eq!(walk(&st), [0, 1, 2, 3, 4, 5, 6, 7, 8, PEEK, 9, 10, 11, 12, 13, FAN, 14, 15, LAST, GUIDE]);
+        assert_eq!(walk(&st), [0, 1, 2, 3, 4, 5, WHERE, 6, 7, 8, PEEK, 9, STYLE, 10, 11, 12, 13, PLAYER, FAN, 14, 15, LAST, GUIDE]);
         st.setup = true;
         st.cfg.general.win_key = false;
+        // Whoever keeps what Windows has is not asked what kind of it they want.
+        (st.cfg.general.replace_taskbar, st.cfg.general.alt_tab, st.cfg.widgets.music) = (false, false, false);
         assert_eq!(walk(&st), [0, WHICH, 1, 2, 3, 4, 5, 6, 8, PEEK, 9, 10, 11, 12, 13, FAN, 14, 15, LAST, READY]);
         assert_eq!((count(&st, WHICH), count(&st, 2), count(&st, 15)), (None, Some((1, 15)), Some((15, 15))));
         assert!(matches!(next(&st, READY), Act::Install) && matches!(next(&st, GUIDE), Act::Close));
+        st.cfg.general.alt_tab = true;
         st.cfg.only_tools(true);
-        assert_eq!(walk(&st), [0, WHICH, FAN, TASKS, SEARCH, 7, PEEK, 11, 9, 8, 2, 15, LAST, READY]);
+        assert_eq!(walk(&st), [0, WHICH, FAN, TASKS, SEARCH, 7, PEEK, 11, 9, STYLE, 8, 2, 15, LAST, READY]);
         // Every tool has its page there; with none of them there is nothing to install.
         for t in tools() {
             assert!(flow(&st).contains(&t.step));
@@ -963,7 +1035,7 @@ mod tests {
                 assert_eq!(new(&st, i).on, Some(!on));
             }
         }
-        assert!(matches!(next(&st, LAST_NEWS), Act::Close) && !skips(LAST_NEWS) && !skips(GUIDE) && !is_news(SEARCH));
+        assert!(matches!(next(&st, LAST_NEWS), Act::Close) && !skips(LAST_NEWS) && !skips(GUIDE) && !is_news(PLAYER));
     }
     #[test]
     fn every_question_remembers_both_answers() {
@@ -976,6 +1048,6 @@ mod tests {
                 assert_eq!(ask(&st, step).unwrap().on, answer, "page {step}");
             }
         }
-        assert!([0, 1, 2, 3, 4, 14, 15, LAST, GUIDE, WHICH, READY].iter().all(|s| ask(&st, *s).is_none()));
+        assert!([0, 1, 2, 3, 4, 14, 15, LAST, GUIDE, WHICH, READY, WHERE, STYLE, PLAYER].iter().all(|s| ask(&st, *s).is_none()));
     }
 }

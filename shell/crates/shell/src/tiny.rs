@@ -46,10 +46,7 @@ pub fn run(g: &General) -> Result<()> {
         }
         for k in rx.try_iter() {
             match k {
-                Key::Walls => {
-                    let (x, y) = util::cursor();
-                    crate::fan::launch(true, util::monitor_at(x, y));
-                }
+                Key::Walls => crate::fan::launch(util::cursor()),
                 Key::Tasks => drop(util::run(&exe, winrust_tasks::FLAG, false)),
                 _ => {}
             }

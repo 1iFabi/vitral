@@ -1,9 +1,10 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Sung, Ui};
+use crate::ui::{draw_sprite, Ctx, Drawn, Out, Plate, Spot, Sprite, Sung, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
+use smooth_compose::ink::Letters;
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Karaoke, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
@@ -204,6 +205,10 @@ impl Body {
     }
 }
 
+/// Room for what may be on its way across the page while that changes its size.
+fn screen(cx: &Cx) -> (f32, f32) {
+    (cx.ctx.w * cx.scale, cx.ctx.h * cx.scale)
+}
 /// A sprite on screen. A picture has two parts: the outer one glides to its place and grows under
 /// the pointer, the picture inside gives way and hops.
 struct Live {
@@ -223,6 +228,8 @@ pub enum Poke {
 }
 /// How far out of focus a file is when it comes out of its icon.
 pub const HAZE: f32 = 22.0;
+/// How far glass swells on each side when it is pressed.
+pub const SWELL: f32 = 3.0;
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
@@ -240,10 +247,12 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    inks: Vec<(Rect, Letters)>,
     film: Option<(Rect, SpriteVisual)>,
     marquee: Option<(Rect, String, Marquee)>,
     sung: Option<(Rect, Sung, Karaoke)>,
     sprites: HashMap<String, Live>,
+    plates: HashMap<String, (Frame, Plate)>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
@@ -271,10 +280,12 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            inks: vec![],
             film: None,
             marquee: None,
             sung: None,
             sprites: HashMap::new(),
+            plates: HashMap::new(),
             gone: vec![],
             turned: false,
             held: None,
@@ -301,15 +312,36 @@ impl Page {
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
+        // Windows on their way to other places take what is around them along.
+        let moves = swap && *w == What::Switcher;
+        let (ax, ay) = glass.anchor();
+        let by = ((p.w - self.size.w) * ax, (p.h - self.size.h) * ay);
         if (p.w, p.h) != (self.size.w, self.size.h) {
+            if *w == What::Switcher {
+                // The page is pinned by its anchor: what stands on it stays where it is seen.
+                for f in self.plates.values().map(|p| &p.0).chain(&self.ring) {
+                    f.shift(by.0, by.1)?;
+                }
+            }
             self.size = p;
             for v in [&self.root, &self.above] {
                 if *w == What::Peek { glass.pin_along(v, p.w, p.h)? } else { glass.pin(v, p.w, p.h)? }
             }
             // These are as large as the page.
-            for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
+            let ring = if *w == What::Switcher { None } else { self.ring.take() };
+            for f in [self.hover.take(), ring, self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
             }
+        }
+        if moves {
+            let (new, out) = (cx.gfx.layer()?, cx.motion.content_out());
+            self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
+            let old = std::mem::replace(&mut self.chrome, new);
+            old.visual.SetOffset(Vector3 { X: by.0, Y: by.1, Z: 0.0 })?;
+            fade(&old.visual, None, 0.0, out, Duration::ZERO)?;
+            self.gone.push((self.root.clone(), old.visual.cast()?, Instant::now() + out));
+            // The names wait until their windows are nearly there.
+            fade(&self.chrome.visual, Some(0.0), 1.0, cx.motion.content_in().mul_f32(1.4), out * 3 / 2)?;
         }
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
@@ -318,7 +350,9 @@ impl Page {
             out = ui.out;
         })?;
         self.out = out;
-        self.parts(cx)?;
+        let on = if moves { cx.motion.panel() } else { cx.motion.follow() };
+        self.plates(cx, on)?;
+        self.parts(cx, on)?;
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
@@ -360,17 +394,45 @@ impl Page {
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx) -> Result<()> {
+    /// Match the plates with the ones the view declared, as with the sprites.
+    fn plates(&mut self, cx: &Cx, on: Option<Spring>) -> Result<()> {
+        let k = cx.scale;
+        let mut old = std::mem::take(&mut self.plates);
+        for p in &self.out.plates {
+            let time = if self.gone.is_empty() && old.is_empty() { Duration::ZERO } else { cx.motion.content_in() };
+            let f = match old.remove(&p.key) {
+                Some((f, was)) => {
+                    if was.color != p.color {
+                        f.color(cx.gfx, p.color)?;
+                    }
+                    f
+                }
+                None => {
+                    let f = Frame::roaming(cx.gfx, screen(cx), (p.line * k).round(), p.color)?;
+                    self.root.Children()?.InsertBelow(&f.visual, &self.chrome.visual)?;
+                    f
+                }
+            };
+            f.go(px(p.r, k), p.radius * k, on, time)?;
+            self.plates.insert(p.key.clone(), (f, p.clone()));
+        }
+        let out = cx.motion.popover();
+        for (f, _) in old.into_values() {
+            f.hide(out)?;
+            self.gone.push((self.root.clone(), f.visual.cast()?, Instant::now() + out));
+        }
+        Ok(())
+    }
+    fn parts(&mut self, cx: &Cx, on: Option<Spring>) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
-        let area = (self.size.w, self.size.h);
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
-                    let f = Frame::new(cx.gfx, area, (2.0 * k).round(), pal.accent)?;
+                    let f = Frame::roaming(cx.gfx, screen(cx), (2.0 * k).round(), pal.accent)?;
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                self.ring.as_ref().unwrap().go(px(r, k), q * k, on, Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -403,6 +465,28 @@ impl Page {
                     self.drop_part(&w.2.visual);
                 }
             }
+        }
+        // Letters: those with the same words stay and only fill, others take their place.
+        let mut old = std::mem::take(&mut self.inks);
+        for (ink, done, left) in &self.out.inks {
+            let r = px(ink.r, k);
+            let was = old.iter().position(|(at, l)| *at == r && l.ink == *ink).map(|i| old.remove(i));
+            let mut l = match was {
+                Some((_, l)) => l,
+                None => {
+                    let l = Letters::new(cx.gfx, ink, k)?;
+                    kids.InsertAtTop(&l.visual)?;
+                    fade(&l.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                    l
+                }
+            };
+            l.go(*done, *left)?;
+            self.inks.push((r, l));
+        }
+        for (_, l) in old {
+            let out = cx.motion.content_out();
+            fade(&l.visual, None, 0.0, out, Duration::ZERO)?;
+            self.gone.push((self.root.clone(), l.visual.cast()?, Instant::now() + out));
         }
         let film = self.out.film.zip(cx.st.peek.as_ref().and_then(|p| p.surface.as_ref()));
         match film.map(|((r, q), s)| (px(r, k), q * k, s)) {
@@ -650,9 +734,12 @@ impl Page {
         if let Some(w) = &self.wave {
             let _ = w.2.set(v, time);
         }
+        for (_, l) in &self.inks {
+            let _ = l.beat(v);
+        }
     }
     pub fn has_wave(&self) -> bool {
-        self.wave.is_some()
+        self.wave.is_some() || !self.inks.is_empty()
     }
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.
@@ -831,10 +918,6 @@ fn ground(cx: &Cx, w: &What) -> Palette {
     c
 }
 
-fn shaded(st: &State, w: &What) -> bool {
-    st.cfg.look.shadow || !matches!(w, What::Island(_))
-}
-
 pub struct Surface {
     pub what: What,
     key: views::Key,
@@ -854,8 +937,11 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
+        if *what == What::Music {
+            glass.bare();
+        }
         glass.style(style, &ground(cx, what))?;
-        glass.shade(shaded(cx.st, what))?;
+        glass.shade(cx.st.cfg.look.shadow)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -863,7 +949,7 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -872,9 +958,6 @@ impl Surface {
         let other = self.what != *what;
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
             change = views::Change::Page;
-        }
-        if other {
-            self.glass.shade(shaded(cx.st, what))?;
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
@@ -928,7 +1011,7 @@ impl Surface {
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &ground(cx, &self.what))?;
-        self.glass.shade(shaded(cx.st, &self.what))?;
+        self.glass.shade(cx.st.cfg.look.shadow)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

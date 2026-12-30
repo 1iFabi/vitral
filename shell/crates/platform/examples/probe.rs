@@ -98,6 +98,7 @@ fn main() {
             "notes" => {
                 let _tx = notify::start(std::sync::Arc::new(|e| match e {
                     notify::Event::Denied => println!("denied"),
+                    notify::Event::Senders(v) => println!("senders {v:?}"),
                     notify::Event::All(v, new) => println!("{} notes from {:?}, new {new:?}", v.len(), v.iter().map(|n| &n.app).collect::<Vec<_>>()),
                 }));
                 wait(2500);
@@ -117,6 +118,17 @@ fn main() {
             "tidy" => util::give_back(),
             // Time to look at the process from outside.
             "pause" => wait(4000),
+            // The last window of all, seen through the others for a second.
+            "through" => {
+                if let Some(w) = wins::Lister::default().list().last() {
+                    println!("on");
+                    wins::see_through(w.hwnd, 0, true);
+                    wait(1500);
+                    wins::see_through(w.hwnd, 0, false);
+                    println!("off");
+                    wait(1000);
+                }
+            }
             "tray" => {
                 let (tx, rx) = std::sync::mpsc::channel();
                 tray::start(std::sync::Arc::new(move |e| {

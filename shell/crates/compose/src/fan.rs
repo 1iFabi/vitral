@@ -18,6 +18,51 @@ use windows::Win32::System::WinRT::Composition::ICompositorInterop;
 use windows::UI::Composition::*;
 use windows_numerics::Matrix3x2;
 
+/// The edge of the screen the hub is at: the panes reach into the screen from there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+impl Side {
+    /// The edge nearest to this point, by its share of the screen, so that a wide one is not all top and bottom.
+    /// In the very middle it is the bottom.
+    pub fn near((x, y): (f32, f32), (w, h): (f32, f32)) -> Side {
+        let all = [(Side::Bottom, 1.0 - y / h), (Side::Top, y / h), (Side::Left, x / w), (Side::Right, 1.0 - x / w)];
+        all.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)).map_or(Side::Bottom, |s| s.0)
+    }
+    /// The way angles grow, and the way into the screen.
+    pub(crate) fn axes(self) -> [f32; 4] {
+        match self {
+            Side::Top => [1.0, 0.0, 0.0, 1.0],
+            Side::Bottom => [1.0, 0.0, 0.0, -1.0],
+            Side::Left => [0.0, 1.0, 1.0, 0.0],
+            Side::Right => [0.0, 1.0, -1.0, 0.0],
+        }
+    }
+    /// Where the hub is, this far from its edge.
+    fn hub(self, (w, h): (f32, f32), off: f32) -> (f32, f32) {
+        match self {
+            Side::Top => (w / 2.0, off),
+            Side::Bottom => (w / 2.0, h - off),
+            Side::Left => (off, h / 2.0),
+            Side::Right => (w - off, h / 2.0),
+        }
+    }
+    /// The angle and the distance of a point from the hub.
+    pub fn polar(self, (x, y): (f32, f32), size: (f32, f32), off: f32) -> (f32, f32) {
+        let ((hx, hy), a) = (self.hub(size, off), self.axes());
+        let (x, y) = (x - hx, y - hy);
+        let (across, into) = (x * a[0] + y * a[1], x * a[2] + y * a[3]);
+        (across.atan2(into), across.hypot(into))
+    }
+    pub fn upright(self) -> bool {
+        matches!(self, Side::Left | Side::Right)
+    }
+}
+
 /// A picture on the graphics card.
 #[derive(Clone)]
 pub struct Pic {
@@ -107,7 +152,7 @@ pub struct Scene<'a> {
 struct Params {
     size: [f32; 2],
     unit: f32,
-    flip: f32,
+    far: f32,
     span: [f32; 2],
     light: f32,
     front: f32,
@@ -122,8 +167,9 @@ struct Params {
     fit: [f32; 4],
     mid_fit: [f32; 4],
     mid_sharp: f32,
-    hub: f32,
-    pad: [f32; 2],
+    hub: [f32; 2],
+    pad: f32,
+    axes: [f32; 4],
 }
 
 /// How high the name's glass is, and the signs beside it.
@@ -146,15 +192,14 @@ struct Brush {
     w: u32,
     h: u32,
     scale: f32,
-    /// The hub is at the bottom, and the panes stand up from it.
-    up: bool,
+    side: Side,
     hub: f32,
     icons: RefCell<Option<ID2D1Bitmap1>>,
     /// Where the signs were drawn, the small ones before what they lie on.
     places: RefCell<Vec<(Sign, Rect)>>,
 }
 impl Brush {
-    fn new(gfx: &Rc<Gfx>, d: &ID3D11Device, (w, h): (u32, u32), scale: f32, up: bool, hub: f32) -> Result<Brush> {
+    fn new(gfx: &Rc<Gfx>, d: &ID3D11Device, (w, h): (u32, u32), scale: f32, side: Side, hub: f32) -> Result<Brush> {
         unsafe {
             let shader = |entry, target| liquid::compile(include_str!("fan.hlsl"), entry, target);
             let (mut vs, mut ps, mut params, mut sampler, mut blend, mut raster) = (None, None, None, None, None, None);
@@ -196,7 +241,7 @@ impl Brush {
                 w,
                 h,
                 scale,
-                up,
+                side,
                 hub,
                 icons: Default::default(),
                 places: Default::default(),
@@ -242,12 +287,17 @@ impl Brush {
                 tint: p.tint,
                 sight: Sight { seen: 1.0, ..sight },
             });
+            let unit = self.h as f32 / 720.0;
+            let size = (self.w as f32 / unit, 720.0);
+            let hub = self.side.hub(size, self.hub);
+            // From the side of a very wide screen it is further to the other end than anywhere else.
+            let far = (hub.0.max(size.0 - hub.0).hypot(hub.1.max(size.1 - hub.1)) + 60.0).max(1750.0);
             // The one in the middle last: its lines lie over its neighbours.
             for (p, flood) in behind.iter().map(|p| (p, false)).chain(s.panes.iter().rev().map(|p| (p, s.flood.is_some()))) {
                 let v = Params {
                     size: [self.w as f32, self.h as f32],
-                    unit: self.h as f32 / 720.0,
-                    flip: self.up as u8 as f32,
+                    unit,
+                    far,
                     span: [if p.from == ends.0 { -4.0 } else { p.from }, if p.to == ends.1 { 4.0 } else { p.to }],
                     light: p.light,
                     front: p.front,
@@ -262,8 +312,9 @@ impl Brush {
                     fit: self.fit(&p.sight),
                     mid_fit: self.fit(&mid),
                     mid_sharp: if mid.full.is_some() { mid.sharp } else { 0.0 },
-                    hub: self.hub,
-                    pad: [0.0; 2],
+                    hub: [hub.0, hub.1],
+                    pad: 0.0,
+                    axes: self.side.axes(),
                 };
                 c.UpdateSubresource(&self.params, 0, None, &v as *const _ as _, 0, 0);
                 let of = |p: Option<&Pic>| p.map(|p| p.view.clone());
@@ -325,7 +376,8 @@ impl Brush {
         let b = long(name, SIZE, 600).min(w * 0.5).min((w - 180.0 - a - c).max(80.0));
         let gaps = [first, name].iter().filter(|t| !t.is_empty()).count() as f32 * 12.0;
         let wide = 44.0 + glass + a + b + if key.is_empty() { gaps - 12.0 } else { c + 16.0 + gaps };
-        let y = if self.up { h * 0.055 } else { h * 0.945 - TALL };
+        let up = self.side == Side::Bottom;
+        let y = if up { h * 0.055 } else { h * 0.945 - TALL };
         let (pw, ph) = (wide * (0.8 + 0.2 * s.there), TALL * (0.8 + 0.2 * s.there));
         let pill = rect((w - pw) / 2.0, y + (TALL - ph) / 2.0, pw, ph);
         let named = !(first.is_empty() && name.is_empty());
@@ -334,7 +386,7 @@ impl Brush {
             let near = liquid::cut(px, 60.0 * k, self.w, self.h, 1.0);
             let from = D3D11_BOX { left: near.left as u32, top: near.top as u32, front: 0, right: near.right as u32, bottom: near.bottom as u32, back: 1 };
             self.lens.copy(to, &from);
-            self.lens.draw(target, &[(px, px.h / 2.0, true)], true, s.there - 3.0);
+            self.lens.draw(target, &[liquid::Place::new(px, px.h / 2.0, true)], (true, Color::WHITE, false), s.there - 3.0);
         }
         self.ctx.OMSetRenderTargets(None, None);
         self.places.borrow_mut().clear();
@@ -342,8 +394,7 @@ impl Brush {
             let base = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: 0.0, M32: 0.0 };
             let p = Painter::new(&self.dc, &self.gfx, base, k, (w, h));
             let u = h / 720.0;
-            let at = (w / 2.0, if self.up { h - self.hub * u } else { self.hub * u });
-            p.rose(at, u * (0.5 + 0.5 * s.there), self.up, s.there, &s.petals);
+            p.rose(self.side.hub((w, h), self.hub * u), u * (0.5 + 0.5 * s.there), self.side, s.there, &s.petals);
             if named {
                 // A shadow around it, not under it: the glass is there already.
                 for i in 0..9 {
@@ -360,7 +411,7 @@ impl Brush {
                 if s.writing && typed.is_empty() {
                     p.fill(rect(x - 4.0, pill.cy() - 10.0, 1.6, 20.0), 0.8, ink);
                 }
-                self.keys(&p, if self.up { y + TALL + 12.0 } else { y - 12.0 - SIGNS }, w, s);
+                self.keys(&p, if up { y + TALL + 12.0 } else { y - 12.0 - SIGNS }, w, s);
             }
             let mut put = |t: &str, long: f32, size: f32, col: Color| {
                 if !t.is_empty() {
@@ -400,7 +451,7 @@ impl Brush {
         let top = y + PAD;
         strip(x, one);
         let mut places = self.places.borrow_mut();
-        for (i, arrow) in ['\u{E72B}', '\u{E72A}'].into_iter().enumerate() {
+        for (i, arrow) in if self.side.upright() { ['\u{E74A}', '\u{E74B}'] } else { ['\u{E72B}', '\u{E72A}'] }.into_iter().enumerate() {
             let a = rect(x + PAD + i as f32 * (KEY + 4.0), top, KEY, KEY);
             cap(a);
             p.icon(arrow, a, 12.0, ink);
@@ -436,7 +487,7 @@ pub struct Stage {
 }
 impl Stage {
     /// The size is in pixels. `show` is the visual that goes into the window.
-    pub fn new(gfx: &Rc<Gfx>, monitor: isize, (w, h): (u32, u32), scale: f32, up: bool, hub: f32) -> Result<Stage> {
+    pub fn new(gfx: &Rc<Gfx>, monitor: isize, (w, h): (u32, u32), scale: f32, side: Side, hub: f32) -> Result<Stage> {
         let device = liquid::device_for(monitor).map(|d| d.0).or_else(|_| any_device(D3D_DRIVER_TYPE_HARDWARE)).or_else(|_| any_device(D3D_DRIVER_TYPE_WARP))?;
         unsafe {
             let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -459,7 +510,7 @@ impl Stage {
             let visual = gfx.compositor.CreateSpriteVisual()?;
             visual.SetBrush(&gfx.compositor.CreateSurfaceBrushWithSurface(&surface)?)?;
             visual.SetSize(windows_numerics::Vector2 { X: w as f32, Y: h as f32 })?;
-            Ok(Stage { brush: Brush::new(gfx, &device, (w, h), scale, up, hub)?, swap, visual, gfx: gfx.clone() })
+            Ok(Stage { brush: Brush::new(gfx, &device, (w, h), scale, side, hub)?, swap, visual, gfx: gfx.clone() })
         }
     }
     pub fn visual(&self) -> &SpriteVisual {
@@ -498,16 +549,16 @@ impl Stage {
         v.StartAnimation(h!("Opacity"), &a)
     }
 }
-fn any_device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
+pub(crate) fn any_device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     let mut d = None;
     unsafe { D3D11CreateDevice(None, kind, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d), None, None)? };
     d.ok_or(E_FAIL.into())
 }
 
 /// One picture of it in memory, drawn on the processor: BGRA. The pictures are put there by `make`.
-pub fn offscreen<R>(gfx: &Rc<Gfx>, (w, h): (u32, u32), scale: f32, up: bool, hub: f32, make: impl FnOnce(&Loader, &dyn Fn(&Scene) -> Result<Vec<u8>>) -> Result<R>) -> Result<R> {
+pub fn offscreen<R>(gfx: &Rc<Gfx>, (w, h): (u32, u32), scale: f32, side: Side, hub: f32, make: impl FnOnce(&Loader, &dyn Fn(&Scene) -> Result<Vec<u8>>) -> Result<R>) -> Result<R> {
     let d = any_device(D3D_DRIVER_TYPE_WARP)?;
-    let brush = Brush::new(gfx, &d, (w, h), scale, up, hub)?;
+    let brush = Brush::new(gfx, &d, (w, h), scale, side, hub)?;
     let to = liquid::texture(&d, w, h, D3D11_BIND_RENDER_TARGET)?;
     let shot = |s: &Scene| unsafe {
         brush.draw(&to, s)?;
@@ -541,6 +592,53 @@ mod tests {
     use smooth_core::fan::{Fan, Phase, HUB};
     use windows::Win32::System::WinRT::*;
 
+    const ALL: [Side; 4] = [Side::Top, Side::Bottom, Side::Left, Side::Right];
+
+    #[test]
+    fn it_comes_out_of_the_nearest_edge() {
+        for (w, h) in [(1920.0, 1080.0), (5120.0, 1440.0), (1080.0, 1920.0)] {
+            let near = |x: f32, y: f32| Side::near((x * w, y * h), (w, h));
+            assert_eq!([near(0.5, 0.1), near(0.5, 0.9), near(0.1, 0.5), near(0.9, 0.5)], ALL);
+            assert_eq!(near(0.5, 0.5), Side::Bottom);
+            assert_eq!([near(0.3, 0.4), near(0.02, 0.05)], [Side::Left; 2]);
+        }
+    }
+    /// What is pressed is the pane that is seen there, on every side and on every shape of screen; none ends too early.
+    #[test]
+    fn a_press_meets_the_pane_that_is_drawn_there() {
+        let _queue = queue();
+        let gfx = Gfx::new().unwrap();
+        let f = open(1.5);
+        let cols: Vec<Color> = (0..16).map(|i| Color { r: (i % 4) as f32 / 3.0, g: (i / 4) as f32 / 3.0, b: 0.4, a: 1.0 }).collect();
+        for (w, h) in [(640u32, 360u32), (1280, 360), (360, 640)] {
+            for side in ALL {
+                offscreen(&gfx, (w, h), 1.0, side, HUB, |put, shot| {
+                    let pics: Vec<Pic> = cols.iter().map(|c| put.load(1, 1, &[c.b, c.g, c.r, 1.0].map(|v| (v * 255.0) as u8)).unwrap()).collect();
+                    let sight = |i: usize| Sight { small: Some(&pics[i]), full: Some(&pics[i]), sharp: 1.0, seen: 1.0 };
+                    let got = shot(&Scene { there: 0.0, ..scene(&f, &cols, &sight, [""; 3]) })?;
+                    let u = h as f32 / 720.0;
+                    let mut seen = 0;
+                    for (x, y) in (0..h).step_by(9).flat_map(|y| (0..w).step_by(9).map(move |x| (x, y))) {
+                        let (a, r) = side.polar((x as f32 / u, y as f32 / u), (w as f32 / u, 720.0), HUB);
+                        let Some(p) = f.panes().into_iter().find(|p| a > p.from && a < p.to) else { continue };
+                        // Not at the lines between them, where the glass bends the light.
+                        if r < 230.0 || (a - p.from).min(p.to - a).sin() * r < 40.0 {
+                            continue;
+                        }
+                        let c = cols[f.item(p.at).unwrap()];
+                        let grey = c.r * 0.3 + c.g * 0.6 + c.b * 0.1;
+                        let want = [c.b, c.g, c.r].map(|v| (v + (grey - v) * (1.0 - p.light) * 0.55) * p.light * 255.0);
+                        let px = &got[((y * w + x) * 4) as usize..][..4];
+                        assert!(px[3] == 255 && (0..3).all(|i| (px[i] as f32 - want[i]).abs() < 14.0), "{side:?} {w}x{h} at {x},{y}: {px:?}, not {want:?}");
+                        seen += 1;
+                    }
+                    assert!(seen > 300, "{seen}");
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
+    }
     /// The compositor wants one on its thread.
     fn queue() -> windows::System::DispatcherQueueController {
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap() }
@@ -597,7 +695,7 @@ mod tests {
         let (w, h) = (640u32, 360u32);
         let px: Vec<u8> = (0..w * h).flat_map(|i| [(i % w * 255 / w) as u8, (i / w * 255 / h) as u8, ((i % w + i / w) % 97 * 2) as u8, 255]).collect();
         let cols = [Color { r: 0.3, g: 0.5, b: 0.7, a: 1.0 }; 16];
-        offscreen(&gfx, (w, h), 1.0, false, HUB, |put, shot| {
+        offscreen(&gfx, (w, h), 1.0, Side::Top, HUB, |put, shot| {
             let pic = put.load(w, h, &px)?;
             let sight = |_| Sight { small: Some(&pic), full: Some(&pic), sharp: 1.0, seen: 1.0 };
             // Three panes leave the sides of the screen alone.
@@ -627,8 +725,8 @@ mod tests {
         let gfx = Gfx::new().unwrap();
         let d = any_device(D3D_DRIVER_TYPE_WARP).unwrap();
         let (w, h) = (1280, 720);
-        for up in [true, false] {
-            let brush = Brush::new(&gfx, &d, (w, h), 1.0, up, HUB).unwrap();
+        for side in ALL {
+            let brush = Brush::new(&gfx, &d, (w, h), 1.0, side, HUB).unwrap();
             let to = liquid::texture(&d, w, h, D3D11_BIND_RENDER_TARGET).unwrap();
             let s = Scene { hint: "Search", signs: ["Turn", "Switch"], ..scene(&open(1.5), &[Color::WHITE; 16], &|_| Sight::default(), ["", "A picture", "Enter"]) };
             brush.draw(&to, &s).unwrap();
@@ -644,15 +742,15 @@ mod tests {
         let gfx = Gfx::new().unwrap();
         let (w, h) = (640usize, 360usize);
         let cols: Vec<Color> = (0..16).map(|i| Color { r: i as f32 / 16.0, g: 0.5, b: 1.0 - i as f32 / 16.0, a: 1.0 }).collect();
-        let shot = |up| {
-            offscreen(&gfx, (w as u32, h as u32), 1.0, up, HUB, |_, shot| {
+        let shot = |side| {
+            offscreen(&gfx, (w as u32, h as u32), 1.0, side, HUB, |_, shot| {
                 let mut s = scene(&open(1.5), &cols, &|_| Sight::default(), [""; 3]);
                 s.there = 0.0;
                 shot(&s)
             })
             .unwrap()
         };
-        let (a, b) = (shot(false), shot(true));
+        let (a, b) = (shot(Side::Top), shot(Side::Bottom));
         let most = (0..h).flat_map(|y| a[y * w * 4..][..w * 4].iter().zip(&b[(h - 1 - y) * w * 4..][..w * 4])).map(|(a, b)| a.abs_diff(*b)).max();
         assert!(most <= Some(2), "{most:?}");
     }
@@ -665,7 +763,7 @@ mod tests {
         let gfx = Gfx::new().unwrap();
         let (w, h) = (2560, 1440);
         let d = any_device(D3D_DRIVER_TYPE_HARDWARE).unwrap();
-        let brush = Brush::new(&gfx, &d, (w, h), 4.0 / 3.0, false, HUB).unwrap();
+        let brush = Brush::new(&gfx, &d, (w, h), 4.0 / 3.0, Side::Top, HUB).unwrap();
         let to = liquid::texture(&d, w, h, D3D11_BIND_RENDER_TARGET).unwrap();
         let put = Loader(d.clone());
         let load = |w: u32, h: u32, i: usize| put.load(w, h, &std::fs::read(format!("{pics}/{w}-{i}.bgra")).unwrap()).unwrap();
@@ -715,9 +813,9 @@ mod tests {
         let (pics, out) = (std::env::var("FAN_PICS").unwrap(), std::env::var("FAN_OUT").unwrap());
         let _queue = queue();
         let gfx = Gfx::new().unwrap();
-        for (w, h, scale) in [(1366u32, 768u32, 1.0), (1920, 1080, 1.0), (1920, 1080, 1.5), (2560, 1440, 1.0), (1080, 1920, 1.0)] {
-            for up in [true, false] {
-                offscreen(&gfx, (w, h), scale, up, HUB, |put, shot| {
+        for (w, h, scale) in [(1366u32, 768u32, 1.0), (1920, 1080, 1.0), (1920, 1080, 1.5), (2560, 1440, 1.0), (1080, 1920, 1.0), (3840, 1080, 1.0)] {
+            for side in ALL {
+                offscreen(&gfx, (w, h), scale, side, HUB, |put, shot| {
                     let white = put.load(1, 1, &[255; 4])?;
                     let black = put.load(1, 1, &[0, 0, 0, 255])?;
                     let some: Vec<Pic> = (0..16).map(|i| put.load(1920, 1080, &std::fs::read(format!("{pics}/1920-{i}.bgra")).unwrap()).unwrap()).collect();
@@ -736,7 +834,7 @@ mod tests {
                         };
                         let f = open(1.5);
                         let s = Scene { hint, signs, ..scene(&f, &[Color::WHITE; 16], &sight, words) };
-                        std::fs::write(format!("{out}/{w}x{h}-{scale}-{}-{kind}.bgra", if up { "up" } else { "down" }), shot(&s)?).unwrap();
+                        std::fs::write(format!("{out}/{w}x{h}-{scale}-{side:?}-{kind}.bgra"), shot(&s)?).unwrap();
                     }
                     Ok(())
                 })
@@ -759,15 +857,15 @@ mod tests {
         fold.fold();
         after(&mut fold, 0.15);
         let moments = [("open20", open(0.2)), ("open35", open(0.35)), ("open50", open(0.5)), ("still", open(1.5)), ("half", half), ("flood30", flood(0.3)), ("flood45", flood(0.45)), ("end", flood(0.9)), ("fold15", fold)];
-        for ((w, h), up) in [((1920u32, 1080u32), false), ((1920, 1080), true), ((2560, 1440), false), ((2560, 1440), true)] {
-            offscreen(&gfx, (w, h), h as f32 / 1080.0, up, HUB, |put, shot| {
+        for ((w, h), side) in [((1920u32, 1080u32), Side::Top), ((1920, 1080), Side::Bottom), ((1920, 1080), Side::Left), ((1920, 1080), Side::Right), ((2560, 1440), Side::Top), ((2560, 1440), Side::Bottom)] {
+            offscreen(&gfx, (w, h), h as f32 / 1080.0, side, HUB, |put, shot| {
                 let read = |w: u32, i: usize| std::fs::read(format!("{pics}/{w}-{i}.bgra")).unwrap();
                 let cols: Vec<Color> = (0..16).map(|i| mean(&read(432, i))).collect();
                 let small: Vec<Pic> = (0..16).map(|i| put.load(432, 243, &read(432, i)).unwrap()).collect();
                 let full: Vec<Pic> = (0..16).map(|i| put.load(w, h, &read(w, i)).unwrap()).collect();
                 for (name, f) in &moments {
                     for kind in ["full", "small", "wait"] {
-                        let file = format!("{w}-{}-{name}-{kind}", if up { "up" } else { "down" });
+                        let file = format!("{w}-{side:?}-{name}-{kind}");
                         if !file.contains(&only) {
                             continue;
                         }
@@ -776,7 +874,7 @@ mod tests {
                             "small" => Sight { small: Some(&small[i]), full: None, sharp: 0.0, seen: 1.0 },
                             _ => Sight::default(),
                         };
-                        let words = if up { ["luna", "La casa en el agua", "Enter \u{21b5}"] } else { ["", "Noche violeta", "Enter \u{21b5}"] };
+                        let words = if side == Side::Bottom { ["luna", "La casa en el agua", "Enter \u{21b5}"] } else { ["", "Noche violeta", "Enter \u{21b5}"] };
                         std::fs::write(format!("{out}/{file}.bgra"), shot(&scene(f, &cols, &sight, words))?).unwrap();
                     }
                 }

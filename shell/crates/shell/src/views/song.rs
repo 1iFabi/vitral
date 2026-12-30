@@ -340,7 +340,7 @@ fn heard(ui: &mut Ui) {
         q.cut_left(12.0);
         ui.icon_button(q.cut_right(32.0).center(30.0, 30.0), g::COPY, &format!("{} {name}", tr("Copy")), Act::Copy(name.clone()));
         q.cut_right(6.0);
-        ui.right(&super::home::ago(st, s.at), q.cut_right(56.0), 11.5, 400, c.faint);
+        ui.right(&super::home::ago(st, s.at), q.cut_right(70.0), 11.5, 400, c.faint);
         q.cut_right(6.0);
         ui.text(&s.title, rect(q.x, q.cy() - 18.0, q.w, 19.0), 13.0, 600, c.text);
         ui.text(&s.artist, rect(q.x, q.cy() + 1.0, q.w, 16.0), 11.5, 400, c.dim);

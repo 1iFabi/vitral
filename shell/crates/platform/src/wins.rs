@@ -13,6 +13,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -204,6 +205,17 @@ pub fn pid(h: HWND) -> u32 {
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
+}
+/// Have a window seen where it is, through all that lie over it, or stop that. Only `over` stays on top. Nothing is copied
+/// or moved: the window manager itself does it, as for the previews of the taskbar. Not in the documentation; without it
+/// nothing happens.
+pub fn see_through(h: isize, over: isize, on: bool) {
+    type Preview = unsafe extern "system" fn(u32, HWND, HWND, u32, u64) -> HRESULT;
+    const TASKBAR: u32 = 3;
+    unsafe {
+        let Some(f) = GetModuleHandleW(w!("dwmapi.dll")).ok().and_then(|m| GetProcAddress(m, PCSTR(113 as _))) else { return };
+        let _ = std::mem::transmute::<unsafe extern "system" fn() -> isize, Preview>(f)(on as u32, hwnd(h), hwnd(over), TASKBAR, 0);
+    }
 }
 pub fn activate(h: isize) {
     unsafe {

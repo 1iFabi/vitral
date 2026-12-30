@@ -236,6 +236,24 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         p.map(image::trim)
     }
 }
+/// The icon that files with this ending have on this computer, without there being one; that of a folder for "".
+pub fn kind_icon(ext: &str) -> Option<Pixels> {
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+    use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
+    let (name, what) = if ext.is_empty() { ("folder".into(), FILE_ATTRIBUTE_DIRECTORY) } else { (format!("new.{ext}"), FILE_ATTRIBUTE_NORMAL) };
+    unsafe {
+        let mut i = SHFILEINFOW::default();
+        let all = SHGetFileInfoW(&HSTRING::from(name), what, Some(&mut i), size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES);
+        if all == 0 {
+            return None;
+        }
+        let list: IImageList = SHGetImageList(SHIL_EXTRALARGE as i32).ok()?;
+        let h = list.GetIcon(i.iIcon, ILD_TRANSPARENT.0 as u32).ok()?;
+        let p = image::from_hicon(h);
+        let _ = DestroyIcon(h);
+        p.map(image::trim)
+    }
+}
 /// The icon straight from the file it is in. The usual way leaves every icon it has touched in a
 /// list of the shell's, at 256×256 and for as long as the process lives: 48 MB for all apps here.
 fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
@@ -599,6 +617,14 @@ mod tests {
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
         let v = own_targets(vec![(a("Build prompt", &cmd), true), (a("Mail", r"C:\B\brave.exe"), true), (a("Brave", r"C:\B\brave.exe"), false), (a("Discord", r"C:\D\Update.exe"), true)]);
         assert_eq!(v.iter().map(|a| a.target.is_empty()).collect::<Vec<_>>(), [true, true, false, false]);
+    }
+    #[test]
+    fn kinds_of_files_have_an_icon() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        for ext in ["", "txt", "docx", "xlsx", "pptx", "nothing-has-this-ending"] {
+            let p = kind_icon(ext).unwrap_or_else(|| panic!("none for {ext:?}"));
+            assert!(p.w.max(p.h) >= 24, "{ext:?}: {} x {}", p.w, p.h);
+        }
     }
     /// `cargo test -- --ignored --nocapture what_is_dragged`: the objects Explorer and the list of apps would drag.
     #[test]

@@ -34,8 +34,9 @@ pub enum Backdrop {
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
-    /// The desktop, bent and blurred by us; see `liquid`. Placed like the wallpaper.
-    Liquid(CompositionBrush),
+    /// The desktop, bent and blurred by us; see `liquid`. Placed like the wallpaper. And whether it takes its colour
+    /// there, so that only a stronger tint covers it.
+    Liquid(CompositionBrush, bool),
     Solid,
 }
 
@@ -105,6 +106,10 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
+    /// Light where it is pressed; only liquid glass shows it.
+    glow: Cell<Animated>,
+    lit: Cell<(f32, f32)>,
+    bare: Cell<bool>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -183,6 +188,9 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
+            glow: Cell::new(Animated::new(0.0)),
+            lit: Cell::new((0.0, 0.0)),
+            bare: Cell::new(false),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
             haze: RefCell::new(None),
@@ -211,6 +219,10 @@ impl Glass {
         Ok(x)
     }
 
+    /// Without any line around it, as far as its glass is the clear one. Before `style`.
+    pub fn bare(&self) {
+        self.bare.set(true);
+    }
     /// Whether it casts a shadow.
     pub fn shade(&self, on: bool) -> Result<()> {
         self.shadow.SetIsVisible(on)
@@ -231,11 +243,11 @@ impl Glass {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
                 }
             }
-            Backdrop::Wallpaper(b) | Backdrop::Liquid(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Wallpaper(b) | Backdrop::Liquid(b, _) => self.backdrop.SetBrush(b)?,
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
-            let live = matches!(s.backdrop, Backdrop::Live | Backdrop::Liquid(_));
+            let live = matches!(s.backdrop, Backdrop::Live | Backdrop::Liquid(..));
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
                 let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
@@ -246,7 +258,7 @@ impl Glass {
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
-        if let Backdrop::Wallpaper(_) | Backdrop::Liquid(_) = s.backdrop {
+        if let Backdrop::Wallpaper(_) | Backdrop::Liquid(..) = s.backdrop {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
@@ -258,12 +270,19 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
+        // Clear liquid glass takes its colour in the shader: only a stronger tint than the least covers it.
+        let least = if p.dark { 0.3 } else { 0.566 };
+        let thin = |t: Color| if matches!(s.backdrop, Backdrop::Liquid(_, true)) { t.alpha(((t.a - least).max(0.0) / (0.95 - least)).powi(2).min(1.0)) } else { t };
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(thin(p.tint.0)))?)?;
+        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(thin(p.tint.1)))?)?;
         self.tint.SetBrush(&tint)?;
 
         // Liquid glass brings its own edge.
-        let edge = p.rim.alpha(p.rim.a * if matches!(s.backdrop, Backdrop::Liquid(_)) { 0.4 } else { 1.0 });
+        let edge = p.rim.alpha(p.rim.a * match s.backdrop {
+            Backdrop::Liquid(_, true) if self.bare.get() => 0.0,
+            Backdrop::Liquid(..) => 0.4,
+            _ => 1.0,
+        });
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
@@ -348,7 +367,7 @@ impl Glass {
         Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
     }
     pub fn pane(&self) -> crate::liquid::Pane {
-        crate::liquid::Pane { values: *self.values.borrow(), anchor: self.anchor.get(), rainbow: false, turns: false }
+        crate::liquid::Pane { values: *self.values.borrow(), anchor: self.anchor.get(), rainbow: false, turns: false, glow: self.glow.get(), lit: self.lit.get(), bare: self.bare.get() }
     }
     pub fn settled(&self, now: Instant) -> bool {
         self.values.borrow().iter().all(|v| v.settled(now))
@@ -368,14 +387,27 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
     }
-    /// Give way a little under the finger.
-    pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
+    /// Swell a little under the finger, by as much on the largest as on the smallest: `by` pixels on each side.
+    pub fn press(&self, down: bool, by: f32, on: Option<Spring>) -> Result<()> {
         if self.pressed.replace(down) == down {
             return Ok(());
         }
         let r = self.target().rect;
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
-        scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
+        scale(&self.root, None, if down { 1.0 + (2.0 * by / r.w.max(r.h).max(1.0)).min(0.08) } else { 1.0 }, on, Duration::ZERO)
+    }
+    /// Light up at a point of the window; `None` when it is let go. Without a spring there is no light.
+    pub fn light(&self, at: Option<(f32, f32)>, on: Option<Spring>) {
+        let mut glow = self.glow.get();
+        glow.go(Instant::now(), if at.is_some() && on.is_some() { 1.0 } else { 0.0 }, on);
+        self.glow.set(glow);
+        if let Some(at) = at {
+            self.lit.set(at);
+        }
+    }
+    /// The light goes along with the finger.
+    pub fn lead(&self, at: (f32, f32)) {
+        self.lit.set(at);
     }
     /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
     pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {

@@ -1,5 +1,5 @@
 //! The bar: the islands and the pill at rest.
-use crate::layout::{self, Mode};
+use crate::layout::{self, Edge};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
@@ -111,15 +111,15 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     }
     let h = match st.pill() {
         // Only along the top is there room for two lines.
-        Pill::Toast if i == Island::Pill && layout::mode(st, ctx.monitor) == Mode::Top => 62.0,
-        _ => height(st, ctx),
+        Pill::Toast if i == Island::Pill && layout::edge(st, ctx, i) == Edge::Top => 62.0,
+        _ => height(st, ctx, i),
     };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, bar: &st.cfg.bar };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
-fn height(st: &State, ctx: Ctx) -> f32 {
-    if layout::mode(st, ctx.monitor) == Mode::Top {
+fn height(st: &State, ctx: Ctx, i: Island) -> f32 {
+    if layout::edge(st, ctx, i) == Edge::Top {
         H
     } else {
         STRIP_H
@@ -210,7 +210,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Wallpaper => w("Wallpaper"),
         Island::User => Some((tr("Your folders").to_string(), Act::Toggle(What::User))),
         Island::Gear => Some((tr("Vitral settings").to_string(), Act::Toggle(What::Settings(Page::General)))),
-        Island::Clock => Some((tr("Calendar").to_string(), Act::Toggle(What::Day))),
+        Island::Clock => Some((tr("Home").to_string(), Act::Toggle(What::Home))),
         Island::Status | Island::Apps => None,
     }
 }
@@ -363,17 +363,17 @@ fn menu(f: &mut Flow, st: &State, second: bool) {
             _ if net.wireless => g::WIFI_ON,
             _ => g::LAN,
         };
-        f.button(20.0, Part::Network, tr("Network"), if net.name.is_empty() { tr("Not connected").into() } else { net.name.clone() }, quick(Quick::Wifi), icon(glyph));
+        f.button(20.0, Part::Network, tr("Network"), if net.name.is_empty() { tr("Not connected").into() } else { net.name.clone() }, quick(Quick::Only(Bead::Wifi)), icon(glyph));
         if net.bluetooth == Some(true) {
             let on = net.devices.iter().any(|d| d.connected);
-            f.button(20.0, Part::Bluetooth, tr("Bluetooth"), String::new(), quick(Quick::Bluetooth), icon(if on { g::BLUETOOTH_CONNECTED } else { g::BLUETOOTH_ON }));
+            f.button(20.0, Part::Bluetooth, tr("Bluetooth"), String::new(), quick(Quick::Only(Bead::Bluetooth)), icon(if on { g::BLUETOOTH_CONNECTED } else { g::BLUETOOTH_ON }));
         }
-        f.button(20.0, Part::Sound, tr("Sound"), percent(st.sound.volume), quick(Quick::Sound), icon(if st.sound.muted { g::VOLUME_OFF } else { g::VOLUME_UP }));
+        f.button(20.0, Part::Sound, tr("Sound"), percent(st.sound.volume), quick(Quick::Only(Bead::Sound)), icon(if st.sound.muted { g::VOLUME_OFF } else { g::VOLUME_UP }));
         if let Some(b) = &st.battery {
             let label = b.percent.to_string();
             let w = f.sh.measure(&label, 12.0, 800, None).0.ceil() + 16.0;
             let low = b.percent <= 20;
-            f.button(w, Part::Battery, tr("Battery"), percent(b.percent as f32 / 100.0), quick(Quick::Power), move |ui, r| {
+            f.button(w, Part::Battery, tr("Battery"), percent(b.percent as f32 / 100.0), quick(Quick::Only(Bead::Power)), move |ui, r| {
                 let r = r.center(w, 19.0);
                 ui.p.fill(r, 7.0, if low { c.bad } else { c.accent });
                 ui.center(&label, r, 12.0, 800, c.on_accent);
@@ -396,14 +396,13 @@ fn badge(ui: &Ui, label: &str, r: Rect) {
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
-    let mode = layout::mode(st, ctx.monitor);
     match i {
         Island::Pill => return pill(f, st, ctx),
         Island::Apps => return apps(f, st, ctx),
-        Island::Status => return menu(f, st, mode == Mode::Second),
-        Island::Gear => return f.add(H, |ui, r| ui.p.icon(g::SETTINGS, r, 17.0, c.text)),
+        Island::Status => return menu(f, st, ctx.monitor != st.main),
+        Island::Gear => return f.add(f.h, |ui, r| ui.p.icon(g::SETTINGS, r, 17.0, c.text)),
         Island::User => {
-            return f.add(H, |ui, r| {
+            return f.add(f.h, |ui, r| {
                 let r = r.center(28.0, 28.0);
                 match ui.st.face.as_ref().and_then(|p| ui.st.icon(&format!("{}{p}", crate::icons::FACE))) {
                     Some(b) => ui.p.image(&b, r, 14.0, 1.0),
@@ -417,7 +416,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Clock => {
             let (time, half, week, number) = hour(st);
-            if mode != Mode::Top {
+            if layout::edge(st, ctx, i) != Edge::Top {
                 let day = format!("{week} {number}");
                 let wide = |s: &str, w| f.sh.measure(s, 14.0, w, None).0.ceil() + 1.0;
                 let (a, b) = (wide(&time, 800), wide(&day, 600));
@@ -737,7 +736,7 @@ pub fn greeting(st: &State) -> String {
 pub fn shot_place(st: &State, ctx: Ctx) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
     let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (height(st, ctx) - SHOT_H) / 2.0, w, SHOT_H))
+    Some(rect(SHOT_GAP, (height(st, ctx, Island::Pill) - SHOT_H) / 2.0, w, SHOT_H))
 }
 
 /// How wide the music would like to be for the line that is sung.
@@ -804,8 +803,8 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             f.gap(9.0);
             // The bars give way to the keys, and the island stays as wide as it is.
             let keys = st.keys == Some(ctx.monitor);
-            let skip = [(Part::Previous, g::SKIP_PREVIOUS, tr("Previous"), t.can_prev, Cmd::Prev), (Part::Next, g::SKIP_NEXT, tr("Next"), t.can_next, Cmd::Next)];
-            let end = if keys { 30.0 + skip.iter().filter(|s| f.bar.has(s.0)).count() as f32 * 26.0 } else { 28.0 };
+            let skip = [(g::SKIP_PREVIOUS, tr("Previous"), t.can_prev, Cmd::Prev), (g::SKIP_NEXT, tr("Next"), t.can_next, Cmd::Next)];
+            let end = if keys { 82.0 } else { 28.0 };
             let room = f.ui.as_ref().map_or(MUSIC_W, |ui| ui.p.area().w) - f.x - 8.0 - end - 10.0;
             let up = (f.h - 34.0) / 2.0;
             f.add(room, |ui, r| {
@@ -833,15 +832,12 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 f.gap(10.0);
                 return;
             }
-            let key = |f: &mut Flow, (part, glyph, label, on, cmd): (Part, char, &'static str, bool, Cmd)| {
-                if !f.bar.has(part) {
-                    return;
-                }
+            let key = |f: &mut Flow, (glyph, label, on, cmd): (char, &'static str, bool, Cmd)| {
                 f.add(26.0, |ui, r| {
                     let r = r.center(26.0, 26.0);
                     ui.p.icon(glyph, r, 19.0, if on { c.text } else { c.faint });
                     if on {
-                        ui.spot(r, label, 13.0, Act::Media(cmd)).alt = Off::Part(part).menu();
+                        ui.spot(r, label, 13.0, Act::Media(cmd)).alt = Off::Part(Part::Music).menu();
                     }
                 });
             };
@@ -890,7 +886,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
         }
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
-            if layout::mode(st, ctx.monitor) != Mode::Top {
+            if layout::edge(st, ctx, Island::Pill) != Edge::Top {
                 // As low as the bar: one line, who and then what.
                 let title = if n.title.is_empty() { &n.app } else { &n.title };
                 let body = n.body.replace('\n', " · ");

@@ -7,7 +7,7 @@
 #![allow(non_upper_case_globals)]
 use crate::app::App;
 use crate::overlay::Slot;
-use crate::state::{Act, Field, What};
+use crate::state::{Act, Bead, Field, What};
 use crate::surface::Place;
 use crate::ui::Role;
 use crate::win::{self, Ev};
@@ -83,6 +83,7 @@ fn surface_no(s: Slot) -> usize {
         Slot::Sub => 5 + Island::ALL.len(),
         Slot::Own => 6 + Island::ALL.len(),
         Slot::Nook => 7 + Island::ALL.len(),
+        Slot::Bead(b) => 8 + Island::ALL.len() + Bead::ALL.iter().position(|x| *x == b).unwrap_or(0),
         Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
@@ -102,6 +103,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         n if n == 5 + Island::ALL.len() => Slot::Sub,
         n if n == 6 + Island::ALL.len() => Slot::Own,
         n if n == 7 + Island::ALL.len() => Slot::Nook,
+        n if n > 7 + Island::ALL.len() => Slot::Bead(*Bead::ALL.get(n - 8 - Island::ALL.len())?),
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
     };
     let n = id & 0x3ffff;
@@ -112,7 +114,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
 pub fn publish(a: &App) {
     let all = a.screens.iter().flat_map(|s| [Some((s, s.input, false)), s.own().map(|w| (s, w, true))]).flatten().map(|(s, win, own)| {
         let mut out = Snap::default();
-        let slots: Vec<_> = if own { vec![Slot::Own] } else { [Slot::Sub, Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0))).chain([Slot::Nook, Slot::Desk]).collect() };
+        let slots: Vec<_> = if own { vec![Slot::Own] } else { [Slot::Sub, Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(s.beads()).chain(s.bar.iter().map(|b| Slot::Bar(b.0))).chain([Slot::Nook, Slot::Desk]).collect() };
         for slot in slots {
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
@@ -470,7 +472,7 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i))).chain([Slot::Desk, Slot::Sub, Slot::Own, Slot::Nook]);
+        let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i))).chain([Slot::Desk, Slot::Sub, Slot::Own, Slot::Nook]).chain(Bead::ALL.map(Slot::Bead));
         for s in slots {
             for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));

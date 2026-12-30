@@ -17,6 +17,8 @@ pub enum Key {
     App(usize, bool),
     Quick,
     Tray,
+    /// Win+N: the main panel.
+    Home,
     Search,
     /// Win+V: what was copied.
     Clips,
@@ -38,7 +40,7 @@ pub enum Key {
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
-/// Win+1–9, Win+A and Win+B, which open things on the bar.
+/// Win+1–9, Win+A, Win+B and Win+N, which open things on the bar.
 pub static BAR: AtomicBool = AtomicBool::new(false);
 /// Win+S alone, Win+Shift+F, and Ctrl+Shift+Esc.
 pub static SEARCH: AtomicBool = AtomicBool::new(false);
@@ -213,9 +215,10 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
-        if on.switching && self.alt {
+        // Held a little longer than the switcher was there, it is still that key: Alt+1 would reach the program.
+        if self.alt && (on.switching || down && was && self.eaten[vk as usize & 255]) {
             self.alt_kept = true;
-            return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
+            return Verdict { swallow: true, mask: false, key: (down && on.switching).then_some(Key::SwitchKey(vk)) };
         }
         let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
         if v == VK_ESCAPE && on.tasks && ctrl && self.shift && !self.win && !self.alt {
@@ -235,6 +238,7 @@ impl Machine {
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
+                    0x4E if !self.shift => Some(Key::Home),
                     _ => None,
                 };
                 if let Some(k) = k {
@@ -431,7 +435,7 @@ mod tests {
         let v = run(&mut Machine::default(), &on, &[(LWIN, true), (LWIN, false)]);
         assert_eq!(v[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) }, "the search, and not start");
         // What belongs to the bar of Vitral stays with Windows.
-        for k in [0x41, 0x42, 0x31] {
+        for k in [0x41, 0x42, 0x4E, 0x31] {
             assert!(run(&mut Machine::default(), &on, &[(LWIN, true), (k, true), (k, false), (LWIN, false)]).iter().all(|v| *v == Verdict::default()));
         }
         let v = run(&mut Machine::default(), &on, &[(LWIN, true), (0x53, true), (0x53, false), (LWIN, false)]);
@@ -455,6 +459,15 @@ mod tests {
         for (on, keys) in [(ALL, &[(LWIN, true), (F, true), (F, false)][..]), (On { fan: false, ..ALL }, &press)] {
             assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
         }
+    }
+    #[test]
+    fn main_panel() {
+        const N: u16 = 0x4E;
+        let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (N, true), (N, true), (N, false), (LWIN, false)]);
+        assert_eq!((v[1].key, v[2].key, v[2].swallow), (Some(Key::Home), None, true), "holding it opens it once");
+        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
+        // Win+Shift+N is somebody else's.
+        assert!(run(&mut Machine::default(), &ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (N, true), (N, false)]).iter().all(|v| !v.swallow));
     }
     #[test]
     fn numbered_apps() {
@@ -491,6 +504,10 @@ mod tests {
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+        // A number closes the switcher and is still held, and so is Alt.
+        run(&mut m, &on, &[(ALT, true), (0x31, true)]);
+        let v = run(&mut m, &ALL, &[(0x31, true), (0x31, false), (0x31, true)]);
+        assert_eq!((v[0].swallow, v[0].key, v[1].swallow, v[2].swallow), (true, None, true, false));
     }
     #[test]
     fn releases_follow_their_presses() {

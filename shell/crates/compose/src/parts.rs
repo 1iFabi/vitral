@@ -43,6 +43,8 @@ pub struct Frame {
     shape: CompositionSpriteShape,
     line: f32,
     at: Cell<Option<Rect>>,
+    /// How far beyond the page it may go on each side.
+    room: (f32, f32),
 }
 
 impl Frame {
@@ -58,8 +60,14 @@ impl Frame {
             shape.SetStrokeThickness(line)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
+        let f = Frame { visual, geo, shape, line, at: Cell::new(None), room: (0.0, 0.0) };
         f.color(gfx, col)?;
+        Ok(f)
+    }
+    /// One that may leave the page on any side while it is on its way.
+    pub fn roaming(gfx: &Gfx, (w, h): (f32, f32), line: f32, col: Color) -> Result<Frame> {
+        let f = Frame { room: (w, h), ..Frame::new(gfx, (w * 3.0, h * 3.0), line, col)? };
+        f.visual.SetOffset(v3(-w, -h))?;
         Ok(f)
     }
     pub fn color(&self, gfx: &Gfx, col: Color) -> Result<()> {
@@ -86,6 +94,7 @@ impl Frame {
         match on.filter(|_| was.is_some()) {
             Some(k) => self.shape_to(a, k)?,
             None => {
+                let a = a.offset(self.room.0, self.room.1);
                 self.geo.SetOffset(v2(a.x, a.y))?;
                 self.geo.SetSize(v2(a.w, a.h))?;
                 Self::parts(a).into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))?;
@@ -96,8 +105,15 @@ impl Frame {
         }
         Ok(())
     }
+    /// What is around it has moved: it is in the same place, called by another name.
+    pub fn shift(&self, x: f32, y: f32) -> Result<()> {
+        match self.at.get() {
+            Some(r) => self.go(r.offset(x, y), self.geo.CornerRadius()?.X + self.line / 2.0, None, Duration::ZERO),
+            None => Ok(()),
+        }
+    }
     fn shape_to(&self, a: Rect, on: Spring) -> Result<()> {
-        Self::parts(a).into_iter().try_for_each(|(n, v)| go(&self.geo, n, None, v, Some(on), Duration::ZERO))
+        Self::parts(a.offset(self.room.0, self.room.1)).into_iter().try_for_each(|(n, v)| go(&self.geo, n, None, v, Some(on), Duration::ZERO))
     }
     fn parts(a: Rect) -> [(&'static HSTRING, f32); 4] {
         [(h!("Offset.X"), a.x), (h!("Offset.Y"), a.y), (h!("Size.X"), a.w), (h!("Size.Y"), a.h)]

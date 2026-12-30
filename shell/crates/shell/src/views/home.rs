@@ -1,4 +1,4 @@
-//! The pill's main panel: music, timer, things kept, the day.
+//! The main panel, behind the clock: music, timer, things kept, the day.
 use super::bar::greeting;
 use crate::state::*;
 use crate::ui::*;
@@ -143,30 +143,15 @@ pub fn notes(ui: &mut Ui) {
     let mut head = a.cut_top(32.0);
     a.cut_top(10.0);
     let quiet = st.cfg.alerts.do_not_disturb;
-    let b = ui.icon_button(head.cut_right(32.0), if quiet { g::SNOOZE } else { g::NOTIFICATIONS }, tr("Quiet"), Act::Set(std::rc::Rc::new(|c| c.alerts.do_not_disturb ^= true)));
+    let b = ui.icon_button(head.cut_right(32.0), if quiet { g::SNOOZE } else { g::NOTIFICATIONS }, tr("Do not disturb"), Act::Set(std::rc::Rc::new(|c| c.alerts.hush(!c.alerts.do_not_disturb, 0))));
     b.role = Role::Toggle(quiet);
-    b.tip = Some(tr("Quiet").into());
+    b.tip = Some(tr("Do not disturb").into());
     ui.text(tr("Notifications"), head, 17.0, 600, c.text);
     if st.notes.is_empty() {
         no_notes(ui, a);
     } else {
         ui.out.body = Some((a, st.notes.len() as f32 * row_height(Tab::Notes) + 34.0));
     }
-}
-
-/// Behind the clock: the time, the date and the month.
-pub fn day_size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let h = PAD + 70.0 + 12.0 + 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD;
-    (W, h.min(ctx.h - 24.0))
-}
-pub fn day(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
-    let mut head = a.cut_top(70.0);
-    a.cut_top(12.0);
-    ui.text(&st.clock(minutes(st.now)), head.cut_top(48.0), 42.0, 700, c.text);
-    ui.text(&capital(&long_date(st.today())), head, 14.0, 400, c.dim);
-    calendar(ui, a);
 }
 
 fn media(ui: &mut Ui, r: Rect) {
@@ -320,7 +305,7 @@ pub fn list(ui: &mut Ui, t: Tab) {
                 if i.pinned {
                     ui.p.icon(g::PIN, r.cut_right(20.0), 12.0, c.accent);
                 }
-                ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.faint);
+                ui.right(&ago(st, i.at), r.cut_right(72.0), 11.5, 400, c.faint);
                 r.cut_right(8.0);
                 if sub.is_empty() {
                     ui.text(&title, r, 13.0, 400, c.text);
@@ -361,8 +346,8 @@ pub fn list(ui: &mut Ui, t: Tab) {
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+                ui.right(&ago(st, n.at), rect(r.right() - 74.0, r.y + 8.0, 70.0, 16.0), 11.5, 400, c.faint);
+                ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 78.0, 20.0), 13.0, 600, c.text);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }

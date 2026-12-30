@@ -9,14 +9,15 @@ SamplerState samp : register(s0);
 cbuffer Params : register(b0) {
     float2 size;     // of the screen, in pixels
     float unit;      // pixels
-    float flip;      // the hub is at the bottom
+    float far;       // the light of the panes goes this far: past the last corner
     float from, to, light, front;
     float flood, reach, melt, seen;
     float3 accent;   float sharp;
     float3 tint;     float age;
     float4 fit;      // how much of the small and of the whole picture is on the screen
     float4 mid_fit;
-    float mid_sharp, hub; float2 pad;
+    float mid_sharp; float2 hub; float pad;
+    float4 axes;     // the way angles grow, and the way into the screen
 };
 
 struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
@@ -52,18 +53,17 @@ float3 own(float2 p, float r) {
     // Dark pictures too: as bright as the others, or they would all be grey boxes.
     float3 c = max(lerp(dot(tint, float3(0.3, 0.6, 0.1)).xxx, tint, 1.5), 0.0);
     c /= max(max(c.r, max(c.g, c.b)), 0.08);
-    float3 wait = c * (0.30 + 0.22 * smoothstep(1300.0, 0.0, r)) + lerp(1.0, c, 0.6) * 0.10 * exp(-pow(abs(frac(age * 0.55) * 1700.0 - r) / 150.0, 2.0));
+    float3 wait = c * (0.30 + 0.22 * smoothstep(1300.0, 0.0, r)) + lerp(1.0, c, 0.6) * 0.10 * exp(-pow(abs(frac(age * 0.55) * (far - 50.0) - r) / 150.0, 2.0));
     if (seen <= 0.0) return wait;
     return lerp(wait, picture(own_small, own_full, fit, sharp, p), seen);
 }
 
 float4 ps_pane(VSOut i) : SV_TARGET {
     float2 p = i.uv * size / unit;
-    float tall = size.y / unit;
-    float2 q = float2(p.x - 0.5 * size.x / unit, (flip > 0.5 ? tall - p.y : p.y) - hub);
+    float2 q = float2(dot(p - hub, axes.xy), dot(p - hub, axes.zw));
     float r = length(q), th = atan2(q.x, q.y);
     float lo = away(th - from, r), hi = away(to - th, r), m = min(lo, hi), e = lo < hi ? from : to;
-    float mid = smoothstep(0.8, 1.0, light), lit = step(r, reach * 1700.0) * (1.0 - melt);
+    float mid = smoothstep(0.8, 1.0, light), lit = step(r, reach * (far - 50.0)) * (1.0 - melt);
     // The line lies on both sides of the edge, so that no steps show where one picture ends.
     float wide = max(lerp(1.0, 1.5, mid), 1.3 / unit);
     float on = lit * lerp(0.34, 0.95, mid) * smoothstep(wide, wide * 0.3, abs(m));
@@ -76,11 +76,10 @@ float4 ps_pane(VSOut i) : SV_TARGET {
     float near = smoothstep(30.0, 210.0, r);
     // The edge of the glass, and the edge of the picture on its way.
     float t = saturate(1.0 - m / (5.0 + 13.0 * near)), b = 1.0 - sqrt(1.0 - t * t);
-    float d = r - front * 1750.0, w = exp(-abs(d) / 46.0) * step(0.001, front) * step(front, 0.999);
+    float d = r - front * far, w = exp(-abs(d) / 46.0) * step(0.001, front) * step(front, 0.999);
     float s = b * 6.0 * near * lit + w * 8.0;
     float2 g = (n * b * 26.0 * near * lit) + q / max(r, 1.0) * w * -34.0;
-    float2 way = float2(1.0, flip > 0.5 ? -1.0 : 1.0);
-    g *= way; n *= way;
+    g = g.x * axes.xy + g.y * axes.zw; n = n.x * axes.xy + n.y * axes.zw;
     float3 k = 0.0; float a = 0.0;
     bool inside = d < 0.0 && front > 0.0;
     if (flood > 0.5 && inside) {
@@ -94,6 +93,6 @@ float4 ps_pane(VSOut i) : SV_TARGET {
     k += lit * mid * accent * 0.30 * exp(-m / 13.0) * near * max(a, 0.6);
     k = lerp(k, bright, on); a = lerp(a, 1.0, on);
     k += w * (0.55 * exp(-abs(d) / 7.0) + 0.10) * lerp(1.0, accent, 0.35);
-    k += lit * smoothstep(3.0, 0.5, m) * exp(-abs(r - reach * 1700.0) / 60.0) * step(reach, 0.98) * 1.2;
+    k += lit * smoothstep(3.0, 0.5, m) * exp(-abs(r - reach * (far - 50.0)) / 60.0) * step(reach, 0.98) * 1.2;
     return float4(saturate(k), a);
 }

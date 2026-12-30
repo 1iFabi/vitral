@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter, TextStyle};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, SwitchStyle};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -27,12 +27,16 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [tools] [pl] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
-/// picture is used as it is, so that several views can be put back into one scene.
+/// `what out.png [light] [tools] [pl] [bare] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// picture is used as it is, so that several views can be put back into one scene. `bare`: without glass and wallpaper;
+/// where the glass goes and where windows are seen is in `out.png.json`.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
+        if args.first().is_some_and(|a| a == "stained") {
+            return crate::stained::sample(&args[1..]);
+        }
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
         smooth_core::i18n::set_spanish(has("es"));
@@ -42,6 +46,16 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        // `cover=picture.jpg`, `played=0.5` and `title=Slow_rivers` for the song.
+        if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
+            st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra)));
+        }
+        if let Some((v, t)) = val("played").and_then(|v| v.parse::<f64>().ok()).zip(st.track.as_mut()) {
+            t.position = t.duration * v;
+        }
+        if let (Some(v), Some(t)) = (val("title"), st.track.as_mut()) {
+            t.title = v.replace('_', " ");
+        }
         // `size=800x548` for the settings.
         st.cfg.general.settings = val("size").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])).or(st.cfg.general.settings);
         // `find=dark`: something typed in the search of the settings.
@@ -77,10 +91,15 @@ pub fn run(args: &[String]) -> Result<()> {
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px, parts) = paint(&gfx, &st, &list, scale, has("bare"))?;
+            if has("bare") {
+                let _ = std::fs::write(format!("{out}.json"), parts);
+            }
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
-                let i = crate::icons::load(&k).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                // The wallpaper of whoever draws this has no place in a picture.
+                let own = val("wall").filter(|_| k.starts_with(crate::icons::NOW));
+                let i = own.map_or_else(|| crate::icons::load(&k), |w| os::image::load(w, 1400).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
                 st.icons.borrow_mut().insert(k, i);
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
@@ -93,13 +112,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
-        "bar" | "strip" | "second" | "keys" | "words" | "words-strip" => {
+        "bar" | "foot" | "mixed" | "strip" | "second" | "keys" | "words" | "words-strip" => {
             // The code would stand in for the music, which is what is there most of the time.
             st.code = None;
             st.timer = None;
             st.cfg.bar.order = Config::default().bar.order;
             match name {
                 "strip" => st.wide = vec![1],
+                "foot" => st.cfg.bar.below = Island::ALL.iter().copied().filter(|i| *i != Island::Apps).collect(),
+                "mixed" => st.cfg.bar.below = vec![Island::Pill, Island::Cpu],
                 "words" | "words-strip" => {
                     st.cfg.widgets.island = true;
                     st.lyrics = smooth_core::lyrics::parse("[00:00.00] and carries it slowly out to sea");
@@ -121,10 +142,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "home" => What::Home,
         "notices" => What::Notes,
-        "day" => {
-            st.month = true;
-            What::Day
-        }
         "players" | "mix" | "heard" => {
             st.song_tab = match name {
                 "mix" => SongTab::Mix,
@@ -157,8 +174,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "hidden" => What::Quick(Quick::Hidden),
         "nook" => What::Nook(false),
         "nook-open" => What::Nook(true),
-        "music" => {
-            st.lyrics = smooth_core::lyrics::parse("[00:01.00] The river keeps the light we gave it\n[09:00.00] and carries it slowly out to sea");
+        // `music-plain`: without words; `music-volume`: the volume is open; `music-classic`: the other player.
+        "music" | "music-plain" | "music-volume" | "music-classic" => {
+            st.mixer = name == "music-volume";
+            if name == "music-classic" {
+                st.cfg.widgets.player = smooth_core::config::Player::Classic;
+            }
+            st.lyrics = if name != "music" && name != "music-classic" { vec![] } else { smooth_core::lyrics::parse("[00:01.00] The river keeps the light we gave it\n[09:00.00] and carries it slowly out to sea") };
+            // Without them it would say why there are none.
+            st.cfg.widgets.lyrics &= name != "music-plain";
             What::Music
         }
         "month" => {
@@ -234,6 +258,39 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Peek
         }
         "switcher" => What::Switcher,
+        "switcher-live" | "switcher-groups" | "switcher-arrange" => {
+            st.cfg.general.alt_tab_style = if name == "switcher-live" { SwitchStyle::Live } else { SwitchStyle::Groups };
+            for w in &mut st.wins {
+                match w.hwnd {
+                    41 => w.title = "cargo build - vitral - Terminal".into(),
+                    61 => w.title = "Ideas - vitral - Notes".into(),
+                    _ => {}
+                }
+            }
+            // Mail from two people, a song, and a window that calls.
+            st.owner.insert(42, "MSEdge".into());
+            let mut second = st.notes[0].clone();
+            (second.id, second.at) = (90, second.at - 60);
+            st.notes.push(second);
+            let id = st.owner[&21].clone();
+            st.players = vec![os::media::Player { key: 1, app: id, title: "Slow Rivers".into(), artist: "Paper Boats".into(), cover: None, playing: true, can_play_pause: true, can_prev: true, can_next: true }];
+            let all = st.switch.clone();
+            st.sort_switch(&all);
+            // The name of a new group is being written, and a window is on its way there.
+            if name == "switcher-arrange" {
+                st.new_group();
+                st.sort_switch(&all);
+            }
+            if let (true, Some(g)) = (name == "switcher-arrange", st.switch_groups.last()) {
+                let mut t = TextBox::new(&g.name);
+                t.select_all();
+                st.renaming = Some(g.key.clone());
+                st.field = Some(Field::Group);
+                st.switch_move = st.switch.first().map(|h| (*h, Some(g.key.clone())));
+                st.drafts.insert(Field::Group, t);
+            }
+            What::Switcher
+        }
         "switcher-find" => {
             st.drafts.insert(Field::Filter, TextBox::new("notes"));
             for w in &mut st.wins {
@@ -257,7 +314,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -285,21 +342,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.code = None;
                     return Some(vec![]);
                 }
-                "tray-quick" => What::Quick(Quick::Main),
                 _ => What::Quick(Quick::Tray(false)),
             }
         }
-        "wifi" => What::Quick(Quick::Wifi),
-        "bluetooth" => What::Quick(Quick::Bluetooth),
-        "mixer" | "mixer-empty" => {
-            st.mixer = true;
-            if name == "mixer-empty" {
-                st.sound.sessions.clear();
-            }
+        "quick-sound" => What::Quick(Quick::Open(Bead::Sound)),
+        "quick-light" => What::Quick(Quick::Open(Bead::Light)),
+        "quick-net" | "only-wifi" | "only-bluetooth" => {
+            let more = st.net.networks[1].clone();
+            st.net.networks.extend((1..9).map(|n| os::net::Wifi { ssid: format!("Guest {n}"), ..more.clone() }));
+            st.wifi_ask = None;
+            What::Quick(match name {
+                "quick-net" => Quick::Open(Bead::Net),
+                "only-wifi" => Quick::Only(Bead::Wifi),
+                _ => Quick::Only(Bead::Bluetooth),
+            })
+        }
+        "only-sound" => What::Quick(Quick::Only(Bead::Sound)),
+        "only-power" => What::Quick(Quick::Only(Bead::Power)),
+        "quick-power" => What::Quick(Quick::Open(Bead::Power)),
+        "quick-quiet" => What::Quick(Quick::Open(Bead::Quiet)),
+        "quick-mic" => {
+            st.in_use.microphone = vec!["Notes".into()];
             What::Quick(Quick::Main)
         }
-        "sound" => What::Quick(Quick::Sound),
-        "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "gpu" => What::Graphics,
         "desk" | "desk-view" | "desk-sort" | "desk-new" | "desk-more" | "desk-item" | "desk-item-more" | "desk-many" | "folder" | "folder-view" => {
@@ -321,6 +386,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }))
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-colour" => What::Menu(Menu::Colour),
         "menu-power" => What::Menu(Menu::Power),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -403,7 +469,7 @@ fn copy(st: &mut State) {
     put(StashKind::Files(vec![r"C:\Windows\notepad.exe".into(), r"C:\Windows\win.ini".into()]), 120, None);
     put(StashKind::Text("https://www.rust-lang.org/learn".into()), 50, None);
     if let Some(i) = st.stash.items.iter().find(|i| i.shot()) {
-        st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false });
+        st.shot = Some(Shot { id: i.id, until: Instant::now() + Duration::from_secs(60), away: false, latest: true });
     }
 }
 
@@ -482,7 +548,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&what, r), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -532,6 +598,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
+        ui.flat = true;
         views::draw(&mut ui, w);
         out = ui.out;
         if let Some((r, q)) = out.ring {
@@ -543,7 +610,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
                 let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
-                p.fill(rect(r.x + i as f32 * 5.6, r.cy() - h / 2.0, 3.4, h), 1.7, c);
+                let step = r.w / 5.0;
+                p.fill(rect(r.x + (i as f32 + 0.19) * step, r.cy() - h / 2.0, step * 0.62, h), step * 0.31, c);
             }
         }
         if let Some((r, t, s)) = &out.marquee {
@@ -581,39 +649,60 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, bare: bool) -> Result<(u32, u32, Vec<u8>, String)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let column = match list.first() {
+        Some(What::Quick(q)) => q.column(),
+        _ => None,
+    };
+    if column.is_some() {
+        ctx.w = 480.0;
+    }
     let (w, h) = match list.first() {
         None => (ctx.w, ctx.h),
+        _ if column.is_some() => (ctx.w, ctx.h),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
         }
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+    let (mut glasses, mut windows) = (vec![], vec![]);
+    let mut show = |p: &mut Painter, ctx: Ctx, what: &What, r: Rect| {
+        let q = views::radius(what, r);
+        if !bare {
+            glass(p, st, r, q);
+        }
+        let out = view(p, st, ctx, what, r);
+        glasses.push([r.x, r.y, r.w, r.h, q]);
+        windows.extend(out.thumbs.iter().map(|(_, t)| [r.x + t.x, r.y + t.y, t.w, t.h]));
+    };
     let px = gfx.offscreen(pw, ph, scale, |p| {
         match &st.wallpaper {
+            _ if bare => {}
             Some(b) => p.image(b, p.area(), 0.0, 1.0),
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
+        }
+        if let Some(open) = column {
+            for (b, r) in views::quick::column(st, ctx, rect(300.0, 10.0, 160.0, views::bar::H), open) {
+                show(p, ctx, &What::Bead(b, open == Some(b)), r);
+            }
+            return;
         }
         match list.first() {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
-                    let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
-                    view(p, st, ctx, &what, r);
+                    show(p, ctx, &What::Island(i), r);
                 }
             }
             Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
-                view(p, st, ctx, x, r);
+                show(p, ctx, x, rect(40.0, 40.0, w - 80.0, h - 80.0));
             }
         }
     })?;
-    Ok((pw, ph, px))
+    Ok((pw, ph, px, serde_json::json!({ "glass": glasses, "windows": windows }).to_string()))
 }
 
 /// The same day for the settings, in the language of the user.
@@ -750,6 +839,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         muted: false,
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
+        mic: Some(false),
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
@@ -792,6 +882,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         face: None,
         link: None,
     };
+    st.senders = [("Mail", "Mail"), ("Notes", "Notes")].map(|(id, name)| (id.into(), name.into())).into();
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
         note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),

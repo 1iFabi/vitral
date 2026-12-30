@@ -1,5 +1,6 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
+use crate::util::{reg_bytes, reg_delete, reg_keys, reg_set_text, reg_set_u32, reg_text, reg_u32};
 use crate::Post;
 use smooth_core::toast::{face, lines, link, Face};
 use std::collections::HashSet;
@@ -8,6 +9,8 @@ use std::path::Path;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::*;
+use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -26,6 +29,8 @@ pub struct Note {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// The apps that sent some lately, as id and name, the latest first.
+    Senders(Vec<(String, String)>),
     /// Windows does not let us read them.
     Denied,
     /// Everything there is, and which of it is new.
@@ -34,8 +39,88 @@ pub enum Event {
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
     Look,
+    /// Look more often: a sound should not come long after its message.
+    Often(bool),
     Remove(u32),
     Clear,
+}
+
+/// Where Windows keeps what it knows about each program that sends notifications.
+const SETTINGS: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+/// How many of the latest senders are looked at; only those that are open are offered.
+const SENDERS: usize = 40;
+
+fn senders() -> Vec<(String, String)> {
+    let last = |id: &String| reg_bytes(HKEY_CURRENT_USER, &format!(r"{SETTINGS}\{id}"), "LastNotificationAddedTime").and_then(|b| Some(u64::from_le_bytes(b.try_into().ok()?)));
+    // Windows makes up an id for every program with a balloon; those reach us from the tray, under their real one.
+    let mut v: Vec<_> = reg_keys(HKEY_CURRENT_USER, SETTINGS).into_iter().filter(|id| !id.starts_with("NotifyIconGeneratedAumid") && !id.starts_with("Windows.")).filter_map(|id| Some((last(&id)?, id))).collect();
+    v.sort_by(|a, b| b.cmp(a));
+    v.into_iter().map(|(_, id)| (crate::apps::sender_name(&id), id)).filter(|(name, _)| !name.is_empty()).map(|(name, id)| (id, name)).take(SENDERS).collect()
+}
+
+/// What the ids of the Snipping Tool begin with.
+pub const SNIPPING: &str = "Microsoft.ScreenSketch_";
+/// While the pill offers the screenshots, the banner Windows shows for the same one stays away. A mark of our own beside
+/// the setting of Windows says that it was us, so that it can be given back whatever happens to this process.
+pub fn hide_snips(hide: bool) {
+    const BANNER: &str = "ShowBanner";
+    const OURS: &str = "HiddenByVitral";
+    let key = format!(r"{SETTINGS}\{SNIPPING}8wekyb3d8bbwe!App");
+    let shown = reg_u32(HKEY_CURRENT_USER, &key, BANNER) != Some(0);
+    let ours = reg_u32(HKEY_CURRENT_USER, &key, OURS).is_some();
+    match (hide, ours, shown) {
+        // With the mark first, a banner is never hidden without anybody knowing why.
+        (true, false, true) => {
+            if reg_set_u32(HKEY_CURRENT_USER, &key, OURS, 1).is_ok() {
+                let _ = reg_set_u32(HKEY_CURRENT_USER, &key, BANNER, 0);
+            }
+        }
+        (false, true, false) => {
+            reg_delete(HKEY_CURRENT_USER, &key, BANNER);
+            reg_delete(HKEY_CURRENT_USER, &key, OURS);
+        }
+        // Hidden or shown by the user, in the settings of Windows: that stays.
+        _ => {}
+    }
+}
+
+/// Windows plays no sound for these apps, and again its own for all others that we have silenced before. As above, a mark
+/// says that it was us. It holds what there was.
+pub fn silence(ids: &[&str]) {
+    silence_in(SETTINGS, ids);
+}
+fn silence_in(settings: &str, ids: &[&str]) {
+    const SOUND: &str = "SoundFile";
+    const OURS: &str = "SoundBeforeVitral";
+    const NOTHING: &str = "-";
+    for id in reg_keys(HKEY_CURRENT_USER, settings) {
+        let key = format!(r"{settings}\{id}");
+        let (now, before) = (reg_text(HKEY_CURRENT_USER, &key, SOUND), reg_text(HKEY_CURRENT_USER, &key, OURS));
+        let silent = now.as_deref() == Some("");
+        match (ids.contains(&id.as_str()), before) {
+            (true, None) if !silent => {
+                if reg_set_text(HKEY_CURRENT_USER, &key, OURS, now.as_deref().unwrap_or(NOTHING)).is_ok() {
+                    let _ = reg_set_text(HKEY_CURRENT_USER, &key, SOUND, "");
+                }
+            }
+            (false, Some(was)) => {
+                // Unless the user has chosen another in the meantime.
+                if silent && was == NOTHING {
+                    reg_delete(HKEY_CURRENT_USER, &key, SOUND);
+                } else if silent {
+                    let _ = reg_set_text(HKEY_CURRENT_USER, &key, SOUND, &was);
+                }
+                reg_delete(HKEY_CURRENT_USER, &key, OURS);
+            }
+            _ => {}
+        }
+    }
+}
+/// Play a wave file, and nothing if that does not work.
+pub fn play(wave: &'static [u8]) {
+    unsafe {
+        let _ = PlaySoundW(PCWSTR(wave.as_ptr() as _), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
 }
 
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
@@ -148,6 +233,7 @@ fn once(list: &[Note]) -> Vec<Note> {
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
+        post(Event::Senders(senders()));
         let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
         if !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join())) {
@@ -156,10 +242,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let (mut told, mut shown) = (Told::default(), Vec::<Note>::new());
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
+        let mut every = 1500;
         loop {
             // The change event only works for packaged apps, so look every now and then.
             // One look costs well under a millisecond when nothing changed.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(Duration::from_millis(every)) {
                 Ok(Cmd::Remove(id)) => {
                     for id in told.remove(id, Instant::now()) {
                         let _ = l.RemoveNotification(id);
@@ -171,6 +258,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     shown.clear();
                     let _ = l.ClearNotifications();
                 }
+                Ok(Cmd::Often(yes)) => every = if yes { 400 } else { 1500 },
                 Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
             }
@@ -218,6 +306,27 @@ mod tests {
     }
     fn ids(v: &[Note]) -> Vec<u32> {
         v.iter().map(|n| n.id).collect()
+    }
+    #[test]
+    fn a_silenced_app_gets_its_sound_back() {
+        let root = format!(r"Software\VitralTest{}", std::process::id());
+        let key = |id: &str| format!(r"{root}\{id}");
+        let sound = |id: &str| reg_text(HKEY_CURRENT_USER, &key(id), "SoundFile");
+        reg_set_u32(HKEY_CURRENT_USER, &key("plain"), "x", 1).unwrap();
+        reg_set_text(HKEY_CURRENT_USER, &key("own"), "SoundFile", "ding.wav").unwrap();
+        reg_set_text(HKEY_CURRENT_USER, &key("quiet"), "SoundFile", "").unwrap();
+        for _ in 0..2 {
+            silence_in(&root, &["plain", "own", "quiet", "not there"]);
+            assert_eq!((sound("plain"), sound("own"), sound("quiet")), (Some("".into()), Some("".into()), Some("".into())));
+        }
+        silence_in(&root, &["own"]);
+        assert_eq!((sound("plain"), sound("own")), (None, Some("".into())));
+        silence_in(&root, &[]);
+        // What the user had silenced stays silent.
+        let all = (sound("plain"), sound("own"), sound("quiet"));
+        let left = reg_text(HKEY_CURRENT_USER, &key("own"), "SoundBeforeVitral");
+        crate::util::reg_delete_tree(HKEY_CURRENT_USER, &root);
+        assert_eq!((all, left), ((None, Some("ding.wav".into()), Some("".into())), None));
     }
     #[test]
     fn what_is_put_away_stays_away() {

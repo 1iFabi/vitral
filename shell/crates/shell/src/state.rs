@@ -2,10 +2,11 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island, LockCard, Part};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Kind, LockCard, Part, SwitchStyle};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -28,7 +29,6 @@ pub enum What {
     /// Only what was notified.
     Notes,
     /// Only the time and the calendar.
-    Day,
     /// Everything that plays.
     Players,
     /// The song, on the desktop.
@@ -49,6 +49,8 @@ pub enum What {
     /// The file that is picked on the desktop or in a folder.
     Peek,
     Quick(Quick),
+    /// One piece of that, and whether it is open.
+    Bead(Bead, bool),
     Widget(Island),
     Weather,
     /// The folders of the user, from their picture.
@@ -70,10 +72,51 @@ pub enum Quick {
     Hidden,
     /// Which of those icons stay on the bar; whether that was asked from `Hidden`.
     Tray(bool),
+    /// As `Main`, with one of the pieces open.
+    Open(Bead),
+    /// One piece and nothing else: what its own icon on the bar opens.
+    Only(Bead),
+}
+impl Quick {
+    /// Which piece is open, if this is shown as separate pieces and not as one panel.
+    pub fn column(self) -> Option<Option<Bead>> {
+        match self {
+            Quick::Main => Some(None),
+            Quick::Open(b) => Some(Some(b)),
+            Quick::Hidden | Quick::Tray(_) | Quick::Only(_) => None,
+        }
+    }
+    /// What can be seen of a piece that is open, among the others or alone.
+    pub fn piece(self) -> Option<Bead> {
+        match self {
+            Quick::Open(b) | Quick::Only(b) => Some(b),
+            _ => None,
+        }
+    }
+}
+
+/// A piece of glass of the quick settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bead {
+    Sound,
+    Light,
+    Net,
+    Power,
+    Quiet,
+    // The small tools: a click does it, there is nothing to open.
+    Shot,
+    Picker,
+    Access,
+    Settings,
+    // Halves of `Net`, which are only shown alone.
     Wifi,
     Bluetooth,
-    Sound,
-    Power,
+}
+impl Bead {
+    /// Those of the quick settings, in the order they are shown, which never changes.
+    pub const ALL: [Bead; 9] = [Bead::Sound, Bead::Light, Bead::Net, Bead::Power, Bead::Quiet, Bead::Shot, Bead::Picker, Bead::Access, Bead::Settings];
+    /// How many of them open.
+    pub const PIECES: usize = 5;
 }
 
 /// Something that can be taken off the bar.
@@ -99,11 +142,13 @@ pub enum Menu {
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
-    /// Takes one thing off the bar, and nothing else.
+    /// Takes one thing off the bar, or its island to the other edge.
     Off(Off),
     Power,
     /// Of the music on the desktop.
     Music,
+    /// Any colour for the interface.
+    Colour,
     /// Of the desktop itself.
     Desk(Desk),
     /// When the music is to stop.
@@ -134,13 +179,12 @@ pub enum Page {
     Music,
     Alerts,
     Search,
-    Clips,
+    Tools,
     Keys,
-    Weather,
     Ai,
 }
 impl Page {
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 11] = [
         Page::General,
         Page::Look,
         Page::Bar,
@@ -149,9 +193,8 @@ impl Page {
         Page::Music,
         Page::Alerts,
         Page::Search,
-        Page::Clips,
+        Page::Tools,
         Page::Keys,
-        Page::Weather,
         Page::Ai,
     ];
 }
@@ -211,10 +254,14 @@ pub enum Field {
     Name,
     Font,
     Filter,
+    /// The name of a group in the switcher.
+    Group,
     /// The search in what was copied.
     Clips,
     /// The search in the settings.
     Setting,
+    /// The number of a colour.
+    Accent,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -223,10 +270,16 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Seek,
+    /// The same on a part of the song: from where to where, in thousandths of it.
+    Part(u16, u16),
     /// In the film that is looked at.
     Peek,
     Tint,
+    /// The colour of the interface, on a wheel.
+    Wheel,
     IconSize,
+    /// How long the messages of an app stay; without a name, those of all others.
+    Told(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,6 +387,10 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 pub enum Act {
     None,
     Open(What),
+    /// The volume in the music on the desktop: show it, or put it away.
+    Mixer,
+    /// So many hundredths louder, or quieter.
+    Louder(i32),
     Toggle(What),
     Close,
     App(String),
@@ -345,6 +402,10 @@ pub enum Act {
     Unpin(String),
     Uninstall(String),
     HideApp(String),
+    /// An island to the other edge: to the bottom if it is so.
+    Carry(Island, bool),
+    /// The number of the colour on the wheel, to be seen and typed, or away again.
+    Hex,
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
@@ -352,6 +413,9 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     CloseWindow(isize),
+    /// Give this group of the switcher another name.
+    Rename(String),
+    NewGroup,
     /// Put the settings away without closing them.
     Minimise,
     Media(os::media::Cmd),
@@ -359,6 +423,8 @@ pub enum Act {
     Player(String),
     Timer(i64),
     Focus,
+    /// For so many minutes.
+    FocusFor(i64),
     TimerPause,
     TimerStop,
     Tab(Tab),
@@ -405,16 +471,16 @@ pub enum Act {
     Connect(String, bool),
     Disconnect,
     Output(String),
-    Mixer,
     Mute,
+    MuteMic(bool),
     MuteApp(String, bool),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
     Wallpaper(String),
-    /// The fan of wallpapers, from the bottom of the screen or from the top.
-    Walls(bool),
+    /// The fan of wallpapers.
+    Walls,
     /// The wallpaper that was there before.
     WallsBack,
     ScreenDay(i64),
@@ -545,6 +611,8 @@ pub struct Shot {
     pub until: Instant,
     /// Its picture is still on the way there.
     pub away: bool,
+    /// Nothing was said since it was taken.
+    pub latest: bool,
 }
 
 /// What the pill is showing while closed; the first that applies.
@@ -575,6 +643,15 @@ pub struct State {
     pub face: Option<String>,
     /// Screens with a maximised window.
     pub wide: Vec<isize>,
+    /// Where on the wheel of colours the pointer was last, and whether the number is shown.
+    pub wheel: (f32, f32),
+    pub hex: bool,
+    /// The wheel itself, while it is open.
+    pub wheel_pic: RefCell<Option<Rc<Bitmap>>>,
+    /// The small one that leads to it. Not in a `thread_local`: let go of after everything else, it ended the program with an error.
+    pub wheel_small: std::cell::OnceCell<Rc<Bitmap>>,
+    /// The island on the pointer, and whether it would stay beside the apps if it were let go now.
+    pub carried: Option<(Island, bool)>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -614,8 +691,9 @@ pub struct State {
     pub heard: Vec<smooth_core::heard::Song>,
     pub sleep: Option<Sleep>,
     pub levels: [f32; os::audio::BANDS],
-    pub sound: os::audio::Sound,
+    /// The volume is open in the music on the desktop.
     pub mixer: bool,
+    pub sound: os::audio::Sound,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
@@ -638,6 +716,10 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    /// Longer ones that a shorter one came over. They come back for what is left of their time.
+    pub under: Vec<Toast>,
+    /// Who sends notifications: id and name.
+    pub senders: Vec<(String, String)>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -681,6 +763,16 @@ pub struct State {
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
+    /// The same windows in the same order, if they are shown in groups.
+    pub switch_groups: Vec<Group>,
+    /// Where the user has put windows, until they are closed.
+    pub switch_put: HashMap<isize, String>,
+    /// Groups made since the switcher was opened: they are there without windows too.
+    pub switch_new: Vec<String>,
+    /// The window that is being carried to another group, and the one under it; `+` is the button for a new one.
+    pub switch_move: Option<(isize, Option<String>)>,
+    /// The group whose name is being written.
+    pub renaming: Option<String>,
     pub peek: Option<Peek>,
     /// The icon it came out of and goes back to, in pixels of the desktop.
     pub peek_at: Option<smooth_core::Rect>,
@@ -697,6 +789,33 @@ pub struct State {
     pub asked_at: u8,
 }
 
+/// What goes on in a window: who or what it is, what is said, how many more there are, and whether somebody waits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Doing {
+    pub who: String,
+    pub words: String,
+    pub more: usize,
+    pub waits: bool,
+}
+/// Some windows of the switcher that belong together.
+pub struct Group {
+    pub key: String,
+    pub name: String,
+    pub wins: Vec<isize>,
+}
+/// What a group is called as long as nobody has given it a name.
+pub fn group_name(key: &str) -> &str {
+    match smooth_core::groups::kind_of(key) {
+        Some(Kind::Work) => tr("Work"),
+        Some(Kind::Talk) => tr("Talk"),
+        Some(Kind::Media) => tr("Music and video"),
+        Some(Kind::System) => tr("Files and system"),
+        Some(Kind::Other) => tr("Others"),
+        None if key.starts_with('+') => tr("New group"),
+        None => key.trim_start_matches(':'),
+    }
+}
+
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
@@ -710,6 +829,11 @@ impl State {
             user: String::new(),
             face: None,
             wide: vec![],
+            wheel: (0.0, 0.0),
+            hex: false,
+            wheel_pic: RefCell::default(),
+            wheel_small: Default::default(),
+            carried: None,
             apps: vec![],
             wins: vec![],
             sheet: None,
@@ -739,8 +863,8 @@ impl State {
             heard: vec![],
             sleep: None,
             levels: Default::default(),
-            sound: Default::default(),
             mixer: false,
+            sound: Default::default(),
             net: Default::default(),
             battery: None,
             screens: vec![],
@@ -758,6 +882,8 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            under: vec![],
+            senders: vec![],
             code: None,
             shot: None,
             volume_until: None,
@@ -791,6 +917,11 @@ impl State {
             screen_day: 0,
             wifi_ask: None,
             switch: vec![],
+            switch_groups: vec![],
+            switch_put: HashMap::new(),
+            switch_new: vec![],
+            switch_move: None,
+            renaming: None,
             peek: None,
             peek_at: None,
             monitor: 0,
@@ -855,6 +986,15 @@ impl State {
         }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
     }
+    /// The colour that was chosen; without one, that of the wallpaper or of Windows.
+    pub fn accent_now(&self) -> Color {
+        Color::parse(&self.cfg.look.accent).unwrap_or(self.accent)
+    }
+    /// Whether an app that sends notifications is open: with a window, or with an icon in the tray.
+    pub fn is_open(&self, id: &str, name: &str) -> bool {
+        let named = name.to_lowercase();
+        self.wins.iter().any(|w| w.aumid == id || self.owner.get(&w.hwnd).is_some_and(|o| o == id || self.app_name(o).to_lowercase() == named)) || self.tray.iter().any(|t| t.tip.to_lowercase().contains(&named))
+    }
     /// Which app a player is, if that is beyond doubt.
     pub fn player_app(&self, source: &str) -> Option<&str> {
         let windows = self.wins.iter().filter_map(|w| Some((self.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
@@ -899,19 +1039,39 @@ impl State {
             own
         }
     }
+    /// Is this the window of the settings, or of the installer?
+    pub fn is_own(&self, h: isize) -> bool {
+        self.sheet.as_ref().is_some_and(|s| s.1.hwnd == h)
+    }
     /// The line of the song that the island shows instead of the title: only while there is something sung.
     pub fn line(&self) -> Option<usize> {
         let t = self.track.as_ref().filter(|t| t.playing && self.cfg.widgets.island)?;
         smooth_core::lyrics::at(&self.lyrics, t.now() + crate::views::music::EARLY).filter(|i| !self.lyrics[*i].words.is_empty())
     }
+    /// Let the pill say this now.
+    pub fn tell(&mut self, t: Toast) {
+        self.under.extend(self.toast.take());
+        self.under.retain(|u| u.until > t.until);
+        self.toast = Some(t);
+        if let Some(s) = &mut self.shot {
+            s.latest = false;
+        }
+    }
+    /// These have been said.
+    pub fn told(&mut self, over: impl Fn(&Toast) -> bool) {
+        self.under.retain(|t| !over(t));
+        if self.toast.as_ref().is_some_and(over) {
+            self.toast = self.under.pop();
+        }
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let music = self.cfg.bar.has(Part::Music);
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
-        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
+        let shot = self.shot.filter(|s| s.until > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if shot.is_some() && shot > toast {
+        } else if shot.is_some_and(|s| s.latest || toast.is_none()) {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {
@@ -993,6 +1153,79 @@ impl State {
     }
     /// The icons shown beside the clock: those chosen here, or else those Windows shows.
     /// An open window, ours included.
+    /// A group that nothing belongs to yet. One that was made before and left as it was is that one.
+    pub fn new_group(&mut self) -> String {
+        let g = &self.cfg.general;
+        let used = |k: &String| g.alt_tab_names.contains_key(k) || g.alt_tab_groups.values().chain(self.switch_put.values()).any(|x| x == k);
+        let key = (1..).map(|n| format!("+{n}")).find(|k| !used(k)).unwrap();
+        if !self.switch_new.contains(&key) {
+            self.switch_new.push(key.clone());
+        }
+        key
+    }
+    /// This window goes to another group of the switcher.
+    pub fn put_in(&mut self, h: isize, group: &str) {
+        // The others stay, also if they were only together because of this one.
+        self.switch_put.extend(self.switch_groups.iter().flat_map(|g| g.wins.iter().map(|w| (*w, g.key.clone()))));
+        self.switch_put.insert(h, group.to_string());
+    }
+    /// Put the windows of the switcher in groups, if that is wanted. `all`: every one, the latest first. The chosen one stays chosen,
+    /// and groups that are there already stay where they are.
+    pub fn sort_switch(&mut self, all: &[isize]) {
+        use smooth_core::groups::{arrange, folded, Seen};
+        let was: Vec<String> = std::mem::take(&mut self.switch_groups).into_iter().map(|g| folded(&g.key)).collect();
+        if self.cfg.general.alt_tab_style != SwitchStyle::Groups {
+            return;
+        }
+        let chosen = self.switch.get(self.selected).copied();
+        let list: Vec<isize> = all.iter().filter(|h| self.switch.contains(h)).copied().collect();
+        let of = |h: &isize| {
+            let id = self.owner.get(h).map_or("", |s| s.as_str());
+            let w = self.win(*h);
+            let put = self.switch_put.get(h).or_else(|| self.cfg.general.alt_tab_groups.get(id));
+            (id, self.app_name(id), w.map_or("", |w| w.exe.as_str()), w.map_or("", |w| w.title.as_str()), put.map(|s| s.as_str()))
+        };
+        let words: Vec<_> = list.iter().map(of).collect();
+        let seen: Vec<_> = words.iter().map(|(id, app, exe, title, put)| Seen { id, app, exe, title, put: *put }).collect();
+        let group = |(key, v): (String, Vec<usize>)| {
+            let name = self.cfg.general.alt_tab_names.get(&folded(&key)).cloned().unwrap_or_else(|| group_name(&key).to_string());
+            Group { key, name, wins: v.into_iter().map(|i| list[i]).collect() }
+        };
+        let mut keys = arrange(&seen);
+        let bare: Vec<_> = self.switch_new.iter().filter(|k| !keys.iter().any(|g| g.0 == **k)).map(|k| (k.clone(), vec![])).collect();
+        keys.extend(bare);
+        let mut groups: Vec<Group> = keys.into_iter().map(group).collect();
+        groups.sort_by_key(|g| was.iter().position(|k| *k == folded(&g.key)).unwrap_or(was.len()));
+        self.switch_groups = groups;
+        self.switch = self.switch_groups.iter().flat_map(|g| g.wins.iter().copied()).collect();
+        self.selected = chosen.and_then(|h| self.switch.iter().position(|x| *x == h)).unwrap_or(0);
+    }
+    /// What goes on in a window, in the words of whoever is behind it.
+    pub fn doing(&self, h: isize) -> Option<Doing> {
+        let id = self.owner.get(&h)?;
+        if self.t3().is_some_and(|a| a.id == *id) {
+            if let Some(a) = self.agents.iter().flatten().find(|a| a.phase.waits()) {
+                let more = self.agents.iter().flatten().filter(|a| a.phase.waits()).count() - 1;
+                return Some(Doing { who: a.title.clone(), words: crate::views::bar::doing(a.phase).into(), more, waits: true });
+            }
+        }
+        let waits = self.attention.contains(&h);
+        let notes: Vec<_> = self.notes.iter().filter(|n| self.sender(n) == *id).collect();
+        let calls = || waits.then(|| Doing { who: tr("Calls you").into(), waits, ..Default::default() });
+        if !waits {
+            if let Some(p) = self.players.iter().find(|p| p.playing && self.player_app(&p.app) == Some(id)) {
+                let who = if p.title.is_empty() { tr("Is playing").into() } else { p.title.clone() };
+                return Some(Doing { who, words: p.artist.clone(), ..Default::default() });
+            }
+        }
+        let Some(n) = notes.iter().max_by_key(|n| n.at) else { return calls() };
+        // Whoever wants quiet may be showing the screen to others: nobody's words then.
+        if self.cfg.alerts.do_not_disturb || self.cfg.alerts.muted.contains(&n.aumid) || n.title.is_empty() {
+            return Some(Doing { who: tr("{} unread").replace("{}", &notes.len().to_string()), waits, ..Default::default() });
+        }
+        let words = n.body.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(Doing { who: n.title.clone(), words, more: notes.len() - 1, waits })
+    }
     pub fn win(&self, h: isize) -> Option<&os::wins::Win> {
         self.wins.iter().chain(self.sheet.as_ref().map(|o| &o.1)).find(|w| w.hwnd == h)
     }
@@ -1011,6 +1244,80 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_window_tells_who_wrote_and_what() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None });
+        st.owner.insert(1, "mail".into());
+        assert_eq!(st.doing(1), None);
+        let note = |id, title: &str, body: &str, at| os::notify::Note { id, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: body.into(), at, face: None, link: None };
+        st.notes = vec![note(1, "Ada", "Old", 10), note(2, "Olek", "Are we on\nfor  tomorrow?", 20)];
+        let told = Doing { who: "Olek".into(), words: "Are we on for tomorrow?".into(), more: 1, waits: false };
+        assert_eq!(st.doing(1), Some(told.clone()));
+        st.attention.insert(1);
+        assert_eq!(st.doing(1), Some(Doing { waits: true, ..told }));
+        // Quiet: how many, and nobody's words.
+        st.cfg.alerts.do_not_disturb = true;
+        let quiet = st.doing(1).unwrap();
+        assert!(quiet.who.contains('2') && quiet.words.is_empty() && quiet.waits);
+        st.notes.clear();
+        assert!(st.doing(1).unwrap().waits);
+    }
+    #[test]
+    fn a_window_changes_its_group_and_nobody_else_does() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None });
+        st.cfg.general.alt_tab_style = SwitchStyle::Groups;
+        st.cfg.general.alt_tab_names.insert(":vitral".into(), "Mine".into());
+        let win = |hwnd, exe: &str, title: &str| os::wins::Win { hwnd, exe: exe.into(), title: title.into(), aumid: String::new(), pid: 0, minimized: false, monitor: 0 };
+        st.wins = vec![win(1, "spotify.exe", "Song"), win(2, "code.exe", "Vitral - Code"), win(3, "arke.exe", "vitral - Arke"), win(4, "word.exe", "Letter - Word")];
+        st.switch = vec![1, 2, 3, 4];
+        st.owner = st.wins.iter().map(|w| (w.hwnd, w.exe.clone())).collect();
+        let seen = |st: &State| st.switch_groups.iter().map(|g| (g.key.clone(), g.wins.clone())).collect::<Vec<_>>();
+        let all = [1, 2, 3, 4];
+        st.sort_switch(&all);
+        assert_eq!(seen(&st), [("media".into(), vec![1]), (":Vitral".into(), vec![2, 3]), ("work".into(), vec![4])]);
+        assert_eq!(st.switch_groups[1].name, "Mine");
+        // What was one project of two programs stays one with a single window, and the groups keep their places.
+        st.selected = 2;
+        st.put_in(3, "work");
+        st.sort_switch(&all);
+        assert_eq!(seen(&st), [("media".into(), vec![1]), (":Vitral".into(), vec![2]), ("work".into(), vec![3, 4])]);
+        assert_eq!((st.switch.clone(), st.selected), (vec![1, 2, 3, 4], 2));
+        st.put_in(1, "work");
+        st.sort_switch(&all);
+        assert_eq!(seen(&st), [(":Vitral".into(), vec![2]), ("work".into(), vec![1, 3, 4])]);
+        // A new one is there while it is empty, and only once.
+        assert_eq!((st.new_group(), st.new_group()), ("+1".into(), "+1".into()));
+        st.sort_switch(&all);
+        assert_eq!(seen(&st)[2], ("+1".into(), vec![]));
+        st.put_in(2, "+1");
+        st.sort_switch(&all);
+        assert_eq!(seen(&st), [("work".into(), vec![1, 3, 4]), ("+1".into(), vec![2])]);
+        assert_eq!(st.new_group(), "+2");
+    }
+    #[test]
+    fn a_short_message_does_not_end_a_long_one() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None });
+        let now = Instant::now();
+        let after = |s| now + std::time::Duration::from_secs(s);
+        let toast = |id, s| Toast { note: os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None }, until: after(s), to: To::Sender };
+        let shown = |st: &State| st.toast.as_ref().map(|t| t.note.id);
+        for (id, s) in [(1, 25), (2, 10), (3, 2), (4, 3)] {
+            st.tell(toast(id, s));
+        }
+        assert_eq!((shown(&st), st.under.len()), (Some(4), 2), "the third was over before the fourth");
+        st.told(|t| t.until <= after(3));
+        assert_eq!(shown(&st), Some(2));
+        st.told(|t| t.until <= after(11));
+        assert_eq!(shown(&st), Some(1));
+        st.told(|t| t.until <= after(26));
+        assert_eq!(shown(&st), None);
+        // A screenshot is seen even while a long message is there.
+        st.tell(toast(1, 60));
+        st.shot = Some(Shot { id: 1, until: after(20), away: false, latest: true });
+        assert_eq!(st.pill(), Pill::Shot);
+        st.tell(toast(2, 30));
+        assert_eq!(st.pill(), Pill::Toast);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None });

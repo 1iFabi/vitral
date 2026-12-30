@@ -3,7 +3,7 @@
 use crate::gfx::Gfx;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use windows::core::*;
@@ -52,6 +52,8 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
+    /// Light letters bring a soft shadow of their own: clear glass does not darken what is behind them enough.
+    pub halo: Cell<bool>,
 }
 
 /// The size of a line of text, by its text, size and weight.
@@ -69,6 +71,7 @@ impl Shared {
                 dwrite,
                 tabular,
                 widths: Default::default(),
+                halo: Cell::new(false),
                 formats: Default::default(),
                 family: RefCell::new((OWN_NAME.into(), OWN_NAME.into())),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
@@ -399,8 +402,8 @@ impl<'a> Painter<'a> {
         }
     }
     /// The rose window the panes of the fan come from: colour, angle and light of every petal. `u`: how large.
-    pub fn rose(&self, (x, y): (f32, f32), u: f32, up: bool, there: f32, petals: &[(Color, f32, f32)]) {
-        let (dark, way) = (smooth_shapes::color::rgb(0x0d0f17), if up { -1.0 } else { 1.0 });
+    pub fn rose(&self, (x, y): (f32, f32), u: f32, side: crate::fan::Side, there: f32, petals: &[(Color, f32, f32)]) {
+        let (dark, [ax, ay, ix, iy]) = (smooth_shapes::color::rgb(0x0d0f17), side.axes());
         for (r, a) in [(63.0, 0.10), (60.0, 0.22)] {
             self.circle(x, y, r * u, Color::BLACK.alpha(a * there));
         }
@@ -408,7 +411,10 @@ impl<'a> Painter<'a> {
         for (col, angle, light) in petals {
             let (s, c) = angle.sin_cos();
             // Along the petal and across it.
-            let at = |across: f32, along: f32| v2(x + (along * s + across * c) * u, y + way * (along * c - across * s) * u);
+            let at = |across: f32, along: f32| {
+                let (a, i) = ((along * s + across * c) * u, (along * c - across * s) * u);
+                v2(x + a * ax + i * ix, y + a * ay + i * iy)
+            };
             let g = self.path(|p| unsafe {
                 p.BeginFigure(at(-3.0, 13.0), D2D1_FIGURE_BEGIN_FILLED);
                 p.AddLine(at(-12.0, 46.0));
@@ -468,6 +474,19 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// The shadow of light letters: the same letters in black, thin, around their place. Painting on the
+    /// processor keeps some 4 MB for every pass, so there are few, and on whole pixels: every fraction of
+    /// one is another copy of each letter.
+    fn halo(&self, col: Color, draw: impl Fn(f32, f32, &ID2D1SolidColorBrush)) {
+        if !self.gfx.shared.halo.get() || col.luminance() < 0.4 {
+            return;
+        }
+        let whole = |d: f32| (d * self.scale).round() / self.scale;
+        for (x, y, dark) in [(1.0, 1.0, 0.3), (-1.0, 1.0, 0.3), (0.0, -1.0, 0.24), (0.0, 2.0, 0.24)] {
+            let Some(b) = self.brush(Color::BLACK.alpha(dark * col.a)) else { return };
+            draw(whole(x), whole(y), &b);
+        }
+    }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
         if s.is_empty() || a.w <= 0.0 || !self.sees(a) {
@@ -480,6 +499,7 @@ impl<'a> Painter<'a> {
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            self.halo(t.color, |x, y, b| self.dc.DrawTextLayout(v2(a.x + x, a.y + y), &l, b, D2D1_DRAW_TEXT_OPTIONS_CLIP));
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
@@ -503,7 +523,9 @@ impl<'a> Painter<'a> {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
-            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            let glyph = &*glyph.encode_utf16(&mut buf);
+            self.halo(col, |x, y, b| self.dc.DrawText(glyph, &f, &r(rect(grow.x + x, grow.y + y, grow.w, grow.h)), b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL));
+            self.dc.DrawText(glyph, &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
     /// An outline of 24×24 as large as `a`.

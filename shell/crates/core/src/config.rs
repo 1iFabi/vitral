@@ -74,7 +74,29 @@ impl PeekSize {
         }
     }
 }
+choice!(
+    /// Alt+Tab. `Grid`: all windows side by side. `Live`: the chosen one is seen where it is, the others in a strip below.
+    /// `Groups`: by what they are for. `Glass`: as panes of stained glass over the whole screen.
+    SwitchStyle { Grid, Live, Groups, Glass }
+);
+choice!(
+    /// The sounds of ours that can take the place of an app's own.
+    Chime { Bells, Crystal, Marimba, Breath, Tap }
+);
+choice!(
+    /// What sort of program one is, for the groups of Alt+Tab.
+    Kind { Work, Talk, Media, System, Other }
+);
 choice!(Glass { Liquid, Live, Wallpaper, Solid });
+choice!(
+    /// Liquid glass. `Clear`: nearly clear, with its colour and light in the edge. `Early`: the one before it, more tinted.
+    LiquidStyle { Clear, Early }
+);
+choice!(
+    /// The music on the desktop. `Liquid`: the title is of glass and fills with the colours of the cover as the song goes
+    /// on; so do the words. `Classic`: with a line for the song and one for the volume.
+    Player { Liquid, Classic }
+);
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -172,6 +194,7 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    pub alt_tab_style: SwitchStyle,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
@@ -195,6 +218,9 @@ pub struct General {
     /// How wide and how tall the settings were made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<[f32; 2]>,
+    /// Programs the user has put in another group of Alt+Tab, by app, and the groups that were given a name. See `groups`.
+    pub alt_tab_groups: BTreeMap<String, String>,
+    pub alt_tab_names: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -202,6 +228,7 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
+    pub liquid: LiquidStyle,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
@@ -210,7 +237,7 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
-    /// Under the islands; panels always have theirs.
+    /// Around everything of glass: islands, panels, menus and the music on the desktop.
     pub shadow: bool,
 }
 
@@ -219,7 +246,7 @@ choice!(
     End { Left, Middle, Right }
 );
 choice!(
-    /// The single things on the bar that can be taken off it.
+    /// The single things on the bar that can be taken off it. `Previous` and `Next` are only there to read older files.
     Part { Music, Previous, Next, Cpu, Gpu, Hidden, Weather, Notifications, Network, Bluetooth, Sound, Battery, Quick, Desktop, Bin }
 );
 choice!(
@@ -238,8 +265,11 @@ pub struct Place {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
-    /// Along the top of the main screen: what comes before the clock is on the left, the rest on the right.
+    /// Of the main screen: what comes before the clock is on the left, the rest on the right.
     pub order: Vec<Island>,
+    /// The islands of the main screen that stand beside the apps instead of along the top. Without the place of the
+    /// taskbar of Windows all are at the top.
+    pub below: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -264,7 +294,7 @@ pub struct Bar {
     pub balance: Balance,
     /// What was taken off the bar.
     pub without: Vec<Part>,
-    /// Where the islands were dragged to: along the top, beside the apps, and on the other screens.
+    /// Where the islands were dragged to: along the top, beside the apps, over a maximised window, and on the other screens.
     pub places: BTreeMap<String, Vec<Place>>,
     /// The islands cannot be dragged.
     pub locked: bool,
@@ -314,6 +344,8 @@ pub struct SearchCfg {
 #[serde(default)]
 pub struct Alerts {
     pub do_not_disturb: bool,
+    /// When that ends by itself, in seconds of local time; 0 is never.
+    pub quiet_until: i64,
     pub in_pill: bool,
     pub codes: bool,
     /// A code goes to the clipboard without a click.
@@ -323,6 +355,26 @@ pub struct Alerts {
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
+    /// Seconds for the apps that have a time of their own.
+    pub each: BTreeMap<String, u32>,
+    /// The apps whose notifications have a sound of ours. All others keep theirs.
+    pub sounds: BTreeMap<String, Chime>,
+}
+impl Alerts {
+    pub const SECONDS_MIN: u32 = 2;
+    pub const SECONDS_MAX: u32 = 60;
+    /// How long a message of this app stays.
+    pub fn time(&self, app: &str) -> std::time::Duration {
+        std::time::Duration::from_secs(*self.each.get(app).unwrap_or(&self.seconds) as u64)
+    }
+    /// Quiet or not. `until`: as in `quiet_until`.
+    pub fn hush(&mut self, on: bool, until: i64) {
+        (self.do_not_disturb, self.quiet_until) = (on, if on { until } else { 0 });
+    }
+    /// It was quiet for a while, and that is over.
+    pub fn quiet_is_over(&self, now: i64) -> bool {
+        self.do_not_disturb && self.quiet_until != 0 && now >= self.quiet_until
+    }
 }
 
 /// What lies on the desktop, under the windows.
@@ -343,6 +395,7 @@ pub struct Widgets {
     pub at: Option<[f32; 2]>,
     /// The slit above the dock that leads to the wallpapers.
     pub walls: bool,
+    pub player: Player,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -400,6 +453,7 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            alt_tab_style: SwitchStyle::Grid,
             media_keys: true,
             clips_key: true,
             clock: Clock::H12,
@@ -414,6 +468,8 @@ impl Default for General {
             search_key: true,
             tasks: true,
             settings: None,
+            alt_tab_groups: BTreeMap::new(),
+            alt_tab_names: BTreeMap::new(),
         }
     }
 }
@@ -422,6 +478,7 @@ impl Default for Look {
         Self {
             theme: Theme::Dark,
             glass: Glass::Liquid,
+            liquid: LiquidStyle::Clear,
             tint: 0.3,
             accent: String::new(),
             font: String::new(),
@@ -441,6 +498,7 @@ impl Default for Bar {
         let strip = [at(End::Left, &[(Pill, 18.0)]), at(End::Right, &[(Clock, 18.0), (Status, 8.0)])].concat();
         Self {
             order: vec![User, Cpu, Pill, Clock, Apps, Status, Gear],
+            below: vec![],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
 
@@ -479,12 +537,12 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, code_copy: false, seconds: 6, agents: Agents::Off, shots: false, muted: vec![] }
+        Self { do_not_disturb: false, quiet_until: 0, in_pill: true, codes: true, code_copy: false, seconds: 6, agents: Agents::Off, shots: false, muted: vec![], each: BTreeMap::new(), sounds: BTreeMap::new() }
     }
 }
 impl Default for Widgets {
     fn default() -> Self {
-        Self { music: true, lyrics: true, words: false, island: false, heard: true, at: None, walls: false }
+        Self { music: true, lyrics: true, words: false, island: false, heard: true, at: None, walls: false, player: Player::Liquid }
     }
 }
 /// What Vitral's lock screen offers, for whoever has it installed.
@@ -600,6 +658,9 @@ impl Config {
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
+        seen.clear();
+        self.bar.below.retain(|i| *i != Island::Apps && seen.insert(*i));
+        self.bar.without.retain(|p| !matches!(p, Part::Previous | Part::Next));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
@@ -612,7 +673,11 @@ impl Config {
         }
         self.bar.places.values_mut().for_each(|v| v.retain(|p| p.gap.is_finite() && p.gap >= 0.0));
         self.bar.places.retain(|_, v| !v.is_empty());
-        self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        // shortcut: the sounds per app are put aside and only their settings page is missing; without this line they are back.
+        self.alerts.sounds.clear();
+        for s in self.alerts.each.values_mut().chain([&mut self.alerts.seconds]) {
+            *s = (*s).clamp(Alerts::SECONDS_MIN, Alerts::SECONDS_MAX);
+        }
         self.feeds.clipboard_kept = self.feeds.clipboard_kept.clamp(10, 1000);
         self.ai.warn_at = self.ai.warn_at.clamp(50, 99);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
@@ -649,6 +714,11 @@ mod tests {
         (g.search_key, g.peek, g.clips_key, g.alt_tab, g.desktop_menu) = (true, true, true, true, true);
         c.only_tools(false);
         assert_eq!(c, new);
+    }
+    #[test]
+    fn islands_below_are_read_and_the_keys_of_the_music_are_no_choice() {
+        let c = Config::parse("[bar]\nat = \"bottom\"\nbelow = [\"pill\", \"apps\", \"pill\"]\nwithout = [\"next\", \"bin\"]");
+        assert_eq!((c.bar.below, c.bar.without), (vec![Island::Pill], vec![Part::Bin]));
     }
     #[test]
     fn who_never_moved_an_island_keeps_them_where_they_were() {
@@ -713,5 +783,31 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn quiet_ends_only_when_it_was_given_an_end() {
+        let mut a = Alerts::default();
+        a.hush(true, 100);
+        assert!(!a.quiet_is_over(99) && a.quiet_is_over(100));
+        // Switched off and on by hand, the old end does not count any more.
+        a.hush(false, 0);
+        a.hush(true, 0);
+        assert!(!a.quiet_is_over(i64::MAX));
+    }
+    #[test]
+    fn the_groups_of_alt_tab_are_kept() {
+        let mut c = Config::default();
+        c.general.alt_tab_style = SwitchStyle::Groups;
+        c.general.settings = Some([900.0, 700.0]);
+        c.general.alt_tab_groups.insert(r"C:\a b\x.exe".into(), "talk".into());
+        c.general.alt_tab_names.insert(":vitral".into(), "Mi \"shell\"".into());
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn an_app_can_have_its_own_time() {
+        let c = Config::parse("[alerts]\nseconds = 10\n[alerts.each]\n\"com.squirrel.Discord.Discord\" = 25\n\"5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App\" = 1\n");
+        let secs = |id| c.alerts.time(id).as_secs();
+        assert_eq!((secs("com.squirrel.Discord.Discord"), secs("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"), secs("else")), (25, 2, 10));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 }

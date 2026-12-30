@@ -15,6 +15,7 @@ mod peek;
 mod pick;
 mod render;
 mod search;
+mod stained;
 mod state;
 mod surface;
 mod take;
@@ -92,6 +93,12 @@ fn main() {
         fan::FLAG => {
             if let Err(e) = fan::run(&args[1..]) {
                 eprintln!("walls: {e}");
+                std::process::exit(1);
+            }
+        }
+        stained::FLAG => {
+            if let Err(e) = stained::run(&args[1..]) {
+                eprintln!("stained: {e}");
                 std::process::exit(1);
             }
         }

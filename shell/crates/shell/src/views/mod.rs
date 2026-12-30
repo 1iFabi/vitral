@@ -61,7 +61,6 @@ pub fn title(st: &State, w: &What) -> String {
     match w {
         What::Home => tr("Home").into(),
         What::Notes => tr("Notifications").into(),
-        What::Day => tr("Calendar").into(),
         What::Players | What::Music => tr("Music").into(),
         What::Nook(_) => tr("Wallpaper").into(),
         What::Graphics => tr("Graphics (GPU)").into(),
@@ -72,7 +71,9 @@ pub fn title(st: &State, w: &What) -> String {
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::User => tr("Your folders").into(),
+        What::Quick(Quick::Only(b)) => quick::bead_name(*b).into(),
         What::Quick(_) => tr("Quick settings").into(),
+        What::Bead(b, _) => quick::bead_name(*b).into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
@@ -109,7 +110,6 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Notes => NOTES | ICONS | CLOCK | VIEW,
-        What::Day => AGENDA | CLOCK | EDIT | VIEW,
         What::Players => SONG | MEDIA | PLAYERS | SOUND | ICONS | VIEW,
         What::Nook(_) => WALL,
         What::Music => MEDIA | SOUND | SONG | VIEW,
@@ -120,12 +120,22 @@ pub fn topics(w: &What) -> u32 {
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Peek => PEEK,
-        What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
+        What::Quick(Quick::Only(b)) => topics(&What::Bead(*b, true)),
+        What::Quick(_) => TRAY | ICONS | VIEW,
+        What::Bead(Bead::Sound, _) => SOUND | PRIVACY | ICONS | VIEW,
+        What::Bead(Bead::Light, _) => SOUND | POWER | VIEW,
+        What::Bead(Bead::Net | Bead::Wifi | Bead::Bluetooth, _) => NET | EDIT | VIEW,
+        What::Bead(Bead::Power, _) => POWER | VIEW,
+        What::Bead(Bead::Quiet, _) => TIMER | CLOCK | VIEW,
+        What::Bead(..) => 0,
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(_) => VIEW,
+        What::Menu(Menu::Colour) => VIEW | EDIT,
+        What::Menu(_) => VIEW | ICONS,
         What::Tip(_) => 0,
+        // Its list is about what is open.
+        What::Settings(Page::Alerts) => VIEW | EDIT | ICONS | UPDATE | WALL | APPS,
         What::Settings(_) => VIEW | EDIT | ICONS | UPDATE | WALL,
         What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
@@ -180,6 +190,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Peek => (format!("peek{}", st.peek.as_ref().map_or("", |p| p.path.as_str())), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        // Windows that change places.
+        What::Switcher => ("switcher".into(), st.switch_groups.iter().map(|g| format!("{}{:?}", g.key, g.wins)).collect()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -194,9 +206,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Notes => home::notes_size(st, ctx),
-        What::Day => home::day_size(st, ctx),
         What::Players => song::size(st, ctx),
-        What::Music => music::size(ctx),
+        What::Music => music::size(st.cfg.widgets.player, ctx),
         What::Nook(open) => nook::size(*open),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
@@ -207,6 +218,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Switcher => switcher::size(st, ctx),
         What::Peek => peek::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
+        What::Bead(b, open) => quick::bead_size(st, ctx, *b, *open),
         What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
@@ -229,15 +241,17 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
+pub fn radius(w: &What, r: smooth_core::Rect) -> f32 {
+    let h = r.h;
     match w {
         What::Island(smooth_core::config::Island::Apps) => 26.0,
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
-        What::Music => 28.0 * h / music::H,
+        What::Music => music::radius(r),
         What::Start => 26.0,
         What::Carried(_) => 15.0,
         What::Tip(_) | What::Nook(_) => h / 2.0,
+        What::Bead(..) => (h / 2.0).min(quick::HEAD / 2.0),
         What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
@@ -248,7 +262,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Notes => home::notes(ui),
-        What::Day => home::day(ui),
         What::Players => song::draw(ui),
         What::Music => music::draw(ui),
         What::Nook(open) => nook::draw(ui, *open),
@@ -261,6 +274,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Switcher => switcher::draw(ui),
         What::Peek => peek::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
+        What::Bead(b, open) => quick::bead(ui, *b, *open),
         What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
@@ -287,6 +301,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::User => user::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
+        What::Bead(b, _) => quick::bead_body(ui, *b),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Peek => peek::body(ui),
@@ -312,7 +327,7 @@ mod tests {
         let clips = key(&st, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;
         assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
-        assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
+        assert_eq!(change(&key(&st, &What::Bead(Bead::Net, false)), &key(&st, &What::Bead(Bead::Net, true))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
     }

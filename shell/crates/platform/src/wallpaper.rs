@@ -386,19 +386,42 @@ pub fn play(file: &str, set: impl FnOnce(bool)) -> bool {
     let (w, h) = main_screen();
     let view = || unsafe { crate::lock::shot_of(0, 0, w, h, false) }.ok();
     let first = view();
-    let open = format!("openWallpaper -file \"{file}\"");
-    if at.is_empty() {
-        tell_engine(&open);
-    }
-    for a in at {
-        tell_engine(&format!("{open} -location {a}"));
-    }
-    for i in 0..50 {
-        std::thread::sleep(Duration::from_millis(80));
-        // It does not say when its first picture is there. Two that look the same are waited for a little longer.
-        if engine().is_some() && (i > 25 || first.as_ref().zip(view()).is_some_and(|(a, b)| far(a, &b) > 8)) {
-            break;
+    let open = || {
+        let open = format!("openWallpaper -file \"{file}\"");
+        if at.is_empty() {
+            tell_engine(&open);
         }
+        for a in &at {
+            tell_engine(&format!("{open} -location {a}"));
+        }
+        let mut plays = false;
+        for i in 0..50 {
+            std::thread::sleep(Duration::from_millis(80));
+            // It does not say when its first picture is there. Two that look the same are waited for a little longer.
+            if engine().is_some() {
+                // Told to rest and then to open one while a maximized window makes it pause, it stays paused for good.
+                // It takes both orders at once: this one before the new one is there would leave it with none.
+                if i >= 6 && !plays {
+                    plays = true;
+                    tell_engine("play");
+                }
+                if plays && first.as_ref().zip(view()).is_some_and(|(a, b)| far(a, &b) > 8) {
+                    return true;
+                }
+                if i > 25 {
+                    break;
+                }
+            }
+        }
+        false
+    };
+    let mut fresh = engine().is_none();
+    let changed = open();
+    // It may have noted the new one and still show the old one. After a rest its windows are new ones.
+    if !changed && !fresh {
+        rest();
+        fresh = engine().is_none();
+        open();
     }
     if engine().is_none() {
         eprintln!("wallpaper: Wallpaper Engine shows nothing");
@@ -410,6 +433,11 @@ pub fn play(file: &str, set: impl FnOnce(bool)) -> bool {
     // Windows shows the same behind it, on every screen.
     let still = still(file);
     if !still.is_file() {
+        // A picture of the old one would be taken for this one from now on.
+        if !changed && !fresh {
+            eprintln!("wallpaper: Wallpaper Engine still shows the one before");
+            return true;
+        }
         if let Err(e) = unsafe { crate::lock::shot_of(0, 0, w, h, true) }.and_then(|p| save_still(&still, &p)) {
             eprintln!("wallpaper: no picture of it: {e}");
             return true;

@@ -17,6 +17,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
+use smooth_platform::notify::SNIPPING;
 use smooth_platform::{apps, clipboard, keys, util, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -55,8 +56,6 @@ pub struct Flight {
 /// How long a screenshot stays after somebody looked at it, and after a drag that came to nothing.
 const LINGER: Duration = Duration::from_millis(2500);
 const AGAIN: Duration = Duration::from_secs(5);
-/// The Snipping Tool tells about its screenshot too.
-const SNIPPING: &str = "Microsoft.ScreenSketch_";
 /// How many large pictures stay in memory while the list is open.
 const LARGE: usize = 12;
 
@@ -314,16 +313,15 @@ impl App {
         self.stop_flight();
         let b = Bitmap::new(p.w, p.h, p.bgra);
         self.st.icons.borrow_mut().insert(format!("{BIG}{path}"), Some(b.clone()));
-        if self.st.toast.as_ref().is_some_and(|t| t.note.aumid.starts_with(SNIPPING)) {
-            self.st.toast = None;
-        }
+        // It tells about its screenshot too.
+        self.st.told(|t| t.note.aumid.starts_with(SNIPPING));
         // The old one makes room.
         if self.panel() == Some(&What::Shot) {
             self.close(false);
         }
         let away = !self.motion.flight().is_zero();
         let until = now + Duration::from_secs(self.st.cfg.alerts.seconds as u64) + self.motion.flight();
-        self.st.shot = Some(Shot { id, until, away });
+        self.st.shot = Some(Shot { id, until, away, latest: true });
         self.flight = away.then(|| Flight { picture: b, at: self.pointer(), width: 230.0, fresh: true });
         self.dirty |= topic::PILL | topic::NOTES;
     }
@@ -492,7 +490,7 @@ impl App {
             if yes {
                 self.drop_shot();
             } else {
-                self.st.shot = Some(Shot { until: Instant::now() + AGAIN, away: back.is_some(), ..s });
+                self.st.shot = Some(Shot { until: Instant::now() + AGAIN, away: back.is_some(), latest: true, ..s });
                 self.flight = back.map(|picture| Flight { picture, at: self.pointer(), width: t.size.0, fresh: false });
                 self.dirty |= topic::PILL | topic::NOTES;
             }

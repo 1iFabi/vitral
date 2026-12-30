@@ -128,7 +128,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if words.len() > 1 && ["timer", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
+    if words.len() > 1 && ["timer", "temporizador", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
             v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
         }
@@ -159,7 +159,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Restart Explorer", g::RESTART, Act::RestartExplorer),
         ("Home", g::HOME, Act::Open(What::Home)),
         // Without a forecast yet, to where the town is chosen.
-        ("Weather", g::SUN, Act::Open(if st.weather.is_some() { What::Weather } else { What::Settings(Page::Weather) })),
+        ("Weather", g::SUN, Act::Open(if st.weather.is_some() { What::Weather } else { What::Settings(Page::Home) })),
     ];
     for (name, glyph, act) in commands {
         // They belong to the bar.
@@ -173,7 +173,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     }
     for (name, url, glyph) in PAGES {
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
+            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), "Windows", Act::Url(url.to_string()), s - 45));
         }
     }
     for w in &st.wins {
@@ -248,6 +248,7 @@ mod tests {
         assert_eq!(first("notep"), "Notepad");
         assert_eq!(first("2+2*3"), "8");
         assert_eq!(first("timer 10"), "Timer 10m");
+        assert_eq!(first("temporizador 10"), "Timer 10m");
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
         assert_eq!(first("shut"), "Shut down");
@@ -306,7 +307,7 @@ mod tests {
             st.weather = smooth_core::feeds::weather(r#"{"current":{"time":"2026-12-27T04:00","weather_code":0},"hourly":{"time":[]},"daily":{"time":[]}}"#);
             assert!(results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Weather))), "{q}");
             st.weather = None;
-            assert!(results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Settings(Page::Weather)))), "{q}");
+            assert!(results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Settings(Page::Home)))), "{q}");
         }
     }
     #[test]

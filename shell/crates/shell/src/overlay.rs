@@ -2,7 +2,7 @@
 use crate::clips::Flight;
 use crate::layout::{self, Edge};
 use crate::state::*;
-use crate::surface::{px, Cx, Place, Surface, HAZE};
+use crate::surface::{px, Cx, Place, Surface, HAZE, SWELL};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
@@ -10,7 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::liquid::Pane;
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Liquid, Thumbs};
-use smooth_core::config::Island;
+use smooth_core::config::{Island, LiquidStyle};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -117,6 +117,8 @@ pub enum Slot {
     Menu,
     Sheet,
     Pop,
+    /// One of the pieces of the quick settings.
+    Bead(Bead),
     Bar(Island),
     /// The settings: a window among those of the programs.
     Own,
@@ -167,6 +169,8 @@ pub struct Overlay {
     lens: Lens,
     /// The pointer is over the apps.
     near: std::cell::Cell<bool>,
+    /// The pointer is in a window on the desktop. What lies above that, folded or behind a program, is not under it.
+    pub low: std::cell::Cell<bool>,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
     strip: Option<Strip>,
@@ -174,6 +178,8 @@ pub struct Overlay {
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
+    /// The quick settings, which are not one panel but several pieces.
+    beads: Vec<(Bead, Surface)>,
     sheet: Option<Surface>,
     /// The distances, while an island is being moved.
     ruler: Option<Layer>,
@@ -245,12 +251,14 @@ impl Overlay {
             liquid: None,
             lens: Lens::new(gfx)?,
             near: Default::default(),
+            low: Default::default(),
             thumbs: Thumbs::new(show),
             thumbs_at: None,
             strip: None,
             bar: vec![],
             carriers: vec![],
             pop: None,
+            beads: vec![],
             sheet: None,
             ruler: None,
             menu: None,
@@ -310,12 +318,12 @@ impl Overlay {
                 self.wall = Some(l);
                 Backdrop::Wallpaper(brush)
             }
-            None => self.liquid.as_ref().map_or(Ok(Backdrop::Live), |l| l.brush.cast().map(Backdrop::Liquid))?,
+            None => self.liquid.as_ref().map_or(Ok(Backdrop::Live), |l| l.brush.cast().map(|b| Backdrop::Liquid(b, st.cfg.look.liquid == LiquidStyle::Clear)))?,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let desk = [&mut self.desk, &mut self.nook, &mut self.own].into_iter().flatten().map(|d| &mut d.surface);
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.sub, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(desk) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.beads.iter_mut().map(|b| &mut b.1)).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.sub, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(desk) {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -332,7 +340,7 @@ impl Overlay {
             let _ = c.settle();
         }
         let desk = [&self.desk, &self.nook, &self.own].into_iter().flatten().map(|d| &d.surface);
-        for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.sub, &self.tip].into_iter().flatten()).chain(desk) {
+        for s in self.bar.iter().map(|b| &b.1).chain(self.beads.iter().map(|b| &b.1)).chain([&self.pop, &self.sheet, &self.menu, &self.sub, &self.tip].into_iter().flatten()).chain(desk) {
             let _ = s.glass.settle();
         }
     }
@@ -386,11 +394,14 @@ impl Overlay {
         for (i, r) in &places {
             let what = What::Island(*i);
             // One that changes edges leaves the one and comes in at the other.
-            let stays = |b: &(Island, Surface)| b.0 == *i && layout::edge_at(ctx, b.1.rect.cy()) == layout::edge_at(ctx, r.cy());
+            // One on the pointer goes all the way with it.
+            let edge = layout::edge_at(ctx, r.cy());
+            let held = on_pointer.is_some_and(|h| h.island == *i);
+            let stays = |b: &(Island, Surface)| b.0 == *i && (held || layout::edge_at(ctx, b.1.rect.cy()) == edge);
             match old.iter().position(stays) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    let held = on_pointer.is_some_and(|h| h.island == *i);
+                    let turned = layout::edge_at(ctx, s.rect.cy()) != edge;
                     // Growing swings a little, going back does not.
                     let spring = match () {
                         // Where there is no room it waits beside the others, and hops over them.
@@ -399,6 +410,10 @@ impl Overlay {
                         _ if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
+                    if turned {
+                        let (x, y) = foot(edge);
+                        s.glass.set_anchor(x, y)?;
+                    }
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if held {
                         s.glass.lift(0.0, motion.feedback())?;
@@ -439,6 +454,40 @@ impl Overlay {
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
+        // The quick settings hang from their island, each piece on its own.
+        let column = panel.as_ref().and_then(|p| match p.what {
+            What::Quick(q) => q.column().map(|open| (open, p.from)),
+            _ => None,
+        });
+        let panel = panel.filter(|_| column.is_none());
+        match column {
+            Some((open, from)) => {
+                let from = places.iter().find(|i| i.0 == Island::Status && i.1.w > 0.0).map_or(from, |i| i.1);
+                let start = (from.cx(), if layout::edge_at(ctx, from.cy()) == Edge::Bottom { from.y } else { from.bottom() });
+                let side = if from.cx() * 2.0 > ctx.w { 1.0 } else { 0.0 };
+                // When one opens, all go at the same pace, or they would touch on the way.
+                let turns = self.beads.iter().any(|(b, s)| s.what != What::Bead(*b, open == Some(*b)));
+                for (b, r) in views::quick::column(st, ctx, from, open) {
+                    let what = What::Bead(b, open == Some(b));
+                    if let Some((_, s)) = self.beads.iter_mut().find(|s| s.0 == b) {
+                        s.update(&cx, &what, r, dirty, motion.follow().filter(|_| !turns).or(motion.panel()))?;
+                        continue;
+                    }
+                    // Its top stays where it is while it grows.
+                    let s = Surface::new(&cx, &self.style, size, &what, r, (side, 0.0))?;
+                    self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    s.glass.pop_in((start.0 * self.scale, start.1 * self.scale), motion.popover())?;
+                    self.beads.push((b, s));
+                }
+            }
+            None => {
+                for (_, s) in self.beads.drain(..) {
+                    s.glass.pop_out(motion.popover().mul_f32(0.8))?;
+                    self.leaving.push((s, None));
+                }
+            }
+        }
+
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| in_the_middle(&p.what) == sheet);
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
@@ -447,6 +496,7 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Switcher => views::switcher::place(st, cx.ctx, s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(Menu::Desk(d)) if *d != crate::state::Desk::Main => layout::beside(cx.ctx, p.from, s),
                 What::Menu(_) => layout::at(cx.ctx, p.from.x, p.from.y, s),
@@ -463,7 +513,7 @@ impl Overlay {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_) | What::Tip(_)) && s.what != p.what;
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
+                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what && p.what != What::Switcher).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -550,7 +600,7 @@ impl Overlay {
         };
         let Some(row) = all.iter().find(|p| p.0 == held).map(|p| p.1) else { return Ok(()) };
         let (ctx, k, size) = (self.ctx, self.scale, (self.m.w, self.m.h));
-        let mode = layout::mode(st, ctx.monitor);
+        let mode = layout::mode(st, ctx, held);
         let free = layout::free(all, ctx, mode);
         let ghost = layout::nearest_even(all, held, ctx, mode);
         let h = views::bar::RULER;
@@ -568,7 +618,7 @@ impl Overlay {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        let r = views::music::place(st.cfg.widgets.at, self.ctx);
+        let r = views::music::place(st.cfg.widgets.player, st.cfg.widgets.at, self.ctx);
         // Glass that nobody sees costs nothing: a window over the whole screen is over this as well.
         let covered = self.kept_off || st.wide.contains(&self.m.id);
         if self.desk.is_none() {
@@ -688,6 +738,10 @@ impl Overlay {
     pub fn below(&self, h: isize) -> bool {
         self.desk.iter().chain(&self.nook).any(|d| d.input == h)
     }
+    #[cfg(test)]
+    pub fn under(&self) -> Option<isize> {
+        self.desk.iter().chain(&self.nook).map(|d| d.input).next()
+    }
     /// It goes along with the pointer; `None` when it is let go. Says where it is then.
     pub fn slip(&mut self, st: &State, motion: Motion, to: Option<(f32, f32)>) -> Option<[f32; 2]> {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -724,12 +778,12 @@ impl Overlay {
         }
     }
     /// Tell the liquid glass where glass is.
-    fn pour(&self, st: &State) {
+    pub fn pour(&self, st: &State) {
         let Some(l) = &self.liquid else { return };
         let bar = self.bar.iter().filter(|b| self.side.shows(b.0)).map(|(i, s)| Pane { rainbow: *i == Island::Apps && st.look.animations, turns: *i == Island::Apps && st.look.animations && self.near.get(), ..s.glass.pane() });
         let above = [&self.pop, &self.sheet, &self.menu, &self.sub, &self.tip, &self.cargo].into_iter().flatten();
         let desk = self.desk.iter().chain(&self.nook).chain(&self.own).chain(&self.parting).filter(|d| !d.covered).map(|d| d.surface.glass.pane());
-        l.panes(bar.chain(above.chain(self.leaving.iter().map(|x| &x.0)).map(|s| s.glass.pane())).chain(desk).collect(), st.pal.dark);
+        l.panes(bar.chain(above.chain(self.beads.iter().map(|b| &b.1)).chain(self.leaving.iter().map(|x| &x.0)).map(|s| s.glass.pane())).chain(desk).collect(), (st.pal.dark, st.pal.accent, st.cfg.look.liquid == LiquidStyle::Early));
     }
 
     /// The picture of a carried window, if any of it is on this screen.
@@ -764,14 +818,16 @@ impl Overlay {
                 let s = self.cargo.take().unwrap();
                 s.glass.pop_out(motion.popover())?;
                 self.leaving.push((s, None));
-                self.thumbs.clear();
+                if self.sheet.is_none() {
+                    self.thumbs.clear();
+                }
             }
             (None, None) => {}
         }
         if self.cargo.is_some() {
             self.thumbs_at = None;
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, 9.0 * self.scale, None);
         }
 
         let k = self.scale;
@@ -815,6 +871,10 @@ impl Overlay {
         if list.is_empty() {
             self.thumbs.clear();
             self.thumbs_at = None;
+        } else if self.sheet.is_some() && self.thumbs.any() {
+            // They are there already, and go to their new places.
+            self.thumbs_at = None;
+            self.thumbs.show(&list, 9.0 * self.scale, motion.panel());
         } else {
             self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
         }
@@ -838,9 +898,9 @@ impl Overlay {
             let r = px(self.to_the_edge(r), k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu, &self.sub].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain(self.beads.iter().map(|b| &b.1)).chain([&self.pop, &self.sheet, &self.menu, &self.sub].into_iter().flatten()) {
             let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect) * k) as i32));
         }
         if v != self.region {
             win::region(self.input, &v);
@@ -865,6 +925,11 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
+        for (b, s) in &mut self.beads {
+            if std::mem::take(&mut s.swapped) {
+                out.push(Slot::Bead(*b));
+            }
+        }
         for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu), (Slot::Sub, &mut self.sub)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
@@ -880,6 +945,10 @@ impl Overlay {
         }
         out
     }
+    /// The pieces of the quick settings on this screen, in their order.
+    pub fn beads(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.beads.iter().map(|b| Slot::Bead(b.0))
+    }
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),
@@ -887,6 +956,7 @@ impl Overlay {
             Slot::Own => self.own.as_ref().map(|d| &d.surface),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
+            Slot::Bead(b) => self.beads.iter().find(|x| x.0 == b).map(|x| &x.1),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
             Slot::Desk => self.desk.as_ref().map(|d| &d.surface),
             Slot::Nook => self.nook.as_ref().map(|d| &d.surface),
@@ -901,6 +971,7 @@ impl Overlay {
             Slot::Own => self.own.as_mut().map(|d| &mut d.surface),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
+            Slot::Bead(b) => self.beads.iter_mut().find(|x| x.0 == b).map(|x| &mut x.1),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
             Slot::Desk => self.desk.as_mut().map(|d| &mut d.surface),
             Slot::Nook => self.nook.as_mut().map(|d| &mut d.surface),
@@ -910,11 +981,12 @@ impl Overlay {
     /// What is at a point, from the top layer down.
     pub fn hit(&self, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Sub, Slot::Menu, Slot::Sheet, Slot::Pop];
+        slots.extend(self.beads());
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
         slots.extend([Slot::Own, Slot::Nook, Slot::Desk]);
-        slots.into_iter().find_map(|s| {
+        slots.into_iter().filter(|s| !self.low.get() || matches!(s, Slot::Nook | Slot::Desk)).find_map(|s| {
             let f = self.surface(s)?;
             let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
             let near = || (s == Slot::Nook && views::nook::reach(f.rect).contains(x, y)).then(|| (x - f.rect.x, f.rect.h / 2.0));
@@ -926,18 +998,21 @@ impl Overlay {
         let f = self.surface(s)?;
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
     }
-    /// Where the islands would stand if this one were let go now, and what to call this kind of bar.
-    pub fn settled(&self, st: &State, held: &layout::Held) -> (String, Vec<smooth_core::config::Place>) {
-        let (mode, mut ctx) = (layout::mode(st, self.m.id), self.ctx);
-        let mut all = layout::islands(st, &self.gfx.shared, &mut ctx, Some(&layout::Held { down: true, ..held.clone() }));
+    /// Where the islands would stand if this one were let go now, for both rows: what one leaves behind keeps its gaps.
+    pub fn settled(&self, st: &State, held: &layout::Held) -> Vec<(String, Vec<smooth_core::config::Place>)> {
+        let mut ctx = self.ctx;
+        let mode = layout::mode(st, ctx, held.island);
+        let mut all = layout::islands(st, &self.gfx.shared, &mut ctx, Some(&layout::Held { down: true, y: None, ..held.clone() }));
         if !layout::balanced(st, mode) {
             layout::couple(&mut all, held.island, ctx, mode);
         }
-        (mode.name().into(), layout::places(&all, ctx, mode))
+        let other = if mode == layout::Mode::Top { layout::Mode::Foot } else { layout::Mode::Top };
+        let two = layout::both(st, self.m.id).then_some(other);
+        [mode].into_iter().chain(two).map(|m| (m.name().into(), layout::places(&all, ctx, m))).collect()
     }
     /// Where all stand now, if the bar has chosen that itself.
-    pub fn frozen(&self, st: &State, held: &layout::Held) -> Option<(String, Vec<smooth_core::config::Place>)> {
-        layout::balanced(st, layout::mode(st, self.m.id)).then(|| self.settled(st, held))
+    pub fn frozen(&self, st: &State, held: &layout::Held) -> Option<Vec<(String, Vec<smooth_core::config::Place>)>> {
+        layout::balanced(st, layout::mode(st, self.ctx, held.island)).then(|| self.settled(st, held))
     }
     /// Where the music would be if it were not wider for a line of its song.
     pub fn music_at_rest(&self, st: &State) -> Option<Rect> {
@@ -971,13 +1046,16 @@ impl Overlay {
         for (_, s) in &self.bar {
             s.page.levels(v, time);
         }
+        if let Some(d) = self.desk.as_ref().filter(|d| !d.covered) {
+            d.surface.page.levels(v, time);
+        }
     }
     /// Whether that is where the music has its bars, or its keys.
     pub fn on_keys(&self, x: f32) -> bool {
         self.island(Island::Pill).is_some_and(|r| x > r.right() - views::bar::KEYS)
     }
     pub fn has_wave(&self) -> bool {
-        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
+        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave()) || self.desk.as_ref().is_some_and(|d| !d.covered && d.surface.page.has_wave())
     }
 
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
@@ -1130,7 +1208,7 @@ impl Overlay {
     /// Something has landed in an island: it gives way for a moment.
     pub fn land(&self, i: Island, motion: Motion) {
         if let Some(s) = self.surface(Slot::Bar(i)).filter(|_| !motion.reduced && self.side.shows(i)) {
-            let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
+            let _ = s.glass.press(true, SWELL * self.scale, None).and_then(|_| s.glass.press(false, 0.0, motion.bounce()));
         }
     }
     /// For games: not even the thread at the edge stays.
@@ -1149,7 +1227,7 @@ impl Overlay {
             }
         };
         let desk = [&mut self.desk, &mut self.nook, &mut self.own].into_iter().flatten().map(|d| &mut d.surface);
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.sub, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(desk) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.beads.iter_mut().map(|b| &mut b.1)).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.sub, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(desk) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {
@@ -1174,7 +1252,7 @@ impl Overlay {
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
             let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.thumbs.show(&list, 9.0 * self.scale, None);
         }
         soon(self.thumbs_at);
         let panels = &self.panels;
@@ -1224,7 +1302,7 @@ impl Desk {
     /// Take clicks where the glass is.
     fn cut(&mut self, k: f32) {
         let s = &self.surface;
-        let (r, round) = if matches!(s.what, What::Nook(_)) { (views::nook::reach(s.rect), 0.0) } else { (s.rect, views::radius(&s.what, s.rect.h) * k) };
+        let (r, round) = if matches!(s.what, What::Nook(_)) { (views::nook::reach(s.rect), 0.0) } else { (s.rect, views::radius(&s.what, s.rect) * k) };
         let r = px(r, k);
         if std::mem::replace(&mut self.region, r) != r {
             win::region(self.input, &[(r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, round as i32)]);
