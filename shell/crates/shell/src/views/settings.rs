@@ -877,7 +877,7 @@ fn music_rows(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("On the desktop"));
-    l.parent(tr("Music on the desktop"), tr("Drag it to where you want it"), cfg.widgets.music, |c| c.widgets.music ^= true, |l| {
+    l.parent(tr("Music on the desktop"), tr("Drag it to where you want it, on any screen"), cfg.widgets.music, |c| c.widgets.music ^= true, |l| {
         l.pick(tr("Player"), tr("In the liquid one the title fills with colour as the song goes on, and so do the lyrics"), picks!(cfg.widgets.player, widgets.player; tr("Liquid") => Player::Liquid, tr("Classic") => Player::Classic));
         l.toggle(tr("Live lyrics"), tr("Asks lrclib.net for the words of the song"), cfg.widgets.lyrics, |c| c.widgets.lyrics ^= true);
     });

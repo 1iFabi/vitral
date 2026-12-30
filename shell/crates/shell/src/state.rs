@@ -781,6 +781,8 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// What Windows calls the screens that are there.
+    pub displays: Vec<(String, isize)>,
     pub claude_ready: bool,
     pub autostart: bool,
     /// The program that opens folders is Arke, which can search too.
@@ -929,6 +931,7 @@ impl State {
             peek_at: None,
             monitor: 0,
             main: 0,
+            displays: vec![],
             claude_ready: false,
             autostart: false,
             arke: None,

@@ -37,15 +37,20 @@ pub fn place(p: Player, at: Option<[f32; 2]>, ctx: Ctx) -> Rect {
     let (x, y) = at.map_or((free_x - 84.0 * k, 501.0 * k), |[x, y]| (free_x * x, free_y * y));
     rect(x.clamp(0.0, free_x).round(), y.clamp(0.0, free_y).round(), w, h)
 }
+/// The screen it is on.
+pub fn screen(st: &State) -> isize {
+    st.displays.iter().find(|n| n.0 == st.cfg.widgets.screen).map_or(st.main, |n| n.1)
+}
 /// The other way round, to remember it.
 pub fn share(r: Rect, ctx: Ctx) -> [f32; 2] {
-    [r.x / (ctx.w - r.w).max(1.0), r.y / (ctx.h - r.h).max(1.0)]
+    [r.x / (ctx.w - r.w).max(1.0), r.y / (ctx.h - r.h).max(1.0)].map(|v| v.clamp(0.0, 1.0))
 }
-/// On its way to `x`,`y`: always on whole pixels, or it would be a pixel larger here and there and be painted again.
-pub fn carried(r: Rect, (x, y): (f32, f32), ctx: Ctx, k: f32) -> Rect {
-    let r = crate::surface::px(r, k);
-    let at = |v: f32, size: f32, all: f32| (v * k).round().min((all * k).floor() - size).max(0.0) / k;
-    rect(at(x, r.w, ctx.w), at(y, r.h, ctx.h), r.w / k, r.h / k)
+/// Carried by the pointer at `x`,`y`, which has hold of it at `grip`, a share of its size: that differs from screen to
+/// screen. Always on whole pixels, or it would be a pixel larger here and there and be painted again.
+pub fn carried(p: Player, (x, y): (f32, f32), grip: (f32, f32), ctx: Ctx, k: f32) -> Rect {
+    let s = size(p, ctx);
+    let (w, h) = ((s.0 * k).round(), (s.1 * k).round());
+    rect((x * k - grip.0 * w).round() / k, (y * k - grip.1 * h).round() / k, w / k, h / k)
 }
 
 /// How early a line comes, so that it can be read when it is sung.
@@ -403,15 +408,15 @@ mod tests {
             let moved = rect(100.0, 200.0, r.w, r.h);
             assert_eq!(place(p, Some(share(moved, ctx)), ctx), moved);
         }
-        // Carried around it keeps its size to the pixel, and stays on the screen.
+        // Carried around, over the edges too, it keeps its size to the pixel, and it is put down on the screen.
         for k in [1.0, 1.25, 1.5, 1.14 * 1.25] {
             let ctx = Ctx { w: 1920.0 / k, h: 1080.0 / k, ..ctx };
-            let mut r = place(Player::Liquid, None, ctx);
-            let size = crate::surface::px(r, k);
+            let s = size(Player::Liquid, ctx);
             for i in 0..500 {
-                r = carried(r, (i as f32 * 3.7 - 40.0, i as f32 * 2.3 - 40.0), ctx, k);
+                let r = carried(Player::Liquid, (i as f32 * 3.7 - 40.0, i as f32 * 2.3 - 40.0), (0.4, 0.3), ctx, k);
                 let p = crate::surface::px(r, k);
-                assert_eq!((p.w, p.h), (size.w, size.h));
+                assert_eq!((p.w, p.h), ((s.0 * k).round(), (s.1 * k).round()));
+                let p = crate::surface::px(place(Player::Liquid, Some(share(r, ctx)), ctx), k);
                 assert!(p.x >= 0.0 && p.y >= 0.0 && p.right() <= 1920.0 && p.bottom() <= 1080.0);
             }
         }

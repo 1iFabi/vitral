@@ -260,7 +260,11 @@ impl App {
                     if let Grab::Desk { moved, .. } = &mut self.grab {
                         *moved = true;
                     }
-                    self.screens[n].slip(&self.st, self.motion, Some((x - dx, y - dy)));
+                    let s = crate::views::music::size(self.st.cfg.widgets.player, self.screens[n].ctx);
+                    self.shown.song = Some(crate::overlay::Tow { at: self.last, grip: (dx / s.0, dy / s.1) });
+                    for s in &mut self.screens {
+                        s.slip(&self.st, self.motion, &self.shown);
+                    }
                 }
             }
             Grab::Regroup => self.carry(),
@@ -715,7 +719,7 @@ impl App {
             Grab::Sheet { moved: true, .. } => self.drop_sheet(),
             Grab::Sheet { grip, .. } => self.tap_head(grip.1),
             Grab::Side { edge: (_, -1), x: px, y: py, .. } if (x - px).hypot(y - py) < ISLAND_DRAG => self.tap_head(0.0),
-            Grab::Desk { moved: true, .. } => self.put_down(n),
+            Grab::Desk { moved: true, .. } => self.put_down(),
             Grab::Desk { .. } => {
                 // Twice on the cover brings the player.
                 let now = Instant::now();
@@ -764,14 +768,25 @@ impl App {
             }
             Grab::Sheet { .. } => self.drop_sheet(),
             Grab::Side { .. } => {}
-            Grab::Desk { moved: true, .. } => (0..self.screens.len()).for_each(|n| self.put_down(n)),
+            Grab::Desk { moved: true, .. } => self.put_down(),
             Grab::Text(..) | Grab::Desk { .. } | Grab::Bare { .. } => {}
         }
     }
-    fn put_down(&mut self, n: usize) {
-        if let Some(at) = self.screens[n].slip(&self.st, self.motion, None) {
-            self.set(|c| c.widgets.at = Some(at));
+    /// The player stays on the screen the pointer is on.
+    fn put_down(&mut self) {
+        let Some(t) = self.shown.song.take() else { return };
+        let on = |m: &smooth_platform::util::Monitor| (m.x..m.x + m.w).contains(&t.at.0) && (m.y..m.y + m.h).contains(&t.at.1);
+        if let Some(s) = self.screens.iter().find(|s| on(&s.m)) {
+            let r = crate::views::music::carried(self.st.cfg.widgets.player, s.point(t.at.0 - s.m.x, t.at.1 - s.m.y), t.grip, s.ctx, s.scale);
+            let at = crate::views::music::share(r, s.ctx);
+            let name = if s.m.id == self.st.main { String::new() } else { s.m.name.clone() };
+            self.set(|c| (c.widgets.at, c.widgets.screen) = (Some(at), name));
         }
+        for s in &mut self.screens {
+            s.slip(&self.st, self.motion, &self.shown);
+        }
+        self.on_the_desktop();
+        self.dirty |= topic::VIEW;
     }
 
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32, y: f32) {

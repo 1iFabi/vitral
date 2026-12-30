@@ -111,6 +111,8 @@ pub struct Shown {
     pub tow: Option<Tow>,
     /// They fill the screen.
     pub full: bool,
+    /// The player of the desktop, on its way to another place or screen. Its grip is a share of its size.
+    pub song: Option<Tow>,
 }
 /// Where the pointer is on the desktop, and where on the window it took hold.
 #[derive(Clone, Copy, Debug)]
@@ -146,8 +148,8 @@ struct Desk {
     _target: DesktopWindowTarget,
     surface: Surface,
     region: Rect,
-    /// Where it is being dragged.
-    held: Option<Rect>,
+    /// It is being dragged, over everything else.
+    carried: bool,
     /// In front of the desktop that "show desktop" has brought forward.
     lifted: bool,
     /// Nobody can see it, and this is what it has missed.
@@ -581,7 +583,7 @@ impl Overlay {
         if self.cargo.is_none() {
             self.pictures(motion);
         }
-        self.furnish(st, motion, dirty)?;
+        self.furnish(st, motion, shown, dirty)?;
         self.slit(st, motion, dirty)?;
         self.settle(st, motion, shown, dirty)?;
         self.measure(st, &places, shown.held.as_ref().filter(|h| h.monitor == self.m.id).map(|h| h.island))?;
@@ -629,16 +631,22 @@ impl Overlay {
         Ok(())
     }
 
-    /// What lies on the desktop of the main screen.
-    fn furnish(&mut self, st: &State, motion: Motion, dirty: u32) -> Result<()> {
-        if !st.cfg.widgets.music || self.m.id != st.main {
+    /// What lies on the desktop of one of the screens.
+    fn furnish(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        let w = &st.cfg.widgets;
+        let r = match shown.song {
+            Some(t) => views::music::carried(w.player, self.point(t.at.0 - self.m.x, t.at.1 - self.m.y), t.grip, self.ctx, self.scale),
+            None => views::music::place(w.player, w.at, self.ctx),
+        };
+        // While it is carried the first window stays, wherever it is: it has the pointer.
+        let here = if shown.song.is_some() { self.desk.is_some() || self.reached(r) } else { self.m.id == views::music::screen(st) };
+        if !w.music || !here {
             self.desk = None;
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        let r = views::music::place(st.cfg.widgets.player, st.cfg.widgets.at, self.ctx);
         // Glass that nobody sees costs nothing: a window over the whole screen is over this as well.
-        let covered = self.kept_off || st.wide.contains(&self.m.id);
+        let covered = self.kept_off || st.wide.contains(&self.m.id) && shown.song.is_none();
         if self.desk.is_none() {
             let m = &self.m;
             let d = Desk::new(&cx, &self.style, (m.w as f32, m.h as f32), win::pair(m.x, m.y, m.w, m.h, false)?, &What::Music, r)?;
@@ -653,10 +661,19 @@ impl Overlay {
         let d = self.desk.as_mut().unwrap();
         d.owed |= dirty;
         d.covered = covered;
-        if !covered {
-            d.surface.update(&cx, &What::Music, d.held.unwrap_or(r), std::mem::take(&mut d.owed), None)?;
+        let was = std::mem::replace(&mut d.carried, shown.song.is_some());
+        if !covered || was {
+            // Let go over an edge, it comes back onto the screen.
+            let spring = if was && !d.carried { motion.panel() } else { None };
+            d.surface.update(&cx, &What::Music, r, std::mem::take(&mut d.owed), spring)?;
         }
         d.cut(self.scale);
+        if was != d.carried {
+            d.lifted = false;
+            let to = if d.carried { win::raise } else { win::sink };
+            [d.show, d.input].into_iter().for_each(to);
+            self.raise();
+        }
         Ok(())
     }
     /// The slit that leads to the wallpapers, on every screen that has a bar.
@@ -801,23 +818,19 @@ impl Overlay {
     pub fn under(&self) -> Option<isize> {
         self.desk.iter().chain(&self.nook).map(|d| d.input).next()
     }
-    /// It goes along with the pointer; `None` when it is let go. Says where it is then.
-    pub fn slip(&mut self, st: &State, motion: Motion, to: Option<(f32, f32)>) -> Option<[f32; 2]> {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        let d = self.desk.as_mut()?;
-        let Some((x, y)) = to else { return Some(views::music::share(d.held.take()?, self.ctx)) };
-        let r = views::music::carried(d.surface.rect, (x, y), self.ctx, self.scale);
-        d.held = Some(r);
-        let _ = d.surface.update(&cx, &What::Music, r, 0, None);
-        d.cut(self.scale);
+    /// The player goes along with the pointer, over the edge of the screen too.
+    pub fn slip(&mut self, st: &State, motion: Motion, shown: &Shown) {
+        let _ = self.furnish(st, motion, shown, 0);
         self.pour(st);
-        None
     }
     /// "Show desktop" puts the desktop in front of what lies on it; there it comes along, until
     /// something else is in front again.
     pub fn stay_on_the_desktop(&mut self, desktop_in_front: bool) {
         let mut lifted = false;
         for d in self.desk.iter_mut().chain(&mut self.nook) {
+            if d.carried {
+                continue;
+            }
             let lift = if d.lifted { desktop_in_front } else { smooth_platform::wins::under_desktop(d.show) };
             if lift == d.lifted {
                 continue;
@@ -1382,7 +1395,7 @@ impl Desk {
         })?;
         // The glass looks at what is behind it, not at itself.
         smooth_compose::liquid::leave_out(show);
-        Ok(Desk { show, input, _target: target, surface, region: Rect::default(), held: None, lifted: false, covered: false, owed: 0 })
+        Ok(Desk { show, input, _target: target, surface, region: Rect::default(), carried: false, lifted: false, covered: false, owed: 0 })
     }
     /// Take clicks where the glass is.
     fn cut(&mut self, k: f32) {

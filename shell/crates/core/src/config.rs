@@ -400,6 +400,8 @@ pub struct Widgets {
     /// Where the music is: how far from the left and from the top, 0–1 of the room there is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<[f32; 2]>,
+    /// The screen it is on, as Windows calls it; the main one without a name, and while that one is not there.
+    pub screen: String,
     /// The slit above the dock that leads to the wallpapers.
     pub walls: bool,
     pub player: Player,
@@ -550,7 +552,7 @@ impl Default for Alerts {
 }
 impl Default for Widgets {
     fn default() -> Self {
-        Self { music: true, lyrics: true, words: false, island: false, heard: true, at: None, walls: false, player: Player::Liquid }
+        Self { music: true, lyrics: true, words: false, island: false, heard: true, at: None, screen: String::new(), walls: false, player: Player::Liquid }
     }
 }
 /// What Vitral's lock screen offers, for whoever has it installed.
@@ -760,6 +762,7 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.all_screens = false;
         c.widgets.at = Some([0.25, 0.5]);
+        c.widgets.screen = r"\\.\DISPLAY2".into();
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

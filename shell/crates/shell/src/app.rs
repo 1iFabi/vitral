@@ -1074,7 +1074,7 @@ impl App {
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
 
-    fn on_the_desktop(&mut self) {
+    pub fn on_the_desktop(&mut self) {
         let front = wins::foreground();
         let ours = |s: &Overlay| s.input == front || s.below(front);
         let desktop = front == 0 || wins::is_desktop(front) || self.screens.iter().any(ours);
@@ -1457,6 +1457,7 @@ impl App {
         self.screens.clear();
         let all = self.monitors();
         self.st.main = all.first().map_or(0, |m| m.id);
+        self.st.displays = all.iter().map(|m| (m.name.clone(), m.id)).collect();
         for m in all {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
         }
