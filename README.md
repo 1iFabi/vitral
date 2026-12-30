@@ -240,6 +240,14 @@ To remove it, disable **Vitral Lock** in Windhawk, delete the `vitral-*` files f
 
 </details>
 
+## Contributors
+
+Thank you to everyone who has helped make Vitral better:
+
+[**Redmask1974**](https://github.com/Redmask1974) · [**Xikooooo**](https://github.com/Xikooooo)
+
+Want to see your name here? Fixes, translations and ideas are welcome: open a [pull request](https://github.com/1iFabi/vitral/pulls), or an [issue](https://github.com/1iFabi/vitral/issues) if you want to talk about it first.
+
 ## Credits
 
 Built on [**Smooth**](https://github.com/fursonek/smooth) (GPL 3.0), with the design after [**Lucid**](https://github.com/Sn3akyy1/lucid) by Sn3akyy1 (MIT) and the glass from [**puw_notch**](https://github.com/erikpuw/puw_notch) (MIT) and [**liquid-glass-react**](https://github.com/rdev/liquid-glass-react) by Max Rovensky (MIT). The Task Manager is adapted from [WinRust](https://github.com/HuhDept/WinRust) (MIT) and the fan of wallpapers from [Mandara](https://github.com/theHamdiz/mandara) by Ahmad Hamdi (GPL 3.0); wallpapers come from [Wallhaven](https://wallhaven.cc). Search layout after [rofi](https://github.com/davatorium/rofi) (MIT). Google Sans Flex (OFL 1.1) and Material Symbols (Apache 2.0). Full texts in [THIRD-PARTY.md](THIRD-PARTY.md).
