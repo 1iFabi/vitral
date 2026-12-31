@@ -6,7 +6,7 @@
 
 ### Your wallpapers, in a fan across the whole screen.
 
-Press <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>, turn the mouse wheel and press <kbd>Enter</kbd>.<br>
+Press <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>W</kbd>, turn the mouse wheel and press <kbd>Enter</kbd>.<br>
 The one you choose fills the screen, and the rest of the desktop takes its colours.
 
 <p>
@@ -60,11 +60,15 @@ Side by side, the real window in its place, in groups you can rename and rearran
 <td width="50%" valign="top"><img src="docs/keys.webp" width="100%" alt="The Windows key, Shift and S light up above the dock as they are pressed"><br><b>Your keys light up <sup>new</sup></b><br>What you press together with <kbd>Win</kbd> appears above the dock, on the desktop or everywhere. Good for recording or teaching. Off until you turn it on under <i>Settings > Tools</i>.</td>
 </tr>
 <tr>
+<td width="50%" valign="top"><img src="docs/share.webp" width="100%" alt="The menu of the Discord island with two screens and six open programs as small pictures, one of them being shared, and a button to stop"><br><b>Share your screen from the island <sup>new</sup></b><br>In a Discord call, press the button with the screen and pick a screen or a program. Change it or stop in the same place, without going to Discord.</td>
+<td width="50%" valign="top"><img src="docs/shortcuts.webp" width="100%" alt="The page of the shortcuts: one was changed, and another waits for its new keys"><br><b>Shortcuts of your own <sup>new</sup></b><br>Another program uses the same keys? Click them under <i>Settings > Shortcuts</i> and press others. It tells you when some are taken.</td>
+</tr>
+<tr>
 <td width="50%" valign="top"><img src="docs/player.webp" width="100%" alt="The words of the song fill with light as they are sung, the volume opens and the song changes"><br><b>A new player on the desktop</b><br>The title fills as the song goes on, and each line of the lyrics fills as it is sung. The classic player is still there.</td>
 <td width="50%" valign="top"><img src="docs/walls.webp" width="100%" alt="The fan with the wallpapers of Wallpaper Engine, turned from one to the next until one is chosen"><br><b>Your Wallpaper Engine too</b><br><kbd>Tab</kbd> in the fan goes to the ones you have downloaded, the moving ones as well. Turn, press <kbd>Enter</kbd>, and it is on your desktop.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The music island and the clock are carried from the top of the screen to the bottom, beside the dock"><br><b>Islands above or below</b><br>Drag each one to the top or the bottom of the screen. Guides show the free space and the symmetric spot.</td>
+<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The music island and the clock are carried from the top of the screen to the bottom, beside the dock"><br><b>Islands above or below</b><br>Drag each one to the top or the bottom of the screen. Guides show the free space and the symmetric spot. If you keep them fixed, hold one down for half a second: its edge lights up, and you can move it.</td>
 <td width="50%" valign="top"><img src="docs/quick.webp" width="100%" alt="Quick settings open as separate pieces of glass; sound, light and connection unfold"><br><b>Quick settings in pieces</b><br>Sound, light, connection, power and quiet, each in its own piece of glass that unfolds. Every app has its own volume.</td>
 </tr>
 <tr>
@@ -104,7 +108,7 @@ A bar is open all day, so what it costs matters as much as how it looks. The who
 
 | | |
 |---|---|
-| **One file** | About 11.5 MB, installer included. No runtime to download, nothing else to install. |
+| **One file** | About 12 MB, installer included. No runtime to download, nothing else to install. |
 | **Light** | [25 MB in use at rest](#memory), against 140 MB for Windows' own taskbar, Start and search. |
 | **Fast** | A search through 167,000 files answers in 5 to 20 ms. |
 | **Nothing in between** | Rust talks straight to Windows and the graphics card. Many desktop tools carry a whole browser to draw a bar. |
@@ -187,7 +191,7 @@ cargo build --release
 | <kbd>Win</kbd> + <kbd>A</kbd> | Quick settings | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd>…<kbd>9</kbd> | New window of that app |
 | <kbd>Win</kbd> + <kbd>B</kbd> | Background apps | <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows, type to filter |
 | <kbd>Win</kbd> + <kbd>V</kbd> | What you copied (off until you allow it) | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Open a result as administrator |
-| <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> | Choose a wallpaper | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Esc</kbd> | Task Manager |
+| <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>W</kbd> | Choose a wallpaper | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Esc</kbd> | Task Manager |
 | <kbd>Space</kbd> | Look at the chosen file | | |
 
 The Windows ones can be handed back under *Settings > Tools*. Most of these can be changed to keys of your own under *Settings > Shortcuts*.
@@ -208,7 +212,7 @@ If you use [Arke](https://github.com/Koimsurai/Arke) for your folders, Vitral ke
 
 <img src="docs/connections.webp" width="100%" alt="The page Connections with the first steps for Discord, each with a sketch of what to press">
 
-- **Discord** shows your call in an island. You register a free app of your own on Discord's page, once, and say yes in Discord. Vitral then talks to the Discord that is open on your PC. The Client Secret is never needed: do not share it with anybody.
+- **Discord** shows your call in an island. You register a free app of your own on Discord's page, once, and say yes in Discord. Vitral then talks to the Discord that is open on your PC. The Client Secret is never needed: do not share it with anybody. To share your screen, Vitral presses the buttons of Discord for you, out of sight. If it cannot, it opens Discord so that you can do it there.
 - **Spotify** shows the songs that come next. It also asks for an app of your own, and needs Premium.
 
 ## AI limits
@@ -240,7 +244,7 @@ This compares what each one needs, not what you save: Windows keeps its own part
 
 ## Privacy
 
-**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. The fan of wallpapers asks [wallhaven.cc](https://wallhaven.cc) only when you open it. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue, Discord and the check for new versions connect only if you turn them on. With Discord, your permission is confirmed with discord.com and the pictures of who is in your call are downloaded; your voice and your messages never pass through Vitral.
+**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. The fan of wallpapers asks [wallhaven.cc](https://wallhaven.cc) only when you open it. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue, Discord and the check for new versions connect only if you turn them on. With Discord, your permission is confirmed with discord.com and the pictures of who is in your call are downloaded; your voice, your screen and your messages never pass through Vitral. During a call it also reads the log that Discord keeps on your PC, only to know what you are sharing.
 
 ## Contributors
 
