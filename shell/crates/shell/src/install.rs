@@ -118,11 +118,14 @@ pub fn stepped_aside() -> bool {
 pub fn is_there() -> bool {
     home().join("vitral-shell.exe").exists()
 }
+/// Whether this copy is the installed one, and not a downloaded file used from where it is.
+pub fn installed() -> bool {
+    exe() == home().join("vitral-shell.exe")
+}
 /// Whether opening this file means installing it. Not for the installed copy, nor for somebody who uses it from
 /// where it is: they have settings and nothing installed.
 pub fn is_setup() -> bool {
-    let to = home().join("vitral-shell.exe");
-    exe() != to && std::env::var_os("VITRAL_HOME").is_none() && (is_there() || !crate::app::file("config.toml").exists())
+    !installed() && std::env::var_os("VITRAL_HOME").is_none() && (is_there() || !crate::app::file("config.toml").exists())
 }
 /// Start the installed copy, if there is one.
 pub fn start_installed() {

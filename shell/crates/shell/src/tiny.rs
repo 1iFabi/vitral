@@ -4,7 +4,6 @@ use crate::win::{self, Call, Ev};
 use vitral_core::config::General;
 use vitral_platform::keys::{self, Key};
 use vitral_platform::util;
-use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::channel;
 use std::sync::Arc;
 use windows::core::Result;
@@ -16,8 +15,7 @@ pub fn run(g: &General) -> Result<()> {
     win::register()?;
     win::host()?;
     let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
-    keys::FAN.store(g.fan, Relaxed);
-    keys::TASKS.store(g.tasks, Relaxed);
+    keys::set(g, false, g.fan, g.tasks, false);
     let (tx, rx) = channel();
     let me = unsafe { GetCurrentThreadId() };
     keys::start(Arc::new(move |k: Key| {

@@ -8,7 +8,7 @@ use crate::views;
 use vitral_compose::{Bitmap, Painter};
 use vitral_core::agents::Phase;
 use vitral_core::color::Color;
-use vitral_core::config::{Agents, Config, Glass, Hide, Island, Part};
+use vitral_core::config::{Agents, Config, Cut, Glass, Hide, Island, Part};
 use vitral_core::i18n::{spanish, tr};
 use vitral_core::{rect, Rect};
 use std::rc::Rc;
@@ -80,19 +80,21 @@ pub fn draw(ui: &mut Ui, p: Page, r: Rect) {
             kept(vec![files, peek, menu], ui)
         }
         Page::Tools => {
+            let keys = |c| super::caps::combo(cfg.general.combo(c), "+");
+            let (copied, fan) = (keys(Cut::Clips), keys(Cut::Walls));
             // It has nothing to show unless what is copied is remembered.
             let turn = |c: &mut Config| {
                 let on = c.feeds.clipboard && c.general.clips_key;
                 (c.general.clips_key, c.feeds.clipboard) = (!on, c.feeds.clipboard || !on);
             };
-            let clips = Shown("clips", "win-clips", "Win+V", cfg.feeds.clipboard && cfg.general.clips_key, turn);
+            let clips = Shown("clips", "win-clips", &copied, cfg.feeds.clipboard && cfg.general.clips_key, turn);
             let (key, turn): (_, fn(&mut Config)) =
                 if cfg.general.only { (cfg.general.search_key, |c| c.general.search_key ^= true) } else { (cfg.general.win_key, |c| c.general.win_key ^= true) };
             let mut v = vec![Shown("start", "win-start", tr("Windows key"), key, turn), Shown("alttab", "win-alttab", "Alt+Tab", cfg.general.alt_tab, |c| c.general.alt_tab ^= true)];
             if !cfg.general.only {
                 v.push(Shown("volume", "win-volume", tr("Volume keys"), cfg.general.media_keys, |c| c.general.media_keys ^= true));
             }
-            v.push(Shown("fan", "", "Win+Shift+F", cfg.general.fan, |c| c.general.fan ^= true));
+            v.push(Shown("fan", "", &fan, cfg.general.fan, |c| c.general.fan ^= true));
             v.push(clips);
             kept(v, ui)
         }
@@ -347,7 +349,7 @@ fn state(ui: &mut Ui, r: Rect, name: &str, on: bool) {
 }
 
 /// What it is like with it and without it, its name, whether it is on, and what changes that.
-struct Shown(&'static str, &'static str, &'static str, bool, fn(&mut Config));
+struct Shown<'a>(&'static str, &'static str, &'a str, bool, fn(&mut Config));
 fn pictures(ui: &mut Ui, r: Rect, all: Vec<Shown>) {
     let gap = 10.0;
     // All of a picture is seen: the words are beside it, or under the only one.

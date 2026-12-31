@@ -1,6 +1,7 @@
 //! The keys of a shortcut on the desktop: one piece of glass for each, which takes the accent while it is held.
 use crate::ui::*;
 use vitral_compose::painter::Shared;
+use vitral_core::config::Combo;
 use vitral_core::i18n::tr;
 use vitral_core::{rect, Rect};
 use vitral_platform::chord;
@@ -21,7 +22,7 @@ pub fn label(k: u16) -> String {
         0x08 => "⌫".into(),
         0x09 => "Tab".into(),
         0x0D => "↵".into(),
-        0x10 => "Shift".into(),
+        0x10 => tr("Shift").into(),
         0x11 => "Ctrl".into(),
         0x12 => "Alt".into(),
         0x1B => "Esc".into(),
@@ -32,6 +33,13 @@ pub fn label(k: u16) -> String {
         0x28 => "↓".into(),
         _ => chord::name(k),
     }
+}
+/// A shortcut in words, with `and` between its keys.
+pub fn combo(k: Combo, and: &str) -> String {
+    let held = [(Combo::WIN, "Win"), (Combo::CTRL, "Ctrl"), (Combo::ALT, "Alt"), (Combo::SHIFT, tr("Shift"))];
+    let mut all: Vec<String> = held.into_iter().filter(|h| k.has(h.0)).map(|h| h.1.into()).collect();
+    all.push(label(k.key()));
+    all.join(and)
 }
 fn single(s: &str) -> bool {
     s.chars().count() == 1

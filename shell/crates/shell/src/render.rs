@@ -433,6 +433,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.only_tools(name.contains("tools"));
             What::Welcome(name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().ok()?)
         }
+        // One shortcut changed, another about to be.
+        "keys-asked" => {
+            use vitral_core::config::{Combo, Cut, Refused};
+            st.cfg.general.rekey(Cut::Walls, Combo(Combo::CTRL | Combo::ALT | 0x57));
+            st.field = Some(Field::Cut(Cut::Home));
+            st.refused = Some((Combo(Combo::WIN | 0x41), Refused::Cut(Cut::Quick)));
+            What::Settings(Page::Keys)
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("island", i)) => What::Island(island(i)?),

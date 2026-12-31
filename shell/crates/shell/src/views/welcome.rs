@@ -178,7 +178,7 @@ fn page(ui: &mut Ui, step: u8) {
         foot.cut_right(16.0);
     }
     if st.setup && step != 1 {
-        let note = if step == GUIDE { tr("You are trying it out. To install it, open the installer again.") } else if st.cfg.general.only { tr("Nothing is installed yet.") } else { tr("What you see around this window is a preview: it changes as you choose. Nothing is installed yet.") };
+        let note = if step == GUIDE { tr("You are trying it out and nothing is saved. To install it, open the installer again.") } else if step == LAST { tr("Nothing is installed yet. If you only try it, what you chose is lost when you quit.") } else if st.cfg.general.only { tr("Nothing is installed yet.") } else { tr("What you see around this window is a preview: it changes as you choose. Nothing is installed yet.") };
         // Two lines of about the same length.
         let r = foot.cut_left(foot.w.min(400.0));
         let high = ui.p.shared().measure(note, 13.0, 400, Some(r.w)).1;

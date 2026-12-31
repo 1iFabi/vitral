@@ -2,7 +2,7 @@
 use vitral_compose::Bitmap;
 use vitral_core::agents::{Agent, Phase};
 use vitral_core::color::{Color, Palette};
-use vitral_core::config::{Agents, AppsOn, Config, Island, Kind, Part, SwitchStyle};
+use vitral_core::config::{Agents, AppsOn, Combo, Config, Cut, Island, Kind, Part, Refused, SwitchStyle};
 use vitral_core::date::Date;
 use vitral_core::edit::TextBox;
 use vitral_core::feeds::{Town, Weather};
@@ -290,6 +290,8 @@ pub enum Field {
     Setting,
     /// The number of a colour.
     Accent,
+    /// Not for text: the next keys pressed are the new shortcut.
+    Cut(Cut),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -806,6 +808,8 @@ pub struct State {
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
+    /// The last keys pressed for a shortcut, and why they were not taken.
+    pub refused: Option<(Combo, Refused)>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
@@ -971,6 +975,7 @@ impl State {
             month: false,
             drafts: Default::default(),
             field: None,
+            refused: None,
             results: vec![],
             clips: vec![],
             sort: Sort::All,

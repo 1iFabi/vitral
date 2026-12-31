@@ -818,7 +818,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Setting => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Setting | Field::Cut(_) => {}
             Field::Accent => self.close_menu(),
             Field::Github if self.shown.menu.is_some() => self.close_menu(),
             Field::Todo | Field::Agenda => {

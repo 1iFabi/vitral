@@ -190,7 +190,7 @@ cargo build --release
 | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> | Choose a wallpaper | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Esc</kbd> | Task Manager |
 | <kbd>Space</kbd> | Look at the chosen file | | |
 
-The Windows ones can be handed back under *Settings > Shortcuts*.
+The Windows ones can be handed back under *Settings > Tools*. Most of these can be changed to keys of your own under *Settings > Shortcuts*.
 
 ## File search
 

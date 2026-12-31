@@ -41,6 +41,7 @@ pub mod g {
     pub const DOWN: char = '\u{E70D}';
     pub const UP: char = '\u{E70E}';
     pub const BACK: char = '\u{E72B}';
+    pub const UNDO: char = '\u{E7A7}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
     pub const GLOBE: char = '\u{E774}';

@@ -48,6 +48,8 @@ pub enum Tick {
     /// Is what lies on the desktop still to be seen there?
     Desk,
     Tip,
+    /// An island has been held down long enough to be moved.
+    Loose,
     /// The keys of a shortcut have been seen long enough.
     Chord,
     /// The pointer left a preview.
@@ -218,6 +220,8 @@ pub struct App {
     pub focus_name: String,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// The island under the button may be moved although they are kept where they are.
+    pub loose: bool,
     /// What the pointer rests on leads to this, from that line.
     pub further: Option<(What, Rect)>,
     /// The page the settings were left at.
@@ -373,6 +377,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            loose: false,
             further: None,
             page: Page::General,
             own_front: false,
@@ -748,6 +753,7 @@ impl App {
             Tick::Cover => taskbar::cover(),
             Tick::Desk => self.on_the_desktop(),
             Tick::Tip => self.show_tip(),
+            Tick::Loose => self.loosen(),
             Tick::Chord => {
                 let c = &mut self.st.chord;
                 if !c.held() {
@@ -1647,7 +1653,7 @@ impl App {
         }
         self.reserve();
     }
-    fn take_keys(&self) {
+    pub fn take_keys(&self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         let whole = on && g.win_key;
@@ -1655,8 +1661,6 @@ impl App {
         keys::WIN.store(search, Relaxed);
         keys::SEARCH.store(search, Relaxed);
         keys::BAR.store(whole, Relaxed);
-        keys::FAN.store(on && g.fan, Relaxed);
-        keys::TASKS.store((whole || on && g.only) && g.tasks, Relaxed);
         // In a game the Windows key and Alt+Tab stay ours. If Windows got the first Tab, its switcher would end the game
         // for us, and the second Tab would open ours under it.
         let rest = on && !self.game;
@@ -1664,11 +1668,11 @@ impl App {
         keys::VOLUME.store(rest && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
-        keys::CLIPS.store(rest && clips, Relaxed);
+        keys::set(g, whole, on && g.fan, (whole || on && g.only) && g.tasks, rest && clips);
         keys::PEEK.store(rest && g.peek, Relaxed);
         let show = g.show_keys != ShowKeys::Off;
         keys::SHOW.store(rest && show, Relaxed);
-        if on && (g.win_key || g.only || g.fan || g.alt_tab) || rest && (g.media_keys || clips || g.peek || show) {
+        if on && (g.win_key || g.only || g.fan || g.alt_tab) || rest && (g.media_keys || clips || g.peek || show) || keys::TELL.load(Relaxed) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2745,7 +2749,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), (g.peek, g.show_keys), g.clips_key && c.feeds.clipboard, (c.bar.reserve_space, c.bar.maximised), c.bar.hide)
+            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), (g.peek, g.show_keys), g.clips_key && c.feeds.clipboard, (c.bar.reserve_space, c.bar.maximised), (c.bar.hide, g.keys.clone()))
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -3031,6 +3035,81 @@ mod tests {
             a.input(Ev::Key(0x1B));
             run(&mut a, 300);
             assert_eq!(wins::foreground(), front);
+            a.leave();
+        }
+    }
+
+    /// Kept where they are, one of them still moves when it is held down first. Run it alone, with `VITRAL_HOME` at an
+    /// empty folder.
+    #[test]
+    #[ignore = "needs a desktop"]
+    fn an_island_held_down_comes_loose() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        std::env::var("VITRAL_HOME").expect("a folder of its own");
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let mut a = App::new(Run { trial: true, hands_off: true, ..Default::default() }).unwrap();
+            let run = |a: &mut App, ms: u64| {
+                let end = Instant::now() + Duration::from_millis(ms);
+                while Instant::now() < end {
+                    let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_NULL, Default::default(), Default::default());
+                    a.turn();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            a.st.model.set(true);
+            a.st.cfg.bar.locked = true;
+            run(&mut a, 1500);
+            let n = a.screens.iter().position(|s| s.m.id == a.st.main).unwrap();
+            let (h, k) = (a.screens[n].input, a.screens[n].scale);
+            // The one beside it makes room, and the music grows from its middle with each song.
+            let all = |a: &App| Island::ALL.iter().filter(|i| !matches!(i, Island::Clock | Island::Cpu)).filter_map(|i| Some((*i, a.screens[n].island(*i).map(|r| if *i == Island::Pill { r.cx() } else { r.x })?.round()))).collect::<Vec<_>>();
+            let clock = |a: &App| a.screens[n].island(Island::Clock).unwrap();
+            let px = |x: f32, y: f32| ((x * k) as i32, (y * k) as i32);
+            // Pressed for so long, moved by so much, and let go.
+            let carry = |a: &mut App, ms: u64, by: f32| {
+                let r = clock(a);
+                let (x, y) = px(r.x + 8.0, r.cy());
+                a.input(Ev::Press(h, Button::Left, x, y));
+                a.settle();
+                run(a, ms);
+                for i in 1..=10 {
+                    let (x, y) = px(r.x + 8.0 + by * i as f32 / 10.0, r.cy());
+                    a.input(Ev::Move(h, x, y));
+                    a.settle();
+                }
+                let (x, y) = px(r.x + 8.0 + by, r.cy());
+                a.input(Ev::Release(h, Button::Left, x, y));
+                a.settle();
+                run(a, 600);
+            };
+            let (home, others) = (clock(&a), all(&a));
+            let to = if home.x > 300.0 { -60.0 } else { 60.0 };
+            carry(&mut a, 60, to);
+            assert_eq!((clock(&a), a.shown.held.is_none()), (home, true), "a quick drag does nothing");
+            carry(&mut a, 700, to);
+            assert!((clock(&a).x - home.x - to).abs() < 12.0, "from {home:?} to {:?}", clock(&a));
+            assert_eq!(all(&a), others, "the others stay");
+            assert!(a.st.cfg.bar.locked);
+            let there = clock(&a);
+            carry(&mut a, 60, -to);
+            assert_eq!(clock(&a), there, "kept again, where it was let go");
+            // Escape in the middle.
+            let bar = a.st.cfg.bar.clone();
+            let (x, y) = px(there.x + 8.0, there.cy());
+            a.input(Ev::Press(h, Button::Left, x, y));
+            run(&mut a, 700);
+            assert!(a.loose);
+            a.input(Ev::Move(h, x + (40.0 * k) as i32, y));
+            assert!(a.shown.held.is_some());
+            let esc = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_ESCAPE, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
+            SendInput(&[esc(false), esc(true)], size_of::<INPUT>() as i32);
+            run(&mut a, 50);
+            a.input(Ev::Release(h, Button::Left, x + (40.0 * k) as i32, y));
+            run(&mut a, 600);
+            assert_eq!((clock(&a), &a.st.cfg.bar), (there, &bar), "as before");
             a.leave();
         }
     }

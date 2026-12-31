@@ -247,6 +247,8 @@ pub struct General {
     /// How wide and how tall the settings were made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<[f32; 2]>,
+    /// The shortcuts that were changed.
+    pub keys: BTreeMap<Cut, Combo>,
     /// Programs the user has put in another group of Alt+Tab, by app, and the groups that were given a name. See `groups`.
     pub alt_tab_groups: BTreeMap<String, String>,
     pub alt_tab_names: BTreeMap<String, String>,
@@ -474,7 +476,90 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Seat>,
 }
 
+/// The shortcuts that can be changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cut {
+    Walls,
+    Quick,
+    Tray,
+    Home,
+    Clips,
+    Tasks,
+}
+impl Cut {
+    pub const ALL: [Cut; 6] = [Cut::Quick, Cut::Tray, Cut::Home, Cut::Clips, Cut::Walls, Cut::Tasks];
+    pub fn usual(self) -> Combo {
+        Combo(match self {
+            Cut::Walls => Combo::WIN | Combo::SHIFT | 0x46,
+            Cut::Quick => Combo::WIN | 0x41,
+            Cut::Tray => Combo::WIN | 0x42,
+            Cut::Home => Combo::WIN | 0x4E,
+            Cut::Clips => Combo::WIN | 0x56,
+            Cut::Tasks => Combo::CTRL | Combo::SHIFT | Combo::ESC,
+        })
+    }
+}
+/// A key, by the number Windows has for it, and what is held with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Combo(pub u32);
+/// Why a shortcut cannot be had.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused {
+    /// It would get in the way of typing, or of what every program has, like Ctrl+C.
+    Weak,
+    Windows,
+    /// Win+1…9 and Win+S, which stay as they are.
+    Apps,
+    Search,
+    Cut(Cut),
+}
+impl Combo {
+    pub const WIN: u32 = 1 << 16;
+    pub const CTRL: u32 = 1 << 17;
+    pub const ALT: u32 = 1 << 18;
+    pub const SHIFT: u32 = 1 << 19;
+    pub const ESC: u32 = 0x1B;
+    pub fn key(self) -> u16 {
+        self.0 as u16
+    }
+    pub fn has(self, m: u32) -> bool {
+        self.0 & m != 0
+    }
+    pub fn refused(self) -> Option<Refused> {
+        let (win, alt) = (self.has(Self::WIN), self.has(Self::ALT));
+        let two = [Self::CTRL, Self::ALT, Self::SHIFT].iter().filter(|m| self.has(**m)).count() > 1;
+        let plain = win && !alt && !self.has(Self::CTRL);
+        // Not Shift and the like, the locks, Print Screen, or the keys for music.
+        let key = matches!(self.key(), 0x08..=0x0D | 0x13 | 0x1B..=0x2B | 0x2D..=0x5A | 0x60..=0x87 | 0xBA..=0xE2);
+        match self.key() {
+            _ if !key || !(win || two) => Some(Refused::Weak),
+            // Locks the computer whatever a program says, the switcher, and closing a window.
+            0x4C if plain => Some(Refused::Windows),
+            0x09 | 0x73 if alt => Some(Refused::Windows),
+            0x53 if plain && self.has(Self::SHIFT) => Some(Refused::Windows),
+            0x53 | 0x51 if plain && !self.has(Self::SHIFT) => Some(Refused::Search),
+            0x31..=0x39 if plain => Some(Refused::Apps),
+            _ => None,
+        }
+    }
+}
+
 impl General {
+    pub fn combo(&self, c: Cut) -> Combo {
+        self.keys.get(&c).copied().unwrap_or(c.usual())
+    }
+    /// Why this cannot be the shortcut for `c`. One that is switched off keeps its keys for when it is on again.
+    pub fn refused(&self, c: Cut, k: Combo) -> Option<Refused> {
+        k.refused().or_else(|| Cut::ALL.into_iter().find(|o| *o != c && self.combo(*o) == k).map(Refused::Cut))
+    }
+    pub fn rekey(&mut self, c: Cut, k: Combo) {
+        if k == c.usual() {
+            self.keys.remove(&c);
+        } else {
+            self.keys.insert(c, k);
+        }
+    }
     /// Nothing is asked for but what runs in processes of its own: listening for two shortcuts is enough.
     pub fn tiny(&self) -> bool {
         self.only && !(self.search_key || self.peek || self.clips_key || self.alt_tab || self.desktop_menu || self.show_keys != ShowKeys::Off)
@@ -505,6 +590,7 @@ impl Default for General {
             search_key: true,
             tasks: true,
             settings: None,
+            keys: BTreeMap::new(),
             alt_tab_groups: BTreeMap::new(),
             alt_tab_names: BTreeMap::new(),
         }
@@ -687,6 +773,11 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        self.general.keys.retain(|_, k| k.refused().is_none());
+        if Cut::ALL.iter().any(|c| self.general.refused(*c, self.general.combo(*c)).is_some()) {
+            // Written by hand: one shortcut for two things.
+            self.general.keys.clear();
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 28.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -732,6 +823,40 @@ mod tests {
         assert_eq!((look.frosted(), look.liquid), (false, LiquidStyle::Clear));
         look.set_glass(Glass::Liquid, true);
         assert!(look.frosted());
+    }
+    #[test]
+    fn shortcuts_can_be_changed() {
+        use Refused as R;
+        let mut c = Config::default();
+        assert!(Cut::ALL.iter().all(|k| c.general.refused(*k, k.usual()).is_none()));
+        let g = &mut c.general;
+        for (k, why) in [
+            (0x46, R::Weak),
+            (Combo::CTRL | 0x43, R::Weak),
+            (Combo::SHIFT | 0x46, R::Weak),
+            (Combo::ESC, R::Weak),
+            (Combo::WIN | 0xAF, R::Weak),
+            (Combo::WIN | 0x4C, R::Windows),
+            (Combo::WIN | Combo::SHIFT | 0x53, R::Windows),
+            (Combo::CTRL | Combo::ALT | 0x09, R::Windows),
+            (Combo::WIN | 0x53, R::Search),
+            (Combo::WIN | Combo::SHIFT | 0x33, R::Apps),
+            (Combo::WIN | 0x41, R::Cut(Cut::Quick)),
+        ] {
+            assert_eq!(g.refused(Cut::Walls, Combo(k)), Some(why), "{k:x}");
+        }
+        // Two change places, by way of a third.
+        let (a, f) = (Cut::Quick.usual(), Cut::Walls.usual());
+        g.rekey(Cut::Quick, Combo(Combo::CTRL | Combo::ALT | 0x51));
+        assert_eq!(g.refused(Cut::Walls, a), None);
+        g.rekey(Cut::Walls, a);
+        g.rekey(Cut::Quick, f);
+        let mut back = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(back.general.keys, c.general.keys);
+        assert_eq!((back.general.combo(Cut::Walls), back.general.combo(Cut::Quick)), (a, f));
+        back.general.rekey(Cut::Quick, a);
+        back.repair();
+        assert!(back.general.keys.is_empty(), "one for two");
     }
     #[test]
     fn only_the_tools_and_back() {
