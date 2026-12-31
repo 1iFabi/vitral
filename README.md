@@ -24,7 +24,6 @@ The one you choose fills the screen, and the rest of the desktop takes its colou
 **[Memory](#memory)** &nbsp;·&nbsp;
 **[Discord and Spotify](#discord-and-spotify)** &nbsp;·&nbsp;
 **[Privacy](#privacy)** &nbsp;·&nbsp;
-**[Lock screen](#lock-screen)** &nbsp;·&nbsp;
 **[Credits](#credits)**
 
 <img src="docs/fan.webp" width="100%" alt="The fan of wallpapers opens from the bottom, the top, the left and the right of the screen; a search for japan night brings new ones, and the bar takes the colour of each">
@@ -94,7 +93,6 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/tray.webp" width="100%" alt="An icon is dragged from the panel to the bar"><br><b>Background apps</b><br>They wait behind the arrow. Drag one out to keep it on the bar, right click to take it off.</td>
-<td width="50%" valign="top"><img src="docs/lock.webp" width="100%" alt="The padlock gives way to the clock, then the four cards open and the colour follows the song"><br><b>Lock screen <sup>optional</sup></b><br>The time and the line being sung. Four icons open music, weather, notifications and power. <a href="#lock-screen">Installed apart</a>.</td>
 </tr>
 </table>
 
@@ -242,34 +240,7 @@ This compares what each one needs, not what you save: Windows keeps its own part
 
 ## Privacy
 
-**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. The fan of wallpapers asks [wallhaven.cc](https://wallhaven.cc) only when you open it. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue, Discord and the check for new versions connect only if you turn them on. With Discord, your permission is confirmed with discord.com and the pictures of who is in your call are downloaded; your voice and your messages never pass through Vitral. The optional lock screen asks for lyrics and weather by itself.
-
-## Lock screen
-
-An optional extra for people who are used to building things. It draws only over the first page: **the PIN screen stays Windows' own, and Vitral never sees what you type there.** Notifications show the app and how many, never what they say. You choose its cards under *Settings > Appearance*.
-
-<details>
-<summary>Install or remove it by hand</summary>
-
-It needs [Windhawk](https://windhawk.net), Python, Git Bash and Vitral running. Its texts are only in Spanish.
-
-1. Prepare the fonts, wallpaper, photo and city, in PowerShell from this folder:
-   ```
-   pip install fonttools brotli pillow
-   python lock/make.py wallpaper.jpg photo.jpg "Your name" "Your city" "$env:LOCALAPPDATA\Packages\Microsoft.LockApp_cw5n1h2txyewy\LocalState"
-   ```
-2. Compile it in Git Bash. `lock/build.sh` expects Windhawk 1.7.3; change the path in it for another version.
-   ```
-   mkdir -p lock-out && sh lock/build.sh "$(cygpath -m "$PWD")/lock-out"
-   ```
-3. Put it into Windhawk, from PowerShell as administrator, and restart the PC:
-   ```
-   powershell -ExecutionPolicy Bypass -File lock\on.ps1 -Dll lock-out\vitral-lock.dll -Source lock\vitral-lock.wh.cpp -Out lock-out\result.txt
-   ```
-
-To remove it, disable **Vitral Lock** in Windhawk, delete the `vitral-*` files from that `LocalState` folder and choose your lock screen picture again in Windows' settings.
-
-</details>
+**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. The fan of wallpapers asks [wallhaven.cc](https://wallhaven.cc) only when you open it. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue, Discord and the check for new versions connect only if you turn them on. With Discord, your permission is confirmed with discord.com and the pictures of who is in your call are downloaded; your voice and your messages never pass through Vitral.
 
 ## Contributors
 

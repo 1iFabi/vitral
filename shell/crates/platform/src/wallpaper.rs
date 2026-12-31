@@ -266,7 +266,7 @@ const STILL: &str = "live-";
 /// How many of them are kept.
 const STILLS: usize = 8;
 fn save_still(to: &std::path::Path, p: &Pixels) -> Result<()> {
-    std::fs::write(to, crate::lock::jpeg(p)?)?;
+    std::fs::write(to, crate::shot::jpeg(p)?)?;
     let mut all: Vec<_> = std::fs::read_dir(crate::util::data_dir())?.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(STILL)).collect();
     all.sort_by_key(|f| std::cmp::Reverse(f.metadata().and_then(|m| m.modified()).ok()));
     for f in all.into_iter().skip(STILLS) {
@@ -281,18 +281,6 @@ fn far(a: &Pixels, b: &Pixels) -> u32 {
 }
 fn main_screen() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
-}
-/// The main screen's picture from its file, if that is what can be seen: then no icon has to step aside for it.
-pub(crate) fn shown() -> Option<Pixels> {
-    let (w, h) = main_screen();
-    let now = current(w / 2, h / 2);
-    if engine().is_some() {
-        let mine = still(&engine_set().1?);
-        return matches!(&now, Picture::File(f) if std::path::Path::new(f) == mine).then(|| pixels(&now, w as u32, h as u32));
-    }
-    let p = pixels(&now, w as u32, h as u32);
-    // Another program may draw over it, and Windows may not fill the screen with it. The icons make a small difference.
-    (far(&p, &unsafe { crate::lock::shot_of(0, 0, w, h, false) }.ok()?) < 20).then_some(p)
 }
 /// Its wallpapers that are on this computer: the user's own first, the newest of them before the others, then the ones it came with.
 pub fn engine_has() -> Vec<Live> {
@@ -384,7 +372,7 @@ pub fn play(file: &str, set: impl FnOnce(bool)) -> bool {
     // Before it draws, or `keep` sends it to rest again.
     Turn { before, rests: 0 }.write();
     let (w, h) = main_screen();
-    let view = || unsafe { crate::lock::shot_of(0, 0, w, h, false) }.ok();
+    let view = || unsafe { crate::shot::shot_of(0, 0, w, h, false) }.ok();
     let first = view();
     let open = || {
         let open = format!("openWallpaper -file \"{file}\"");
@@ -438,7 +426,7 @@ pub fn play(file: &str, set: impl FnOnce(bool)) -> bool {
             eprintln!("wallpaper: Wallpaper Engine still shows the one before");
             return true;
         }
-        if let Err(e) = unsafe { crate::lock::shot_of(0, 0, w, h, true) }.and_then(|p| save_still(&still, &p)) {
+        if let Err(e) = unsafe { crate::shot::shot_of(0, 0, w, h, true) }.and_then(|p| save_still(&still, &p)) {
             eprintln!("wallpaper: no picture of it: {e}");
             return true;
         }
@@ -482,7 +470,7 @@ pub fn back(set: impl FnOnce(bool)) {
 /// sent to rest too; if the same one draws again, somebody wanted that. `other` is called when something else is on
 /// the desktop, whoever put it there. Never returns.
 pub fn keep(other: impl Fn()) {
-    let state = || (engine().is_some(), crate::lock::stamp());
+    let state = || (engine().is_some(), crate::shot::stamp());
     let mut was = state();
     loop {
         let t = Turn::read();
@@ -509,7 +497,7 @@ pub fn keep(other: impl Fn()) {
 /// The desktop's picture on this screen as it is seen. `clean`: without the icons, which are away for a moment.
 pub fn seen(x: i32, y: i32, w: i32, h: i32, clean: bool) -> Result<Pixels> {
     match engine() {
-        Some(_) => unsafe { crate::lock::shot_of(x, y, w, h, clean) },
+        Some(_) => unsafe { crate::shot::shot_of(x, y, w, h, clean) },
         None => Ok(pixels(&current(x + w / 2, y + h / 2), w as u32, h as u32)),
     }
 }
@@ -577,7 +565,7 @@ fn cover(p: &mut Pixels, over: &Pixels) {
 }
 /// The icons on this screen's desktop, cut out.
 pub fn icons(x: i32, y: i32, w: i32, h: i32) -> Result<Pixels> {
-    unsafe { crate::lock::icons_of(x, y, w, h) }
+    unsafe { crate::shot::icons_of(x, y, w, h) }
 }
 /// Where the pictures go that were chosen.
 pub fn folder() -> std::path::PathBuf {

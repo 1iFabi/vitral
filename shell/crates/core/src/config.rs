@@ -55,10 +55,6 @@ choice!(
     DiskShows { Free, Activity }
 );
 choice!(
-    /// The card of the lock screen that never closes.
-    LockCard { None, Music, Weather, Notifications, Power }
-);
-choice!(
     /// Where the keys of a shortcut are shown while they are pressed.
     ShowKeys { Off, Desktop, Everywhere }
 );
@@ -206,7 +202,6 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub widgets: Widgets,
-    pub lock: Lock,
     pub peek: Peek,
 }
 
@@ -581,23 +576,6 @@ impl Default for Widgets {
         Self { music: true, lyrics: true, words: false, island: false, heard: true, at: None, screen: String::new(), walls: false, player: Player::Liquid }
     }
 }
-/// What Vitral's lock screen offers, for whoever has it installed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Lock {
-    pub music: bool,
-    pub weather: bool,
-    pub notifications: bool,
-    pub power: bool,
-    /// The title of the next event, for anybody to read.
-    pub event: bool,
-    pub open: LockCard,
-}
-impl Default for Lock {
-    fn default() -> Self {
-        Self { music: true, weather: true, notifications: true, power: true, event: true, open: LockCard::None }
-    }
-}
 /// The look at a file with the space bar; `general.peek` says whether there is one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -671,7 +649,6 @@ impl Config {
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
             widgets: section(&t, "widgets"),
-            lock: section(&t, "lock"),
             peek: section(&t, "peek"),
         };
         c.repair();

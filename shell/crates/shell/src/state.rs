@@ -2,7 +2,7 @@
 use vitral_compose::Bitmap;
 use vitral_core::agents::{Agent, Phase};
 use vitral_core::color::{Color, Palette};
-use vitral_core::config::{Agents, AppsOn, Config, Island, Kind, LockCard, Part, SwitchStyle};
+use vitral_core::config::{Agents, AppsOn, Config, Island, Kind, Part, SwitchStyle};
 use vitral_core::date::Date;
 use vitral_core::edit::TextBox;
 use vitral_core::feeds::{Town, Weather};
@@ -1191,29 +1191,6 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
-    /// For the lock screen: the cards it offers, the one that stays open and the next events, a line each.
-    pub fn lock_plan(&self) -> String {
-        let l = &self.cfg.lock;
-        let on = |v: bool, s: &'static str| if v { s } else { "" };
-        let mut out = format!("show{}{}{}{}\n", on(l.music, " music"), on(l.weather, " sky"), on(l.notifications, " news"), on(l.power, " power"));
-        out += match l.open {
-            LockCard::None => "",
-            LockCard::Music => "open music\n",
-            LockCard::Weather => "open sky\n",
-            LockCard::Notifications => "open news\n",
-            LockCard::Power => "open power\n",
-        };
-        if l.event {
-            let today = self.today();
-            for day in [today, today.add(1)] {
-                // At midnight: those of the whole day, and those without an hour.
-                for (at, _, title, ..) in self.agenda(day).into_iter().filter(|e| e.0 > self.now - 300 && e.0 > day.at(0)).take(4) {
-                    out += &format!("next {at} {}\n", title.replace(['\n', '\r'], " "));
-                }
-            }
-        }
-        out
-    }
     /// The icons shown beside the clock: those chosen here, or else those Windows shows.
     /// An open window, ours included.
     /// A group that nothing belongs to yet. One that was made before and left as it was is that one.
@@ -1403,17 +1380,6 @@ mod tests {
         // With a single bar nothing may go missing.
         st.cfg.bar.all_screens = false;
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
-    }
-    #[test]
-    fn the_lock_screen_hears_of_the_next_event() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None });
-        let d = Date::new(2026, 12, 24);
-        st.now = d.at(12 * 60);
-        let e = |title: &str, start, all_day| Event { title: title.into(), place: String::new(), start, end: start + 600, all_day };
-        st.events = vec![e("Holiday", d.at(0), true), e("Gone", d.at(9 * 60), false), e("Dentist\nshow", d.at(16 * 60), false), e("Later", d.add(1).at(60), false)];
-        assert_eq!(st.lock_plan(), format!("show music sky news power\nnext {} Dentist show\nnext {} Later\n", d.at(16 * 60), d.add(1).at(60)));
-        (st.cfg.lock.event, st.cfg.lock.music, st.cfg.lock.open) = (false, false, LockCard::Weather);
-        assert_eq!(st.lock_plan(), "show sky news power\nopen sky\n");
     }
     #[test]
     fn a_holiday_lasts_all_day() {

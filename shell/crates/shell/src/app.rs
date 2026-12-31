@@ -423,7 +423,6 @@ impl App {
         };
         a.tidy();
         if !run.trial && !run.hands_off {
-            os::lock::start();
             if !run.setup {
                 util::thread("wallpaper keeper", || os::wallpaper::keep(|| crate::fan::tell(true)));
             }
@@ -668,7 +667,6 @@ impl App {
                 }
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
-                os::lock::plan(&self.st.lock_plan());
                 self.screen_time();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
@@ -1476,8 +1474,6 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        os::lock::colour(&accent.hex());
-        os::lock::plan(&self.st.lock_plan());
         self.gfx.shared.halo.set(dark && sys.transparency && cfg.look.glass == Glass::Liquid && cfg.look.liquid == LiquidStyle::Clear);
         let pal = cfg.look.palette(dark, accent);
         if std::mem::replace(&mut self.st.pal, pal) != pal && vitral_tasks::is_open() {
