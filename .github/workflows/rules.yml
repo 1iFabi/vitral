@@ -1,0 +1,35 @@
+name: Rules
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  text:
+    name: Branch and title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: python
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE: ${{ github.base_ref }}
+          FROM: ${{ github.event.pull_request.head.label }}
+        run: |
+          import os, re, sys
+
+          title = os.environ["TITLE"]
+          wrong = []
+          if os.environ["BASE"] == "main" and os.environ["FROM"] != "1iFabi:dev":
+              wrong.append("Send it to the dev branch, not to main: Edit, beside the title, changes it")
+          kind = re.match(r"(Feature|Style|Fix|Performance|Translation|Docs): \S", title)
+          if not kind:
+              wrong.append("The title must start with Feature:, Style:, Fix:, Performance:, Translation: or Docs:")
+
+          for w in wrong:
+              print(f"::error::{w}")
+          if wrong:
+              sys.exit("Rules: https://github.com/1iFabi/vitral/blob/main/CONTRIBUTING.md")
+          print("All in order")

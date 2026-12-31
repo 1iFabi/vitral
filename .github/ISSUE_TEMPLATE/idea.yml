@@ -1,0 +1,47 @@
+name: Idea
+description: Something new, a new style, or something that could be better
+title: "Idea: "
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Feature (something Vitral cannot do yet)
+        - Style (how it looks or moves)
+        - Performance (memory, processor, speed)
+        - Translation
+        - Docs
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What is it for
+      description: What you want to do and cannot, or what bothers you today.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it would work
+      description: Where it would be and what would happen. Pictures of other programs are welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: who
+    attributes:
+      label: Would you make it yourself
+      options:
+        - "No"
+        - Yes, if the idea is accepted
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I searched the open and closed issues and it is not there
+          required: true
