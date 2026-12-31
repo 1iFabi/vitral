@@ -170,6 +170,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Discord => st.discord.call.iter().flat_map(|c| &c.people).map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "),
         _ => String::new(),
     }
 }
@@ -208,6 +209,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Discord => w("Discord"),
         Island::User => Some((tr("Your folders").to_string(), Act::Toggle(What::User))),
         Island::Gear => Some((tr("Vitral settings").to_string(), Act::Toggle(What::Settings(Page::General)))),
         Island::Clock => Some((tr("Home").to_string(), Act::Toggle(What::Home))),
@@ -388,6 +390,89 @@ fn menu(f: &mut Flow, st: &State, second: bool) {
     }
     f.gap(6.0);
 }
+/// Who else is in the call, then the user, with a ring while Discord hears them, and their two buttons. Nothing without one.
+fn call(f: &mut Flow, st: &State) {
+    let Some(call) = &st.discord.call else { return };
+    let (c, more) = (f.c, call.others().len() - call.faces().count());
+    f.gap((f.h - 24.0) / 2.0);
+    for p in call.faces() {
+        f.add(24.0, |ui, r| person(ui, p, r.center(24.0, 24.0)));
+        f.gap(6.0);
+    }
+    if more > 0 {
+        f.text(&format!("+{more}"), 12.5, 600, c.dim);
+        f.gap(6.0);
+    }
+    if !call.front.is_empty() {
+        f.add(7.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 8.0, 1.0, 16.0), 0.5, c.line));
+    }
+    let (muted, deaf) = (call.silent(), call.deaf);
+    if let Some(me) = call.own() {
+        // The button beside it says whether they are silent.
+        let me = smooth_core::discord::Person { muted: false, speaks: me.speaks && !muted, ..me.clone() };
+        f.add(24.0, |ui, r| person(ui, &me, r.center(24.0, 24.0)));
+        f.gap(4.0);
+    }
+    f.add(28.0, |ui, r| {
+        let r = r.center(28.0, 28.0);
+        let ink = off(ui, r, muted);
+        ui.p.icon(if muted { g::MIC_OFF } else { g::MIC }, r, 15.0, ink);
+        let name = if muted { tr("Be heard again") } else { tr("Mute mic") };
+        let s = ui.spot(r, name, 14.0, Act::CallMute(!muted));
+        (s.role, s.tip) = (Role::Toggle(muted), Some(name.into()));
+    });
+    f.gap(4.0);
+    f.add(28.0, |ui, r| {
+        let r = r.center(28.0, 28.0);
+        let ink = off(ui, r, deaf);
+        headphones(ui, r, 15.0, deaf, ink);
+        let name = if deaf { tr("Hear again") } else { tr("Deafen") };
+        let s = ui.spot(r, name, 14.0, Act::CallDeafen(!deaf));
+        (s.role, s.tip) = (Role::Toggle(deaf), Some(name.into()));
+    });
+    f.gap(4.0);
+}
+/// The ground of a button of the call that is switched off, and the colour of what is on it.
+pub fn off(ui: &Ui, r: Rect, off: bool) -> Color {
+    if !off {
+        return ui.c.text;
+    }
+    ui.p.fill(r, r.h / 2.0, ui.c.bad);
+    if ui.c.dark { ui.c.solid } else { Color::WHITE }
+}
+pub fn headphones(ui: &Ui, r: Rect, size: f32, deaf: bool, ink: Color) {
+    ui.p.icon(g::HEADPHONES, r, size, ink);
+    if deaf {
+        // There is no such picture among those of Windows. The gap keeps the line apart from it.
+        let (q, w) = (r.center(size, size), size * 0.107);
+        ui.p.chart(q.offset(w * 0.75, w * -0.75), &[1.0, 0.0], w, ui.c.bad, false);
+        ui.p.chart(q, &[1.0, 0.0], w, ink, false);
+    }
+}
+/// Their picture, or the first letter of the name, with a ring while they speak and a mark if they are silent.
+pub fn person(ui: &Ui, p: &smooth_core::discord::Person, r: Rect) {
+    let q = r.h / 2.0;
+    match ui.st.icon(&p.face).filter(|_| !p.face.is_empty()) {
+        Some(b) => ui.p.image(&b, r, q, 1.0),
+        None => {
+            ui.p.fill(r, q, ui.c.accent);
+            let l: String = p.name.chars().next().unwrap_or('?').to_uppercase().collect();
+            ui.center(&l, r, r.h * 0.48, 700, ui.c.on_accent);
+        }
+    }
+    if p.speaks {
+        ui.p.stroke(r.inset(-2.0, -2.0), q + 2.0, 2.0, ui.c.good);
+    }
+    if p.muted {
+        let m = rect(r.right() - 10.0, r.bottom() - 10.0, 14.0, 14.0);
+        let ink = off(ui, m, true);
+        if p.deaf {
+            headphones(ui, m, 9.0, true, ink);
+        } else {
+            ui.p.icon(g::MIC_OFF, m, 9.0, ink);
+        }
+    }
+}
 fn badge(ui: &Ui, label: &str, r: Rect) {
     ui.p.fill(r, r.h / 2.0, ui.c.accent);
     ui.center(label, r, 10.0, 800, ui.c.on_accent);
@@ -401,6 +486,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Status => return menu(f, st, ctx.monitor != st.main),
         Island::Gear => return f.add(f.h, |ui, r| ui.p.icon(g::SETTINGS, r, 17.0, c.text)),
+        Island::Discord => return call(f, st),
         Island::User => {
             return f.add(f.h, |ui, r| {
                 let r = r.center(28.0, 28.0);

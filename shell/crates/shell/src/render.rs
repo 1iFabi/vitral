@@ -144,6 +144,36 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "home" => What::Home,
+        // The user silent, and hearing nobody.
+        "call-silent" => {
+            if let Some(c) = &mut st.discord.call {
+                (c.muted, c.deaf, c.people[0].muted) = (true, true, true);
+            }
+            st.cfg.bar.order = vec![Island::Status, Island::Discord, Island::Clock];
+            What::Widget(Island::Discord)
+        }
+        "call-full" | "call-full-bar" => {
+            if let Some(c) = &mut st.discord.call {
+                let p = c.people[2].clone();
+                c.people[0].speaks = true;
+                c.people.extend((5..=25).map(|n| smooth_core::discord::Person { id: n.to_string(), name: format!("{} {n}", ["Rui", "Ines", "Tom"][n % 3]), muted: n % 4 == 0, speaks: n == 19, ..p.clone() }));
+                c.arrange();
+            }
+            if name == "call-full-bar" {
+                st.cfg.bar.order = Config::default().bar.order;
+                st.cfg.bar.order.push(Island::Discord);
+                return Some(vec![]);
+            }
+            What::Widget(Island::Discord)
+        }
+        // The connections with the steps of one of them open, and once both are there.
+        "links-discord" | "links-spotify" | "links-done" => {
+            let done = name == "links-done";
+            st.discord = Discord { linked: done, trouble: Some(os::discord::Trouble::Redirect).filter(|_| !done), ..Default::default() };
+            st.spotify.linked = done;
+            st.steps = Some(if name == "links-spotify" { Field::Spotify } else { Field::Discord });
+            What::Settings(Page::Links)
+        }
         "notices" => What::Notes,
         "players" | "mix" | "heard" => {
             st.song_tab = match name {
@@ -389,11 +419,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }))
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-cpu" => What::Menu(Menu::Island(Island::Cpu)),
+        "menu-ai" => What::Menu(Menu::Island(Island::Ai)),
+        "menu-github" => What::Menu(Menu::Island(Island::Github)),
         "menu-colour" => What::Menu(Menu::Colour),
         "menu-power" => What::Menu(Menu::Power),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
+        "caps" => return Some([(0x5B, true), (0x10, true), (0x53, true), (0x09, false), (0x2E, false)].map(|k| What::Cap(k.0, k.1)).into()),
         _ if name.starts_with("setup") || name.starts_with("welcome") => {
             st.setup = name.starts_with("setup");
             st.cfg.only_tools(name.contains("tools"));
@@ -665,6 +699,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, bare: bool) -> Re
     let (w, h) = match list.first() {
         None => (ctx.w, ctx.h),
         _ if column.is_some() => (ctx.w, ctx.h),
+        Some(What::Cap(..)) => (640.0, 160.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -698,6 +733,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, bare: bool) -> Re
                 let all = layout::islands(st, sh, &mut ctx, None);
                 for (i, r) in all {
                     show(p, ctx, &What::Island(i), r);
+                }
+            }
+            Some(What::Cap(..)) => {
+                let keys: Vec<u16> = list.iter().filter_map(|w| if let What::Cap(k, _) = w { Some(*k) } else { None }).collect();
+                for (w, r) in list.iter().zip(views::caps::row(sh, &keys, w / 2.0, h / 2.0)) {
+                    show(p, ctx, w, r);
                 }
             }
             Some(x) => {
@@ -929,5 +970,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
+    let who = |id: &str, name: &str, speaks, muted, volume, me| smooth_core::discord::Person { id: id.into(), name: name.into(), face: String::new(), speaks, muted, deaf: name == "Sofia", volume, me, ..Default::default() };
+    let people = vec![who("1", "Ada", false, false, 1.0, true), who("2", "Olek", true, false, 1.3, false), who("3", "Mila", false, true, 0.9, false), who("4", "Sofia", false, true, 1.0, false)];
+    let mut call = smooth_core::discord::Call { channel: "Lounge".into(), server: "Sunday sailors".into(), people, ..Default::default() };
+    call.arrange();
+    st.discord = Discord { linked: true, call: Some(call), ..Default::default() };
     st
 }

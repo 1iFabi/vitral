@@ -128,6 +128,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
             // Where what it shows is chosen.
             let page = match &what {
                 Off::Island(Island::Ai) => Page::Ai,
+                Off::Island(Island::Discord) => Page::Links,
                 Off::Part(Part::Music) => Page::Music,
                 Off::Part(Part::Weather) => Page::Home,
                 Off::Part(Part::Notifications) => Page::Alerts,
@@ -158,7 +159,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
         }
         Menu::Desk(d) => return desk(st, *d),
         // It is painted by itself.
-        Menu::Colour => return Default::default(),
+        Menu::Colour | Menu::Island(_) => return Default::default(),
         Menu::Music => {
             let other = if st.cfg.widgets.player == Player::Classic { Player::Liquid } else { Player::Classic };
             vec![
@@ -420,7 +421,38 @@ fn colour(ui: &mut Ui) {
     }
 }
 
+/// What an island shows, behind the gear of its tile in the settings.
+fn island(ui: &mut Ui, i: Island) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let name = super::settings::island_name(i);
+    let title = a.cut_top(20.0);
+    ui.text(name, title, 13.5, 600, c.text);
+    a.cut_top(10.0);
+    if let Some((what, v)) = super::settings::choices(&st.cfg, i) {
+        ui.right(what, title, 12.0, 400, c.faint);
+        let from = ui.out.spots.len();
+        ui.segments(a.cut_top(34.0), &v.into_iter().map(|(l, on, f)| (l.to_string(), on, Act::Set(f))).collect::<Vec<_>>());
+        ui.out.spots[from..].iter_mut().for_each(|s| s.detail = format!("{name}, {what}"));
+    } else {
+        ui.field(a.cut_top(34.0), Field::Github, tr("GitHub user name"), None, 13.0);
+    }
+    a.cut_top(10.0);
+    match i {
+        Island::Github => drop(ui.para(tr("Shows public contributions of this user"), a, 12.0, c.faint)),
+        Island::Ai => drop(ui.button(a.cut_top(32.0), None, tr("Accounts and numbers"), Kind::Normal, Act::Open(What::Settings(Page::Ai)))),
+        _ => {}
+    }
+}
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
+    if let Menu::Island(i) = m {
+        let more = match i {
+            Island::Github => 10.0 + sh.measure(tr("Shows public contributions of this user"), 12.0, 400, Some(300.0 - 2.0 * PAD)).1,
+            Island::Ai => 42.0,
+            _ => 0.0,
+        };
+        return (300.0, 64.0 + 2.0 * PAD + more);
+    }
     if *m == Menu::Colour {
         return (WHEEL + 2.0 * PAD, WHEEL + 12.0 + 34.0 + 2.0 * PAD);
     }
@@ -439,6 +471,9 @@ fn line(ui: &Ui, r: Rect) {
 pub fn draw(ui: &mut Ui, m: &Menu) {
     if *m == Menu::Colour {
         return colour(ui);
+    }
+    if let Menu::Island(i) = m {
+        return island(ui, *i);
     }
     let c = ui.c;
     let mut a = ui.p.area().inset(7.0, 7.0);

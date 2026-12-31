@@ -1,5 +1,6 @@
 //! The keys the shell answers instead of Windows. The hook has a thread to itself: whatever the
 //! rest of the program does, typing stays immediate.
+use crate::chord::{Chord, Ear};
 use crate::util::hwnd;
 use crate::Post;
 use std::cell::{Cell, RefCell};
@@ -40,6 +41,8 @@ pub enum Key {
     Mute,
     /// Space on a file that is picked: have a look at it, or enough of it.
     Peek(bool),
+    /// The keys of a shortcut, only to be shown.
+    Held(Chord),
 }
 
 pub static WIN: AtomicBool = AtomicBool::new(false);
@@ -52,6 +55,8 @@ pub static TASKS: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
+/// The keys of a shortcut are shown while they are pressed.
+pub static SHOW: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 /// Whether space shows a file.
@@ -268,6 +273,7 @@ impl Machine {
 }
 
 thread_local! {
+    static EAR: RefCell<Ear> = RefCell::default();
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
 
@@ -339,6 +345,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let (peek, peeking) = peek(k.vkCode as u16, down);
+                if SHOW.load(Relaxed) {
+                    let now = [held(VK_LWIN) || held(VK_RWIN), held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT)];
+                    if let Some(c) = EAR.with_borrow_mut(|e| e.step(k.vkCode as u16, k.scanCode, down, now)) {
+                        post(Key::Held(c));
+                    }
+                }
                 let on = On { peek, peeking, win: WIN.load(Relaxed), bar: BAR.load(Relaxed), search: SEARCH.load(Relaxed), fan: FAN.load(Relaxed), tasks: TASKS.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let v = VIRTUAL_KEY(k.vkCode as u16);
@@ -354,7 +366,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                     }
                     let v = m.step(k.vkCode as u16, down, &on);
-                    if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
+                    if let Some(key) = v.key {
                         // Before the shell gets to it, so the next key already goes to the switcher.
                         if matches!(key, Key::Switch(_)) {
                             SWITCHING.store(true, Relaxed);
@@ -362,12 +374,16 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         if let Key::Peek(on) = key {
                             PEEKING.store(on, Relaxed);
                         }
-                        p(key);
                     }
                     v
                 });
+                // First of all: the shell may answer by giving the keyboard back to a program run as administrator,
+                // which takes no keys from us, and then Windows would open its own start.
                 if v.mask {
                     mask_key();
+                }
+                if let Some(key) = v.key {
+                    post(key);
                 }
                 if v.swallow {
                     return LRESULT(1);

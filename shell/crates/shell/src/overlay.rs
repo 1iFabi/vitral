@@ -10,7 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::liquid::{Pane, Shade};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Liquid, Thumbs};
-use smooth_core::config::{Island, LightGlass, LiquidStyle};
+use smooth_core::config::{Island, LightGlass, LiquidStyle, ShowKeys};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -163,6 +163,40 @@ impl Drop for Desk {
     }
 }
 
+/// The keys of a shortcut, each a piece of glass, in a window that takes no clicks: on the desktop or over everything.
+struct Caps {
+    show: isize,
+    _target: DesktopWindowTarget,
+    root: ContainerVisual,
+    keys: Vec<(u16, Surface)>,
+    leaving: Vec<Surface>,
+    top: bool,
+}
+impl Caps {
+    fn new(gfx: &Gfx, m: &Monitor, top: bool) -> Result<Caps> {
+        let (show, input) = win::pair(m.x, m.y, m.w, m.h, top)?;
+        win::destroy(input);
+        let made = (|| {
+            let c = &gfx.compositor;
+            let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
+            let root = c.CreateContainerVisual()?;
+            target.SetRoot(&root)?;
+            Ok((target, root))
+        })();
+        let (target, root) = made.inspect_err(|_: &Error| win::destroy(show))?;
+        smooth_compose::liquid::leave_out(show);
+        Ok(Caps { show, _target: target, root, keys: vec![], leaving: vec![], top })
+    }
+    fn surfaces(&self) -> impl Iterator<Item = &Surface> {
+        self.keys.iter().map(|k| &k.1).chain(&self.leaving)
+    }
+}
+impl Drop for Caps {
+    fn drop(&mut self) {
+        win::destroy(self.show);
+    }
+}
+
 pub struct Overlay {
     pub m: Monitor,
     pub scale: f32,
@@ -203,6 +237,7 @@ pub struct Overlay {
     target: Option<[Frame; 2]>,
     desk: Option<Desk>,
     nook: Option<Desk>,
+    caps: Option<Caps>,
     /// The pointer is on it.
     risen: bool,
     own: Option<Desk>,
@@ -285,6 +320,7 @@ impl Overlay {
             target: None,
             desk: None,
             nook: None,
+            caps: None,
             risen: false,
             own: None,
             parting: None,
@@ -345,6 +381,9 @@ impl Overlay {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.beads.iter_mut().map(|b| &mut b.1)).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.sub, &mut self.tip, &mut self.cargo].into_iter().flatten()).chain(desk) {
             s.redo(&cx, &self.style)?;
         }
+        for (_, s) in self.caps.iter_mut().flat_map(|c| &mut c.keys) {
+            s.redo(&cx, &self.style)?;
+        }
         self.target = None;
         Ok(())
     }
@@ -352,7 +391,7 @@ impl Overlay {
     /// Put everything where it belongs, without a transition.
     pub fn steady(&self) {
         let below = self.desk.iter().chain(&self.nook).flat_map(|d| [d.show, d.input]);
-        for h in [self.show, self.input].into_iter().chain(below) {
+        for h in [self.show, self.input].into_iter().chain(below).chain(self.caps.iter().map(|c| c.show)) {
             win::cover(h, &self.m);
         }
         for (_, c) in &self.carriers {
@@ -456,7 +495,7 @@ impl Overlay {
                         c.stow()?;
                         s.glass.show()?;
                     } else {
-                        s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
+                        s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover(), motion.pop())?;
                     }
                     self.carriers.push((*i, c));
                     self.bar.push((*i, s));
@@ -496,7 +535,7 @@ impl Overlay {
                     // Its top stays where it is while it grows.
                     let s = Surface::new(&cx, &self.style, size, &what, r, (side, 0.0))?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
-                    s.glass.pop_in((start.0 * self.scale, start.1 * self.scale), motion.popover())?;
+                    s.glass.pop_in((start.0 * self.scale, start.1 * self.scale), motion.popover(), motion.pop())?;
                     self.beads.push((b, s));
                 }
             }
@@ -555,13 +594,15 @@ impl Overlay {
                         }
                         let seen = was.map(|w| w.glass.shape(Instant::now()).rect);
                         if let Some(from) = seen.or(icon) {
-                            s.glass.unfold(from, seen.is_some(), motion.panel(), motion.content_in())?;
+                            s.glass.unfold(from, seen.is_some(), motion.unfold(), motion.content_in())?;
                             *slot = Some(s);
                             continue;
                         }
                     }
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    // A name that follows the pointer, and what is only held for a moment, are there at once.
+                    let on = motion.pop().filter(|_| !matches!(p.what, What::Tip(_) | What::Switcher | What::Peek));
+                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time, on)?;
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
@@ -586,6 +627,7 @@ impl Overlay {
         self.furnish(st, motion, shown, dirty)?;
         self.slit(st, motion, dirty)?;
         self.settle(st, motion, shown, dirty)?;
+        self.caps(st, motion)?;
         self.measure(st, &places, shown.held.as_ref().filter(|h| h.monitor == self.m.id).map(|h| h.island))?;
         self.mask();
         self.pour(st);
@@ -706,6 +748,68 @@ impl Overlay {
         d.cut(self.scale);
         Ok(())
     }
+    /// The keys of the shortcut that is being pressed, on the main screen only.
+    pub fn caps(&mut self, st: &State, motion: Motion) -> Result<()> {
+        let mode = st.cfg.general.show_keys;
+        if mode == ShowKeys::Off {
+            self.caps = None;
+            return Ok(());
+        }
+        let top = mode == ShowKeys::Everywhere;
+        // In the settings one tries what one has just picked there.
+        let trying = self.own.as_ref().is_some_and(|d| d.input == smooth_platform::wins::foreground());
+        let here = self.m.id == st.main && (trying || top || st.chord_desk && !self.kept_off && !st.wide.contains(&self.m.id));
+        let mut keys: Vec<(u16, bool)> = st.chord.keys().filter(|k| here && !views::caps::label(k.0).is_empty()).collect();
+        let names: Vec<u16> = keys.iter().map(|k| k.0).collect();
+        let dock = self.island(Island::Apps).filter(|r| layout::edge_at(self.ctx, r.cy()) == Edge::Bottom);
+        let places = views::caps::place(&self.gfx.shared, &names, dock, self.ctx);
+        // What the shortcut has opened matters more.
+        let open = [&self.pop, &self.sheet, &self.menu].into_iter().flatten();
+        let hides = |o: Rect| places.iter().any(|r| r.x < o.right() && o.x < r.right() && r.y < o.bottom() && o.y < r.bottom());
+        if open.map(|s| s.rect).any(hides) {
+            keys.clear();
+        }
+        if self.caps.as_ref().is_some_and(|c| c.top != top) {
+            self.caps = None;
+        }
+        if self.caps.is_none() {
+            if keys.is_empty() {
+                return Ok(());
+            }
+            self.caps = Some(Caps::new(&self.gfx, &self.m, top)?);
+        }
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let c = self.caps.as_mut().unwrap();
+        if !keys.is_empty() && c.surfaces().next().is_none() {
+            if !top {
+                win::sink(c.show);
+            }
+            win::visible(c.show, true);
+            // "Show desktop" has put the desktop in front of what lies on it.
+            if top || trying || smooth_platform::wins::under_desktop(c.show) {
+                win::raise(c.show);
+            }
+        }
+        let mut old = std::mem::take(&mut c.keys);
+        for ((k, held), r) in keys.into_iter().zip(places) {
+            let what = What::Cap(k, held);
+            if let Some(i) = old.iter().position(|o| o.0 == k) {
+                let mut s = old.remove(i).1;
+                s.update(&cx, &what, r, 0, motion.panel())?;
+                c.keys.push((k, s));
+                continue;
+            }
+            let s = Surface::new(&cx, &self.style, (self.m.w as f32, self.m.h as f32), &what, r, (0.5, 0.5))?;
+            c.root.Children()?.InsertAtTop(&s.glass.root)?;
+            s.glass.pop_in(px(r, self.scale).center_point(), motion.popover(), None)?;
+            c.keys.push((k, s));
+        }
+        for (_, s) in old {
+            s.glass.pop_out(motion.popover())?;
+            c.leaving.push(s);
+        }
+        Ok(())
+    }
     /// The pointer has come to the slit, or has left it.
     pub fn rise(&mut self, st: &State, motion: Motion, up: bool) {
         if std::mem::replace(&mut self.risen, up) != up {
@@ -751,7 +855,7 @@ impl Overlay {
                 if shown.tow.is_some() {
                     d.surface.glass.show()?;
                 } else {
-                    d.surface.glass.pop_in((r.cx() * self.scale, r.cy() * self.scale), motion.popover())?;
+                    d.surface.glass.pop_in((r.cx() * self.scale, r.cy() * self.scale), motion.popover(), motion.pop())?;
                 }
                 self.own = Some(d);
             }
@@ -857,7 +961,7 @@ impl Overlay {
         // on its way out, is painted before them, or its outline would show through them while it fades.
         let first = self.leaving.iter().map(|x| &x.0).chain([&self.sub, &self.menu].into_iter().flatten());
         let above = [&self.pop, &self.sheet, &self.cargo].into_iter().flatten().chain(self.beads.iter().map(|b| &b.1));
-        let desk = self.desk.iter().chain(&self.nook).chain(&self.own).chain(&self.parting).filter(|d| !d.covered).map(|d| d.surface.glass.pane());
+        let desk = self.desk.iter().chain(&self.nook).chain(&self.own).chain(&self.parting).filter(|d| !d.covered).map(|d| &d.surface).chain(self.caps.iter().flat_map(|c| c.surfaces())).map(|s| s.glass.pane());
         let theme = match st.cfg.look.light(st.pal.dark) {
             Some(LightGlass::Strong) => (Shade::Strong, st.pal.glass),
             Some(LightGlass::Soft) => (Shade::Soft, st.pal.glass),
@@ -1314,6 +1418,8 @@ impl Overlay {
         for h in [self.input].into_iter().chain(self.desk.iter().chain(&self.nook).chain(&self.own).flat_map(|d| [d.input, d.show])) {
             win::visible(h, !gone);
         }
+        // They come back by themselves with the next shortcut.
+        self.caps.iter().filter(|_| gone).for_each(|c| win::visible(c.show, false));
     }
 
     /// Finish what was scheduled. Returns when to look again.
@@ -1348,8 +1454,25 @@ impl Overlay {
                 self.parting = None;
             }
         }
+        let mut parted = false;
+        if let Some(c) = &mut self.caps {
+            c.keys.iter_mut().for_each(|k| soon(k.1.tick(now)));
+            let root = &c.root;
+            c.leaving.retain_mut(|s| {
+                soon(s.tick(now));
+                let keep = s.glass.leaving();
+                if !keep {
+                    let _ = root.Children().and_then(|r| r.Remove(&s.glass.root));
+                    parted = true;
+                }
+                keep
+            });
+            if parted && c.surfaces().next().is_none() {
+                win::visible(c.show, false);
+            }
+        }
         // The painter of the glass keeps what it was last told: the outline of what is gone would show through the panel below.
-        if self.leaving.len() + self.parting.iter().len() < glasses {
+        if self.leaving.len() + self.parting.iter().len() < glasses || parted {
             self.pour(st);
         }
         if self.thumbs_at.is_some_and(|t| now >= t) {
@@ -1417,6 +1540,7 @@ impl Drop for Overlay {
     fn drop(&mut self) {
         self.desk = None;
         self.nook = None;
+        self.caps = None;
         self.own.iter().for_each(|d| crate::uia::forget(d.input));
         self.own = None;
         self.parting = None;

@@ -114,7 +114,7 @@ pub fn mode(st: &State, ctx: Ctx, i: Island) -> Mode {
 /// Whether it is in that row: over a maximised window only the most important join those that are always there.
 fn belongs(st: &State, ctx: Ctx, i: Island, m: Mode) -> bool {
     let always = m == Mode::Top || m == Mode::Foot && (st.cfg.bar.below.contains(&i) || st.carried.is_some_and(|c| c.0 == i));
-    i != Island::Apps && mode(st, ctx, i) == m && (always || matches!(i, Island::Pill | Island::Clock | Island::Status))
+    i != Island::Apps && mode(st, ctx, i) == m && (always || matches!(i, Island::Pill | Island::Clock | Island::Status | Island::Discord))
 }
 /// Which edge something at that height belongs to.
 pub fn edge_at(ctx: Ctx, y: f32) -> Edge {
@@ -272,7 +272,7 @@ fn wishes(st: &State, sh: &Shared, ctx: Ctx, mode: Mode, here: impl Fn(&Island) 
             let split = at.or(order.iter().position(|i| *i == Island::Status)).unwrap_or(order.len());
             (order[..split].to_vec(), at.map(|_| Island::Clock), order[split..].iter().copied().filter(|i| *i != Island::Clock).collect())
         }
-        Mode::Strip => (vec![Island::Pill], None, vec![Island::Clock, Island::Status]),
+        Mode::Strip => (vec![Island::Pill], None, vec![Island::Discord, Island::Clock, Island::Status]),
         Mode::Foot => {
             // The middle belongs to the apps, and the clock to the very end.
             let order: Vec<_> = order.iter().copied().filter(|i| *i != Island::Apps).collect();

@@ -82,7 +82,7 @@ pub fn draw(ui: &mut Ui) {
                 _ if !st.spotify_plays() => (tr("Only for music from Spotify"), ""),
                 _ if !q.linked => {
                     ui.empty(a, g::MUSIC_NOTE, tr("Next up"), tr("Spotify has to be connected once to say what comes next"));
-                    ui.button(rect(a.cx() - 80.0, a.bottom() - 40.0, 160.0, 34.0), None, tr("Connect Spotify"), Kind::Normal, Act::Open(What::Settings(Page::Music)));
+                    ui.button(rect(a.cx() - 80.0, a.bottom() - 40.0, 160.0, 34.0), None, tr("Connect Spotify"), Kind::Normal, Act::Steps(Field::Spotify));
                     return;
                 }
                 (_, Some(t)) => (super::settings::trouble(t), ""),

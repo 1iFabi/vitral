@@ -16,6 +16,8 @@ const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 /// What lists the programs that take the most.
 const HUNGRY: (f32, f32) = (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0);
+/// Somebody in the call.
+const CALLER: f32 = 42.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -37,6 +39,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
+            Island::Discord => (350.0, (PAD * 2.0 + 46.0 + 48.0 + st.discord.call.as_ref().map_or(1, |c| c.people.len()) as f32 * CALLER).min(max).min(560.0)),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -126,6 +129,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
+        Island::Discord => call(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
@@ -152,6 +156,75 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         _ => {}
+    }
+}
+
+/// The call: where it is, who is in it and how loud, and what the user can do.
+fn call(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(call) = &st.discord.call else { return };
+    let mut head = a.cut_top(46.0);
+    let foot = a.cut_bottom(38.0);
+    a.cut_bottom(10.0);
+    const APP: &str = "com.squirrel.Discord.Discord";
+    let logo = rect(head.x, head.y + 1.0, 32.0, 32.0);
+    ui.picture(&IconRef::App(APP.into()), logo);
+    ui.spot(logo, tr("Open Discord"), 16.0, Act::Show(APP.into())).tip = Some(tr("Open Discord").into());
+    head.cut_left(42.0);
+    let name = if call.channel.is_empty() { tr("Call") } else { &call.channel };
+    if call.server.is_empty() {
+        ui.text(name, rect(head.x, head.y, head.w, 34.0), 15.0, 600, c.text);
+    } else {
+        ui.text(name, rect(head.x, head.y - 1.0, head.w, 19.0), 15.0, 600, c.text);
+        ui.text(&call.server, rect(head.x, head.y + 18.0, head.w, 16.0), 12.0, 400, c.dim);
+    }
+    ui.out.body = Some((a, call.people.len() as f32 * CALLER));
+    let (l, r) = (foot.w - 52.0, 44.0);
+    let cells = rect(foot.x, foot.y, l, foot.h).columns(2, 8.0);
+    let button = |ui: &mut Ui, r: Rect, on: bool, label: &str, act: Act, icon: &dyn Fn(&Ui, Rect, smooth_core::color::Color)| {
+        if !on {
+            ui.p.fill(r, r.h / 2.0, c.track);
+        }
+        let ink = off(ui, r, on);
+        let w = ui.p.measure(label, 12.5, 600) + 24.0;
+        let mut row = r.center(w.min(r.w - 12.0), r.h);
+        icon(ui, row.cut_left(16.0), ink);
+        row.cut_left(6.0);
+        ui.text(label, row, 12.5, 600, ink);
+        ui.spot(r, label, r.h / 2.0, act).role = Role::Toggle(on);
+    };
+    let (muted, deaf) = (call.silent(), call.deaf);
+    button(ui, cells[0], muted, if muted { tr("Be heard again") } else { tr("Mute mic") }, Act::CallMute(!muted), &|ui, r, ink| ui.p.icon(if muted { g::MIC_OFF } else { g::MIC }, r, 15.0, ink));
+    button(ui, cells[1], deaf, if deaf { tr("Hear again") } else { tr("Deafen") }, Act::CallDeafen(!deaf), &|ui, r, ink| headphones(ui, r, 15.0, deaf, ink));
+    let out = rect(foot.right() - r, foot.y, r, foot.h);
+    ui.p.fill(out, out.h / 2.0, c.track);
+    ui.p.icon(g::HANG_UP, out, 15.0, c.bad);
+    ui.spot(out, tr("Leave the call"), out.h / 2.0, Act::CallLeave).tip = Some(tr("Leave the call").into());
+}
+/// Those in the call, as many as there are.
+fn callers(ui: &mut Ui, a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for (i, p) in st.discord.call.iter().flat_map(|c| &c.people).enumerate() {
+        let mut r = rect(a.x, a.y + i as f32 * CALLER, a.w, CALLER);
+        if !ui.p.sees(r) {
+            continue;
+        }
+        // The ring needs some room at the edge.
+        r.cut_left(2.0);
+        person(ui, p, r.cut_left(28.0).center(28.0, 28.0));
+        r.cut_left(10.0);
+        if !p.me {
+            let line = r.cut_right(100.0);
+            let v = (p.volume / 2.0).clamp(0.0, 1.0);
+            let b = rect(line.x, line.cy() - 3.0, line.w, 6.0);
+            ui.p.fill(b, 3.0, c.track);
+            ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
+            ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
+            let s = ui.spot(line.center(line.w, 24.0), &p.name, 0.0, Act::Slide(Slide::Person(p.id.clone())));
+            (s.role, s.glow, s.value) = (Role::Slider, None, v);
+            r.cut_right(10.0);
+        }
+        ui.text(&p.name, r, 13.0, 600, c.text);
     }
 }
 
@@ -312,7 +385,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     if plans(st).next().is_none() {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
-        ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
+        ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Links)));
         return;
     }
     ui.out.body = Some((a, plans_height(st)));
@@ -554,6 +627,9 @@ pub fn body(ui: &mut Ui, w: &What) {
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
         }
         return;
+    }
+    if *w == What::Widget(Island::Discord) {
+        return callers(ui, a);
     }
     if *w != What::Widget(Island::Wallpaper) {
         return;

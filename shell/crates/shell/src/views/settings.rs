@@ -39,6 +39,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Tools => (g::TOOLS, tr("Tools")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
+        Page::Links => (g::LINK, tr("Connections")),
     }
 }
 /// What it is called where there is little room.
@@ -52,7 +53,7 @@ fn short(p: Page) -> &'static str {
 }
 /// Without the bar there is nothing to choose about what is on it.
 fn there(st: &State, p: Page) -> bool {
-    !st.cfg.general.only || !matches!(p, Page::Bar | Page::Islands | Page::Music | Page::Alerts | Page::Ai)
+    !st.cfg.general.only || !matches!(p, Page::Bar | Page::Islands | Page::Music | Page::Alerts | Page::Ai | Page::Links)
 }
 /// What is looked for, if anything is.
 fn sought(st: &State) -> Option<String> {
@@ -92,7 +93,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
             let r = a.cut_top((a.h * 0.42).clamp(170.0, 280.0));
             stage::draw(ui, p, r);
             a.cut_top(6.0);
-        } else if p != Page::Keys {
+        } else if !matches!(p, Page::Keys | Page::Links) {
             let r = a.cut_left((a.w * 0.44).round());
             stage::draw(ui, p, rect(r.x, r.y, r.w, r.h - 4.0));
             a.cut_left(16.0);
@@ -159,6 +160,8 @@ struct List<'u, 'a, 'p> {
     /// More words of the next row, and whether it is switched off.
     also: String,
     off: bool,
+    /// The picture before the words of the next row.
+    pic: Option<&'static str>,
 }
 
 /// A choice that can be seen.
@@ -183,13 +186,35 @@ struct Dot<'x> {
     act: Act,
 }
 
+/// One thing to do before a service answers: the words, and beside them what it takes.
+#[derive(Default)]
+struct Step<'x> {
+    title: &'x str,
+    text: &'x str,
+    field: Option<(Field, &'x str, &'x str)>,
+    button: Option<(&'x str, Kind, Act)>,
+    plan: Option<Plan>,
+    trouble: &'x str,
+}
+/// Where it is on Discord's page.
+#[derive(Clone, Copy, PartialEq)]
+enum Plan {
+    New,
+    Id,
+    Public,
+    Redirect,
+}
+/// What stands beside the words of a step.
+const AID: f32 = 250.0;
+const PLAN: f32 = 92.0;
+
 type Pick<'x> = (&'x str, bool, Change);
 
 impl<'u, 'a, 'p> List<'u, 'a, 'p> {
     fn new(ui: &'u mut Ui<'a, 'p>, a: Rect, dry: bool, page: Page) -> Self {
         let find = sought(ui.st);
-        let two = find.is_some() || page == Page::Keys || stage::wide(ui.st, page);
-        List { ui, a, dry, columns: two.then_some((a, [a.y; 2], 2)), deep: 0, find, page, meant: false, named: false, headed: false, found: false, also: String::new(), off: false }
+        let two = find.is_some() || matches!(page, Page::Keys | Page::Links) || stage::wide(ui.st, page);
+        List { ui, a, dry, columns: two.then_some((a, [a.y; 2], 2)), deep: 0, find, page, meant: false, named: false, headed: false, found: false, also: String::new(), off: false, pic: None }
     }
     /// The page, or whatever is looked for on all of them.
     fn all(&mut self, p: Page) {
@@ -290,11 +315,12 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
     }
     /// With some room of its own under the words.
     fn tall(&mut self, title: &str, sub: &str, ctl: f32, below: f32) -> Option<Rect> {
-        let (also, off) = (std::mem::take(&mut self.also), std::mem::take(&mut self.off));
+        let (also, off, pic) = (std::mem::take(&mut self.also), std::mem::take(&mut self.off), std::mem::take(&mut self.pic));
         if !self.wanted(&[title, sub, &also]) {
             return None;
         }
         self.place();
+        let ctl = ctl + if pic.is_some() { 50.0 } else { 0.0 };
         if self.deep == 0 && self.ui.p.measure(title, 13.5, 400) > self.a.w - 2.0 * ROW_PAD - ctl - 14.0 {
             self.across();
         }
@@ -308,7 +334,15 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let c = self.ui.c;
         self.ui.p.fill(r, ROW_RADIUS, if off { c.card.alpha(c.card.a * 0.5) } else { c.card });
         let ink = if off { c.dim } else { c.text };
-        let q = r.inset(ROW_PAD, 0.0);
+        let mut q = r.inset(ROW_PAD, 0.0);
+        if let Some(name) = pic {
+            let at = rect(q.x - 2.0, r.y + (r.h - below) / 2.0 - 18.0, 36.0, 36.0);
+            stage::picture(self.ui, name, at, 10.0);
+            if !crate::icons::comes_with(name) {
+                self.ui.p.icon(g::CODE, at, 16.0, ink);
+            }
+            q.cut_left(50.0);
+        }
         if sub.is_empty() {
             self.ui.text(title, rect(q.x, q.y, w, q.h - below), 13.5, 400, ink);
         } else {
@@ -359,15 +393,23 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
     }
     /// What an island has on it, as it looks there, and which edge the island is at.
     fn parts(&mut self, i: Island, sub: &str, parts: &[Part]) {
+        let dots = self.lit(parts);
+        self.dots(i, sub, dots, None);
+    }
+    fn lit(&self, parts: &[Part]) -> Vec<Dot<'static>> {
         let st = self.ui.st;
-        let dots: Vec<_> = parts
+        parts
             .iter()
             .map(|&p| {
                 let on = st.cfg.bar.has(p);
                 Dot { glyph: part_glyph(st, p), name: part_name(p), tip: part_opens(p), on, act: Act::Set(Rc::new(move |c| c.bar.show(p, !on))) }
             })
-            .collect();
-        let words: Vec<_> = [island_name(i), sub].into_iter().chain(dots.iter().flat_map(|d| [d.name, d.tip])).collect();
+            .collect()
+    }
+    /// The same, with whatever can be lit. `more`: a button beside the name.
+    fn dots(&mut self, i: Island, sub: &str, dots: Vec<Dot>, more: Option<(&str, Act)>) {
+        let st = self.ui.st;
+        let words: Vec<_> = [island_name(i), sub].into_iter().chain(dots.iter().flat_map(|d| [d.name, d.tip])).chain(more.as_ref().map(|m| m.0)).collect();
         if !self.wanted(&words) {
             return;
         }
@@ -390,6 +432,11 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let mut head = rect(r.x + ROW_PAD, r.y + 9.0, r.w - 2.0 * ROW_PAD, 32.0);
         if i != Island::Apps && st.cfg.general.replace_taskbar {
             edges(self.ui, i, head.cut_right(EDGES));
+            head.cut_right(8.0);
+        }
+        if let Some((label, act)) = more {
+            let w = self.ui.p.measure(label, 13.0, 600) + 28.0;
+            self.ui.button(head.cut_right(w).center(w, 28.0), None, label, Kind::Normal, act);
         }
         let w = self.ui.p.measure(island_name(i), 13.5, 600);
         self.ui.text(island_name(i), head.cut_left(w + 10.0), 13.5, 600, c.text);
@@ -405,6 +452,121 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
             s.role = Role::Toggle(d.on);
             s.detail = island_name(i).into();
             s.tip = (!d.tip.is_empty()).then(|| d.tip.into());
+        }
+    }
+    /// What else can be pressed on the tile of an island, and how wide that is.
+    fn knobs(&mut self, t: &Tile, q: Rect, tall: f32) -> f32 {
+        let Pic::Island(i) = t.pic else { return 0.0 };
+        if !t.on {
+            return 0.0;
+        }
+        let mut room = 0.0;
+        if self.ui.st.cfg.general.replace_taskbar {
+            room += EDGES;
+            edges(self.ui, i, rect(q.right() - EDGES - 6.0, q.y + tall + 4.0, EDGES, 32.0));
+        }
+        if let Some(needs) = self.options(i) {
+            let w = rect(q.right() - room - 36.0, q.y + tall + 5.0, 28.0, 30.0);
+            room += 32.0;
+            let (name, act) = if i == Island::Discord { (tr("Connections"), Act::Steps(Field::Discord)) } else { (tr("Options"), Act::Open(What::Menu(Menu::Island(i)))) };
+            // It wants to be looked at while the island has nothing to show without it.
+            self.ui.p.icon(g::SETTINGS, w, 14.0, if needs { self.ui.c.accent } else { self.ui.c.dim });
+            let s = self.ui.spot(w, name, 9.0, act);
+            (s.detail, s.tip) = (island_name(i).into(), Some(name.into()));
+        }
+        room
+    }
+    /// Whether an island has something to choose, and whether that is still missing.
+    fn options(&self, i: Island) -> Option<bool> {
+        let st = self.ui.st;
+        match i {
+            Island::Cpu | Island::Disk | Island::Ai => Some(false),
+            Island::Github => Some(st.cfg.feeds.github.is_empty()),
+            Island::Discord => Some(!st.discord.linked),
+            _ => None,
+        }
+    }
+    /// Discord or Spotify: whether it is connected, and if not how that is done, one step below the other.
+    fn service(&mut self, pic: &'static str, name: &str, sub: &str, f: Field, linked: bool, out: Act, steps: &[Step]) {
+        let words: Vec<_> = [name, sub].into_iter().chain(steps.iter().flat_map(|s| [s.title, s.text])).collect();
+        if !self.wanted(&words) {
+            return;
+        }
+        self.across();
+        let st = self.ui.st;
+        let open = !linked && st.steps == Some(f);
+        let (state, label, act) = match (linked, open) {
+            (true, _) => (tr("Connected"), tr("Disconnect"), out),
+            (_, true) => (tr("Not linked"), tr("Close the steps"), Act::Steps(f)),
+            _ => (tr("Not linked"), tr("See the steps"), Act::Steps(f)),
+        };
+        let button = self.ui.p.measure(label, 13.0, 600) + 32.0;
+        let told = self.ui.p.measure(state, 12.5, 400) + 30.0;
+        // How tall each step is.
+        let width = self.a.w - 2.0 * ROW_PAD - 42.0 - AID - 16.0;
+        let sh = self.ui.p.shared();
+        let para = |s: &str| if s.is_empty() { 0.0 } else { sh.measure(s, 12.5, 400, Some(width)).1 };
+        let wrong = |s: &Step| s.field.is_some_and(|x| !st.draft(x.0).trim().is_empty() && !app_id(x.0, st.draft(x.0)));
+        let aid = |s: &Step| {
+            let all = [s.button.is_some().then_some(32.0), s.field.is_some().then_some(34.0), wrong(s).then_some(18.0), s.plan.map(|_| PLAN)];
+            all.into_iter().flatten().map(|h| h + 8.0).sum::<f32>() - 8.0
+        };
+        let tall: Vec<f32> = steps.iter().map(|s| (22.0 + para(s.text) + if s.trouble.is_empty() { 0.0 } else { para(s.trouble) + 4.0 }).max(aid(s)) + 26.0).collect();
+        let below = if open { tall.iter().sum::<f32>() + 4.0 } else { 0.0 };
+        self.also = words.join(" ");
+        self.pic = Some(pic);
+        self.deep += 1;
+        let r = self.tall(name, sub, button + told, below);
+        self.deep -= 1;
+        let Some(r) = r else { return };
+        let c = self.ui.c;
+        let head = rect(r.x + ROW_PAD, r.y, r.w - 2.0 * ROW_PAD, r.h - below);
+        let b = rect(head.right() - button, head.cy() - 16.0, button, 32.0);
+        self.ui.button(b, None, label, Kind::Normal, act).detail = name.into();
+        let t = rect(b.x - told, head.y, told - 14.0, head.h);
+        self.ui.right(state, t, 12.5, 400, if linked { c.good } else { c.faint });
+        if linked {
+            self.ui.p.circle(t.right() - told + 20.0, t.cy(), 3.5, c.good);
+        }
+        if !open {
+            return;
+        }
+        let mut y = r.bottom() - below;
+        for (n, (s, h)) in steps.iter().zip(tall).enumerate() {
+            let q = rect(head.x, y, head.w, h);
+            y += h;
+            self.ui.p.fill(rect(q.x, q.y, q.w, 1.0), 0.0, c.line);
+            let done = s.field.is_some_and(|x| app_id(x.0, st.draft(x.0)));
+            let disc = rect(q.x, q.y + 11.0, 28.0, 28.0);
+            self.ui.p.fill(disc, 14.0, if done { c.good } else { c.track });
+            if done {
+                self.ui.p.icon(g::CHECK, disc, 12.0, c.solid);
+            } else {
+                self.ui.center(&(n + 1).to_string(), disc, 13.0, 600, c.text);
+            }
+            let x = q.x + 42.0;
+            self.ui.text(s.title, rect(x, q.y + 12.0, width, 20.0), 13.5, 600, c.text);
+            let to = self.ui.para(s.text, rect(x, q.y + 34.0, width, h), 12.5, c.dim);
+            if !s.trouble.is_empty() {
+                self.ui.para(s.trouble, rect(x, q.y + 38.0 + to, width, h), 12.5, c.warn);
+            }
+            let mut a = rect(q.right() - AID, q.y + 13.0, AID, h);
+            if let Some((label, kind, act)) = &s.button {
+                let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
+                let b = a.cut_top(32.0).cut_right(w);
+                let kind = if let Kind::Primary = kind { Kind::Primary } else { Kind::Normal };
+                self.ui.button(b, None, label, kind, act.clone()).detail = format!("{name}, {}", s.title);
+                a.cut_top(8.0);
+            }
+            if let Some((f, hint, why)) = s.field {
+                self.ui.field(a.cut_top(34.0), f, hint, None, 13.0);
+                if wrong(s) {
+                    self.ui.text(why, rect(a.x + 4.0, a.y + 6.0, a.w, 18.0), 12.0, 400, c.warn);
+                }
+            }
+            if let Some(p) = s.plan {
+                plan(self.ui, a.cut_top(PLAN), p);
+            }
         }
     }
     fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
@@ -511,6 +673,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
                 s.role = if one { Role::Radio(t.on) } else { Role::Toggle(t.on) };
                 s.detail = [title, t.sub].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(", ");
                 if !self.ui.p.sees(q) {
+                    self.knobs(t, q, tall);
                     continue;
                 }
                 let c = self.ui.c;
@@ -529,14 +692,9 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
                     self.ui.p.stroke(q, 16.0, 2.0, c.accent);
                 }
                 super::welcome::tick(self.ui, q.x + 21.0, q.y + tall + 20.0, 9.0, t.on);
-                let mut room = 48.0;
-                if let Pic::Island(i) = t.pic {
-                    if t.on && self.ui.st.cfg.general.replace_taskbar {
-                        room += EDGES;
-                        edges(self.ui, i, rect(q.right() - EDGES - 6.0, q.y + tall + 4.0, EDGES, 32.0));
-                    }
-                }
-                self.ui.text(t.name, rect(q.x + 38.0, q.y + tall + 6.0, q.w - room, 28.0), 13.5, if t.on { 600 } else { 400 }, if off { c.dim } else { c.text });
+                let room = 48.0 + self.knobs(t, q, tall);
+                let name = if matches!(t.pic, Pic::Island(Island::Ai)) && room > 80.0 { tr("AI") } else { t.name };
+                self.ui.text(name, rect(q.x + 38.0, q.y + tall + 6.0, q.w - room, 28.0), 13.5, if t.on { 600 } else { 400 }, if off { c.dim } else { c.text });
                 self.ui.para(t.sub, rect(q.x + 14.0, q.y + tall + 38.0, w - 28.0, below), 12.0, c.faint);
             }
         }
@@ -560,10 +718,90 @@ fn edges(ui: &mut Ui, i: Island, r: Rect) {
     }
 }
 
+/// A sketch of Discord's page, in its colours and its words, which are English for everybody.
+fn plan(ui: &Ui, r: Rect, what: Plan) {
+    use smooth_core::color::rgb;
+    let (grey, white, hit) = (rgb(0xb5bac1), rgb(0xffffff), ui.c.accent);
+    const SIZE: f32 = 9.5;
+    ui.p.fill(r, 10.0, rgb(0x1e1f22));
+    if what == Plan::New {
+        ui.text("Applications", rect(r.x + 12.0, r.y + 14.0, 90.0, 22.0), 11.0, 600, white);
+        let b = rect(r.right() - 116.0, r.y + 14.0, 104.0, 22.0);
+        ui.p.fill(b, 5.0, rgb(0x5865f2));
+        ui.p.stroke(b.inset(-2.0, -2.0), 7.0, 1.5, hit);
+        ui.center("New Application", b, SIZE, 600, white);
+        for n in 0..3 {
+            ui.p.fill(rect(r.x + 12.0 + n as f32 * 78.0, r.y + 48.0, 70.0, 32.0), 5.0, rgb(0x2b2d31));
+        }
+        return;
+    }
+    const SIDE: f32 = 112.0;
+    ui.p.fill(rect(r.x, r.y, SIDE, r.h), 10.0, rgb(0x17181a));
+    ui.p.fill(rect(r.x + SIDE - 12.0, r.y, 12.0, r.h), 0.0, rgb(0x17181a));
+    for (n, name) in ["General Information", "OAuth2", "Bot"].into_iter().enumerate() {
+        let q = rect(r.x + 4.0, r.y + 8.0 + n as f32 * 21.0, SIDE - 8.0, 18.0);
+        let on = n == (what != Plan::Id) as usize;
+        if on {
+            ui.p.fill(q, 4.0, rgb(0x404249));
+        }
+        ui.text(name, q.inset(4.0, 0.0), SIZE, 400, if on { white } else { grey });
+    }
+    let mut a = rect(r.x + SIDE + 9.0, r.y + 8.0, r.w - SIDE - 18.0, r.h - 16.0);
+    let mark = |q: Rect| ui.p.stroke(q, 5.0, 1.5, hit);
+    match what {
+        Plan::Id => {
+            ui.text("Application ID", a.cut_top(16.0), SIZE, 400, grey);
+            a.cut_top(3.0);
+            let q = a.cut_top(22.0);
+            mark(q);
+            ui.text("123456789…", q.inset(7.0, 0.0), SIZE, 400, white);
+            ui.right("Copy", q.inset(7.0, 0.0), SIZE, 600, white);
+        }
+        Plan::Public => {
+            let q = a.cut_top(24.0);
+            mark(q);
+            ui.text("Public Client", q.inset(7.0, 0.0), SIZE, 400, white);
+            let t = rect(q.right() - 27.0, q.cy() - 5.5, 20.0, 11.0);
+            ui.p.fill(t, 5.5, rgb(0x23a55a));
+            ui.p.circle(t.right() - 5.5, t.cy(), 4.0, white);
+        }
+        _ => {
+            ui.text("Redirects", a.cut_top(15.0), SIZE, 400, grey);
+            let q = a.cut_top(20.0);
+            mark(q);
+            ui.text(smooth_platform::discord::REDIRECT, q.inset(7.0, 0.0), SIZE, 400, white);
+            a.cut_top(10.0);
+            let b = a.cut_top(20.0).cut_right(76.0);
+            ui.p.fill(b, 4.0, rgb(0x248046));
+            mark(b.inset(-2.0, -2.0));
+            ui.center("Save Changes", b, SIZE, 600, white);
+        }
+    }
+}
 macro_rules! picks {
     ($cur:expr, $a:ident . $b:ident; $($label:expr => $val:expr),+ $(,)?) => {
         &[$(($label, $cur == $val, Rc::new(|c: &mut Config| c.$a.$b = $val) as Change)),+]
     };
+}
+
+/// What can be chosen about an island besides having it. `Menu::Island` shows it.
+pub fn choices(cfg: &Config, i: Island) -> Option<(&'static str, Vec<Pick<'static>>)> {
+    match i {
+        Island::Cpu => {
+            let now = (cfg.bar.has(Part::Cpu), cfg.bar.has(Part::Gpu));
+            let to = |name, cpu, gpu| {
+                let f: Change = Rc::new(move |c: &mut Config| {
+                    c.bar.show(Part::Cpu, cpu);
+                    c.bar.show(Part::Gpu, gpu);
+                });
+                (name, now == (cpu, gpu), f)
+            };
+            Some((tr("It shows"), vec![to(tr("Both"), true, true), to(tr("Processor"), true, false), to(tr("Graphics"), false, true)]))
+        }
+        Island::Disk => Some((tr("It shows"), picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity).to_vec())),
+        Island::Ai => Some((tr("How much to show"), picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Numbers") => Detail::Numbers, tr("Names too") => Detail::Names).to_vec())),
+        _ => None,
+    }
 }
 
 pub fn trouble(t: smooth_platform::spotify::Trouble) -> &'static str {
@@ -635,6 +873,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::Gear => tr("Vitral settings"),
+        Island::Discord => "Discord",
     }
 }
 
@@ -657,6 +896,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Tools => tools_rows(l),
         Page::Keys => keys_rows(l),
         Page::Ai => ai_rows(l),
+        Page::Links => links_rows(l),
     }
 }
 fn general_rows(l: &mut List) {
@@ -689,7 +929,7 @@ fn general_rows(l: &mut List) {
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
     l.section(tr("Privacy"));
     l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-    l.note(tr("While a song plays, its name goes to lrclib.net to find the lyrics; you can switch that off in Music. Wallhaven is asked for wallpapers only when you open the picker. The rest only if you switch it on: new versions (GitHub), weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, and the songs to come from Spotify, with your permission. Web searches open in your browser."));
+    l.note(tr("While a song plays, its name goes to lrclib.net to find the lyrics; you can switch that off in Music. Wallhaven is asked for wallpapers only when you open the picker. The rest only if you switch it on: new versions (GitHub), weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, the songs to come from Spotify, and your call in Discord with the pictures of who is in it, with your permission. Web searches open in your browser."));
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
 }
@@ -742,7 +982,7 @@ fn look_rows(l: &mut List) {
         Tile { pic: Pic::Motion(springy), name, sub, on: cfg.look.style == to, act: Act::Set(Rc::new(move |c| c.look.style = to)) }
     };
     let all = vec![
-        style(true, tr("Springy"), tr("The music opens with a small bounce, icons hop when you open an app and screenshots fly into the pill.")),
+        style(true, tr("Springy"), tr("Panels, menus and the music open with a bounce, icons hop when you open an app and screenshots fly into the pill.")),
         style(false, tr("Calm"), tr("The music and the panels just grow. Nothing bounces, hops or flies.")),
     ];
     l.tiles(tr("Character"), true, all);
@@ -818,11 +1058,19 @@ fn islands_rows(l: &mut List) {
         l.button(tr("Islands you moved"), "", tr("Put the islands back"), Act::Set(Rc::new(move |c| (c.bar.places, c.bar.below) = (usual.clone(), vec![]))));
     }
     l.section(tr("Always there"));
-    l.note(tr("Right-click anything on the bar to take it off. Here it comes back."));
-    l.parts(Island::Pill, tr("Music, notifications, codes and the volume"), &[Part::Music]);
+    l.note(tr("Light up what you want to see on each. Right-click anything on the bar to take it off."));
+    let music = cfg.bar.has(Part::Music);
+    let pill = vec![
+        Dot { glyph: g::MUSIC_NOTE, name: tr("Music"), tip: "", on: music, act: Act::Set(Rc::new(move |c| c.bar.show(Part::Music, !music))) },
+        Dot { glyph: g::NOTIFICATIONS, name: tr("Notifications"), tip: tr("What other programs tell"), on: cfg.alerts.in_pill, act: Act::Set(Rc::new(|c| c.alerts.in_pill ^= true)) },
+        Dot { glyph: g::KEY, name: tr("Login codes"), tip: tr("A code from a message is one click from the clipboard"), on: cfg.alerts.codes, act: Act::Set(Rc::new(|c| c.alerts.codes ^= true)) },
+        Dot { glyph: g::VOLUME_UP, name: tr("Volume"), tip: tr("The pill shows the volume instead of the Windows bubble"), on: cfg.general.media_keys, act: Act::Set(Rc::new(|c| c.general.media_keys ^= true)) },
+    ];
+    l.dots(Island::Pill, "", pill, None);
     l.parts(Island::Apps, "", &[Part::Desktop, Part::Bin]);
-    l.parts(Island::Status, "", &[Part::Hidden, Part::Weather, Part::Notifications, Part::Network, Part::Bluetooth, Part::Sound, Part::Battery, Part::Quick]);
-    l.button(tr("Tray icons"), tr("Which ones always show"), tr("Choose"), Act::Open(What::Quick(Quick::Tray(false))));
+    let status = l.lit(&[Part::Hidden, Part::Weather, Part::Notifications, Part::Network, Part::Bluetooth, Part::Sound, Part::Battery, Part::Quick]);
+    l.dots(Island::Status, "", status, Some((tr("Tray icons"), Act::Open(What::Quick(Quick::Tray(false))))));
+    // The last of the page: what belongs to one of them is behind its own gear.
     l.section(tr("If you want them"));
     let free = || Island::ALL.iter().copied().filter(|i| !i.fixed());
     let tile = |i: Island| {
@@ -830,24 +1078,106 @@ fn islands_rows(l: &mut List) {
         Tile { pic: Pic::Island(i), name: island_name(i), sub: "", on, act: Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })) }
     };
     l.tiles("", false, free().map(tile).collect());
-    for i in free().filter(|i| cfg.bar.order.contains(i)) {
-        if matches!(i, Island::Disk | Island::Ai | Island::Github) {
-            l.row(island_name(i), "", 0.0);
+    if l.find.is_some() {
+        // Whoever looks for it finds it as a row.
+        for i in free().filter(|i| cfg.bar.order.contains(i)) {
+            if let Some((title, v)) = choices(cfg, i) {
+                l.pick(&format!("{}: {}", island_name(i), title.to_lowercase()), "", &v);
+            }
         }
-        match i {
-            Island::Cpu => l.parts(i, "", &[Part::Cpu, Part::Gpu]),
-            Island::Disk => l.under(|l| l.pick(tr("It shows"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity))),
-            Island::Ai => l.under(|l| {
-                l.pick(
-                    tr("How much to show"),
-                    tr("A click always shows everything"),
-                    picks!(cfg.ai.detail, ai.detail; tr("Only rings") => Detail::Rings, tr("Numbers") => Detail::Numbers, tr("Names too") => Detail::Names),
-                );
-                l.button(tr("Accounts and numbers"), "", tr("AI limits"), Act::Open(What::Settings(Page::Ai)));
-            }),
-            Island::Github => l.under(|l| l.field(tr("User name"), tr("Shows public contributions of this user"), Field::Github, "GitHub")),
-            _ => {}
+        if cfg.bar.order.contains(&Island::Github) {
+            l.field(tr("GitHub user name"), tr("Shows public contributions of this user"), Field::Github, "GitHub");
         }
+    }
+}
+fn links_rows(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.note(tr("What Vitral shows of other programs. Each is optional, and can be disconnected at any time."));
+    l.section(tr("With your account"));
+    let (d, q) = (&st.discord, &st.spotify);
+    let copied = |s: &str| Act::Copy(s.into());
+    use smooth_platform::{discord, spotify};
+    let steps = [
+        Step { title: tr("Open Discord's page"), text: tr("Sign in with your usual account. It is the page for making apps, and it is free."), button: Some((tr("Open the page"), Kind::Primary, Act::Url("https://discord.com/developers/applications".into()))), ..Default::default() },
+        Step { title: tr("Create an app"), text: tr("At the top right, press “New Application”. Give it any name, Vitral for example, and press “Create”."), plan: Some(Plan::New), ..Default::default() },
+        Step { title: tr("Copy the Application ID"), text: tr("In the menu on the left go to “General Information”, and press “Copy” under Application ID."), plan: Some(Plan::Id), ..Default::default() },
+        Step { title: tr("Paste it here"), text: tr("It is a long number. It is not the Client Secret: that one is never shared with anybody."), field: Some((Field::Discord, "Application ID", tr("Only digits, 17 to 20 of them"))), ..Default::default() },
+        Step { title: tr("Turn on Public Client"), text: tr("In the menu on the left go to “OAuth2” and switch on “Public Client”."), plan: Some(Plan::Public), ..Default::default() },
+        Step {
+            title: tr("Add the address in Redirects"),
+            text: tr("On the same page press “Add Redirect”, paste http://127.0.0.1 just as it is, and press “Save Changes”. Without it Discord turns the connection down."),
+            button: Some((tr("Copy the address"), Kind::Normal, copied(discord::REDIRECT))),
+            plan: Some(Plan::Redirect),
+            ..Default::default()
+        },
+        Step {
+            title: tr("Say yes in Discord"),
+            text: tr("With Discord open, press Connect. Discord shows a window: press “Authorize” there."),
+            button: Some((if d.waiting { tr("Waiting for Discord…") } else { tr("Connect") }, Kind::Primary, Act::DiscordIn)),
+            trouble: d.trouble.map_or("", discord_trouble),
+            ..Default::default()
+        },
+    ];
+    l.service("app-discord", "Discord", tr("Who is in your call, being silent and how loud each one is"), Field::Discord, d.linked, Act::DiscordOut, &steps);
+    let steps = [
+        Step { title: tr("Open Spotify's page"), text: tr("Sign in with your account. It has to be Premium."), button: Some((tr("Open the page"), Kind::Primary, Act::Url("https://developer.spotify.com/dashboard/create".into()))), ..Default::default() },
+        Step { title: tr("Create the app"), text: tr("Give it any name. Paste this address under Redirect URI, tick “Web API” and save."), button: Some((tr("Copy the address"), Kind::Normal, copied(spotify::REDIRECT))), ..Default::default() },
+        Step { title: tr("Paste its Client ID"), text: tr("It is on the page of the app, at the top."), field: Some((Field::Spotify, "Client ID", tr("32 letters and digits"))), ..Default::default() },
+        Step {
+            title: tr("Say yes in the browser"),
+            text: tr("Press Connect and accept on the page that opens."),
+            button: Some((if q.waiting { tr("Waiting for the browser…") } else { tr("Connect") }, Kind::Primary, Act::SpotifyIn)),
+            trouble: q.trouble.map_or("", trouble),
+            ..Default::default()
+        },
+    ];
+    l.service("app-spotify", "Spotify", tr("The songs that come next"), Field::Spotify, q.linked, Act::SpotifyOut, &steps);
+
+    l.section(tr("AI limits"));
+    l.note(tr("Vitral reads these on this PC. It never enters your accounts."));
+    l.pic = Some("app-claude");
+    if st.claude_ready {
+        l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
+    } else {
+        l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
+    }
+    l.pic = Some("app-codex");
+    l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+    let programs: [(&str, &str, Option<usize>, bool, fn(&mut Config)); 2] =
+        [("app-orca", "Orca", st.found.orca, cfg.ai.orca, |c| c.ai.orca ^= true), ("app-t3", "T3 Code", st.found.t3, cfg.ai.t3, |c| c.ai.t3 ^= true)];
+    for (pic, name, found, on, change) in programs {
+        l.pic = Some(pic);
+        match found {
+            Some(n) => {
+                let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["cuenta con límites", "cuentas con límites"]));
+                l.toggle(name, &sub, on, change)
+            }
+            None => {
+                l.row(name, tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
+            }
+        }
+    }
+    for (i, s) in cfg.ai.sources.iter().enumerate() {
+        let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
+        let sub = match st.found.own.get(i) {
+            Some(0) => tr("No limits in there").to_string(),
+            Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["cuenta con límites", "cuentas con límites"]),
+            None => String::new(),
+        };
+        let gone = s.clone();
+        l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
+    }
+    l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
+    l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
+}
+pub fn discord_trouble(t: smooth_platform::discord::Trouble) -> &'static str {
+    use smooth_platform::discord::Trouble::*;
+    match t {
+        No => tr("Discord said no"),
+        Redirect => tr("The address in Redirects is missing: look at step 6"),
+        Silent => tr("Discord did not answer"),
+        Closed => tr("Discord is not open"),
     }
 }
 fn home_rows(l: &mut List) {
@@ -894,17 +1224,8 @@ fn music_rows(l: &mut List) {
     });
     l.toggle(tr("Remember what I hear"), tr("The last 100 songs, only on this PC"), cfg.widgets.heard, |c| c.widgets.heard ^= true);
     l.section("Spotify");
-    use smooth_platform::spotify::REDIRECT;
-    if st.spotify.linked {
-        l.button(tr("Spotify is connected"), tr("The music panel shows what comes next"), tr("Disconnect"), Act::SpotifyOut);
-    } else {
-        l.note(tr("To show what comes next, Spotify asks you to register an app of your own, once. It is free and needs Premium."));
-        l.button(tr("1. Create the app"), tr("On Spotify's page; any name will do"), tr("Open"), Act::Url("https://developer.spotify.com/dashboard/create".into()));
-        l.button(tr("2. Paste this as Redirect URI, and tick Web API"), REDIRECT, tr("Copy"), Act::Copy(REDIRECT.into()));
-        l.field(tr("3. Its Client ID"), tr("Shown on the page of the app"), Field::Spotify, "Client ID");
-        let label = if st.spotify.waiting { tr("Waiting for the browser…") } else { tr("Connect") };
-        l.button(tr("4. Say yes in the browser"), st.spotify.trouble.map_or("", trouble), label, Act::SpotifyIn);
-    }
+    let title = if st.spotify.linked { tr("Spotify is connected") } else { tr("Connect Spotify") };
+    l.button(title, tr("The music panel shows what comes next"), tr("Connections"), Act::Steps(Field::Spotify));
 }
 fn alerts_rows(l: &mut List) {
     let st = l.ui.st;
@@ -919,7 +1240,7 @@ fn alerts_rows(l: &mut List) {
     } else {
         l.button(tr("Screenshots"), tr("Needs “Remember what I copy”, with pictures"), tr("Tools"), Act::Open(What::Settings(Page::Tools)));
     }
-    l.seconds(tr("For how long"), tr("Notifications and screenshots"), cfg.alerts.seconds, "", 0.0);
+    l.seconds(tr("The general time"), tr("How long screenshots stay, and the apps without a time of their own"), cfg.alerts.seconds, "", 0.0);
     l.pictured_parent(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true, |l| {
         l.toggle(tr("Copy them without a click"), tr("Whatever was copied before is replaced"), cfg.alerts.code_copy, |c| c.alerts.code_copy ^= true);
     });
@@ -952,7 +1273,7 @@ fn alerts_rows(l: &mut List) {
                 continue;
             }
             let own = cfg.alerts.each.get(id).copied();
-            let sub = if own.is_some() { tr("Its own time") } else { tr("The general time") };
+            let sub = if own.is_some() { tr("Its own time") } else { tr("Follows the general time") };
             let Some(mut r) = l.seconds(name, sub, own.unwrap_or(cfg.alerts.seconds), id, 68.0) else { continue };
             let hide = l.ui.icon_button(r.cut_right(32.0).center(30.0, 30.0), g::HIDE, tr("Keep out of the pill"), Act::Set(Rc::new(move |c| c.alerts.muted.push(k.clone()))));
             (hide.tip, hide.detail) = (Some(tr("Keep out of the pill").into()), name.clone());
@@ -1010,6 +1331,11 @@ fn tools_rows(l: &mut List) {
         l.pictured(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+N, Win+S, Ctrl+Shift+Esc"), cfg.general.win_key, |c| c.general.win_key ^= true);
     }
     l.pictured("Win+Shift+F", tr("Choose wallpapers"), cfg.general.fan, |c| c.general.fan ^= true);
+    l.pick(
+        tr("Pressed keys"),
+        tr("What you press together with the Windows key lights up above the dock, on the main screen."),
+        picks!(cfg.general.show_keys, general.show_keys; tr("Off") => ShowKeys::Off, tr("On the desktop") => ShowKeys::Desktop, tr("Everywhere") => ShowKeys::Everywhere),
+    );
     l.pictured_parent("Alt+Tab", tr("Live window switcher; type to filter, the X or Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true, |l| {
         let sub = match cfg.general.alt_tab_style {
             SwitchStyle::Grid => tr("All windows as pictures, the latest first"),
@@ -1104,38 +1430,6 @@ fn weather_rows(l: &mut List) {
 fn ai_rows(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(tr("Where the numbers come from"));
-    let programs: [(&str, Option<usize>, bool, fn(&mut Config)); 2] =
-        [("Orca", st.found.orca, cfg.ai.orca, |c| c.ai.orca ^= true), ("T3 Code", st.found.t3, cfg.ai.t3, |c| c.ai.t3 ^= true)];
-    for (name, found, on, change) in programs {
-        match found {
-            Some(n) => {
-                let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["cuenta con límites", "cuentas con límites"]));
-                l.toggle(name, &sub, on, change)
-            }
-            None => {
-                l.row(name, tr("Not on this PC. It knows the limits of all accounts you use in it"), 0.0);
-            }
-        }
-    }
-    if st.claude_ready {
-        l.row("Claude Code", tr("Connected: limits update while you use it"), 0.0);
-    } else {
-        l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
-    }
-    l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
-    for (i, s) in cfg.ai.sources.iter().enumerate() {
-        let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
-        let sub = match st.found.own.get(i) {
-            Some(0) => tr("No limits in there").to_string(),
-            Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["cuenta con límites", "cuentas con límites"]),
-            None => String::new(),
-        };
-        let gone = s.clone();
-        l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
-    }
-    l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
-    l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
         for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
@@ -1150,6 +1444,7 @@ fn ai_rows(l: &mut List) {
             l.pick(&p.name, &sub, &[(tr("On the bar"), Seat::Bar), (tr("In the panel"), Seat::Panel), (tr("Hidden"), Seat::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
         }
     }
+    l.button(tr("Is one missing?"), tr("They are connected on a page of their own"), tr("Connections"), Act::Open(What::Settings(Page::Links)));
     l.section(tr("How to count"));
     l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
     l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
@@ -1288,7 +1583,9 @@ mod tests {
         for only in [false, true] {
             let mut cfg = Config::default();
             cfg.only_tools(only);
-            let st = State::new(cfg, look);
+            cfg.bar.order = Island::ALL.to_vec();
+            let mut st = State::new(cfg, look);
+            st.steps = Some(Field::Discord);
             for p in Page::ALL.into_iter().filter(|p| there(&st, *p)) {
                 let strip = |y: f32| {
                     let mut out = vec![];
@@ -1303,7 +1600,9 @@ mod tests {
                     out
                 };
                 assert!(p == Page::Keys || !strip(0.0).is_empty(), "{}", page(p).1);
-                assert_eq!(strip(0.0), strip(3900.0), "{}", page(p).1);
+                for y in (200..4000).step_by(200) {
+                    assert_eq!(strip(0.0), strip(y as f32), "{} at {y}", page(p).1);
+                }
             }
         }
     }

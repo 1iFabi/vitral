@@ -96,8 +96,8 @@ pub fn draw(ui: &mut Ui, p: Page, r: Rect) {
             v.push(clips);
             kept(v, ui)
         }
-        // A list, over all the room there is.
-        Page::Keys => {}
+        // Lists, over all the room there is.
+        Page::Keys | Page::Links => {}
         Page::Ai => {
             wall(ui, r);
             let what = What::Widget(Island::Ai);
@@ -217,6 +217,7 @@ fn desk(ui: &mut Ui, r: Rect, wide: f32, here: Page) {
             Island::Apps => Page::Bar,
             Island::Clock => Page::Home,
             Island::Ai => Page::Ai,
+            Island::Discord => Page::Links,
             _ => Page::Islands,
         };
         // Nothing leads to where one is already, nor to what is behind it.
@@ -459,6 +460,7 @@ pub fn island(ui: &mut Ui, i: Island, r: Rect) {
     let empty = match i {
         Island::Github => st.github.is_empty(),
         Island::Ai => st.accounts.is_empty(),
+        Island::Discord => st.discord.call.is_none(),
         Island::Memory | Island::Cpu | Island::Disk | Island::Network => st.stats.disks.is_empty(),
         _ => false,
     };

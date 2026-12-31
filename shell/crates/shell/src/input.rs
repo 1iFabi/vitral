@@ -857,6 +857,14 @@ impl App {
                     }
                 });
             }
+            Slide::Person(id) => {
+                let v = v * 2.0;
+                if let Some(p) = self.st.discord.call.as_mut().and_then(|c| c.people.iter_mut().find(|p| p.id == *id)) {
+                    p.volume = v;
+                }
+                self.to.discord.send(smooth_platform::discord::Cmd::Volume(id.clone(), v));
+                self.dirty |= topic::CALL;
+            }
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }
@@ -1239,7 +1247,7 @@ impl App {
         if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
-        if self.shown.menu.is_some() && self.st.field != Some(Field::Accent) {
+        if self.shown.menu.is_some() && !matches!(self.st.field, Some(Field::Accent | Field::Github)) {
             return;
         }
         if self.st.field.is_none() {
@@ -1581,6 +1589,8 @@ impl App {
                 }
             }
             Key::Peek(on) => self.peek_key(on),
+            // `message` has taken it already: seeing keys is no reason to leave a game.
+            Key::Held(_) => {}
             Key::VolumeUp => self.volume(2),
             Key::VolumeDown => self.volume(-2),
             Key::Mute => {

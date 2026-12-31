@@ -1,5 +1,6 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod caps;
 pub mod clips;
 pub mod home;
 pub mod menu;
@@ -52,6 +53,8 @@ pub mod topic {
     pub const SONG: u32 = 1 << 25;
     /// The file that is looked at, or what plays in it.
     pub const PEEK: u32 = 1 << 26;
+    /// The call in Discord.
+    pub const CALL: u32 = 1 << 27;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -85,6 +88,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Ask(s)) => menu::ask(*s).0.into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
+        What::Cap(k, _) => caps::label(*k),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -107,6 +111,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Discord) | What::Widget(I::Discord) => CALL | ICONS | VIEW,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Notes => NOTES | ICONS | CLOCK | VIEW,
@@ -131,9 +136,9 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(Menu::Colour) => VIEW | EDIT,
+        What::Menu(Menu::Colour | Menu::Island(_)) => VIEW | EDIT,
         What::Menu(_) => VIEW | ICONS,
-        What::Tip(_) => 0,
+        What::Tip(_) | What::Cap(..) => 0,
         // Its list is about what is open.
         What::Settings(Page::Alerts) => VIEW | EDIT | ICONS | UPDATE | WALL | APPS,
         What::Settings(_) => VIEW | EDIT | ICONS | UPDATE | WALL,
@@ -223,6 +228,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, TIP, 600, None).0.min(252.0).ceil() + 26.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 26.0),
+        What::Cap(k, _) => caps::size(sh, *k),
         What::Settings(_) => match st.cfg.general.settings {
             None => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
             Some([w, h]) => (w.max(settings::LEAST.0).min(ctx.w - 2.0 * crate::layout::MARGIN), h.max(settings::LEAST.1).min(ctx.h - 2.0 * crate::layout::MARGIN)),
@@ -246,7 +252,7 @@ pub fn radius(w: &What, r: smooth_core::Rect) -> f32 {
     match w {
         What::Island(smooth_core::config::Island::Apps) => 26.0,
         What::Island(_) => (h / 2.0).min(24.0),
-        What::Menu(_) => 18.0,
+        What::Menu(_) | What::Cap(..) => 18.0,
         What::Music => music::radius(r),
         What::Start => 26.0,
         What::Carried(_) => 15.0,
@@ -261,7 +267,7 @@ pub fn radius(w: &What, r: smooth_core::Rect) -> f32 {
 pub fn depth(w: &What, r: smooth_core::Rect) -> f32 {
     let k = match w {
         What::Music => r.h / 493.0,
-        What::Island(_) | What::Tip(_) | What::Nook(_) | What::Carried(_) | What::Bead(..) => 0.4,
+        What::Island(_) | What::Tip(_) | What::Nook(_) | What::Carried(_) | What::Bead(..) | What::Cap(..) => 0.4,
         What::Menu(_) => 0.5,
         _ => 0.8,
     };
@@ -299,6 +305,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
             ui.center(t, a.inset(6.0, 0.0), TIP, 600, letters)
         }
+        What::Cap(k, held) => caps::draw(ui, *k, *held),
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
     }

@@ -151,7 +151,7 @@ pub struct Memory {
     pub owed: bool,
 }
 /// The version the pages about what is new tell of. Whoever comes from an older one sees them once.
-const TOLD_OF: Version = Version(2, 3, 0);
+const TOLD_OF: Version = Version(2, 4, 0);
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
     Updated,

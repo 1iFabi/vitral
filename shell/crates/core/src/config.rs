@@ -59,6 +59,10 @@ choice!(
     LockCard { None, Music, Weather, Notifications, Power }
 );
 choice!(
+    /// Where the keys of a shortcut are shown while they are pressed.
+    ShowKeys { Off, Desktop, Everywhere }
+);
+choice!(
     /// Where the right button opens our menu.
     MenuOn { Everywhere, Desktop, Folders }
 );
@@ -175,11 +179,13 @@ pub enum Island {
     Clock,
     /// The way into the settings.
     Gear,
+    /// Who is in the call; only while there is one.
+    Discord,
 }
 
 impl Island {
     pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::User, Island::Clock, Island::Gear];
+        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::User, Island::Clock, Island::Gear, Island::Discord];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -227,6 +233,7 @@ pub struct General {
     pub menu_on: MenuOn,
     /// Space shows the file that is picked on the desktop or in a folder.
     pub peek: bool,
+    pub show_keys: ShowKeys,
     /// The fan of wallpapers: its key, and its place in the menu of the desktop.
     pub fan: bool,
     /// Only the tools: no bar, no capsule, nothing on the screen until one of them is called.
@@ -435,6 +442,8 @@ pub struct Feeds {
     pub github: String,
     /// The client id of the user's own app at Spotify.
     pub spotify: String,
+    /// The same at Discord.
+    pub discord: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
     /// How many texts and files are remembered; pinned ones do not count.
@@ -465,7 +474,7 @@ pub struct Ai {
 impl General {
     /// Nothing is asked for but what runs in processes of its own: listening for two shortcuts is enough.
     pub fn tiny(&self) -> bool {
-        self.only && !(self.search_key || self.peek || self.clips_key || self.alt_tab || self.desktop_menu)
+        self.only && !(self.search_key || self.peek || self.clips_key || self.alt_tab || self.desktop_menu || self.show_keys != ShowKeys::Off)
     }
 }
 impl Default for General {
@@ -487,6 +496,7 @@ impl Default for General {
             desktop_menu: true,
             menu_on: MenuOn::Everywhere,
             peek: true,
+            show_keys: ShowKeys::Off,
             fan: true,
             only: false,
             search_key: true,
@@ -611,7 +621,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), spotify: String::new(), calendars: vec![], clipboard: false, clipboard_kept: crate::stash::Stash::OTHERS, clipboard_pictures: true }
+        Self { github: String::new(), spotify: String::new(), discord: String::new(), calendars: vec![], clipboard: false, clipboard_kept: crate::stash::Stash::OTHERS, clipboard_pictures: true }
     }
 }
 

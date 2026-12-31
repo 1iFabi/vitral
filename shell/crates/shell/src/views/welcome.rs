@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
 use smooth_core::color::Color;
-use smooth_core::config::{Config, Glass, Island, MotionStyle, Player, Size, SwitchStyle, Theme};
+use smooth_core::config::{Config, Glass, Island, MotionStyle, Player, ShowKeys, Size, SwitchStyle, Theme};
 use smooth_core::i18n::{spanish, tr};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -32,7 +32,7 @@ const PLAYER: u8 = STYLE + 1;
 /// What is new since the last version, one thing a page. These come after an update, not in the installer.
 pub const NEWS: u8 = PLAYER + 1;
 /// How many of them have a picture. One more lists what works better.
-const PICTURED: u8 = 8;
+const PICTURED: u8 = 4;
 const LAST_NEWS: u8 = NEWS + PICTURED;
 
 pub fn size(step: u8) -> (f32, f32) {
@@ -440,6 +440,13 @@ fn page(ui: &mut Ui, step: u8) {
             title(ui, &mut a, tr("All set. Now try this"));
             say(ui, &mut a, tr("Nothing here can break anything: press, look and close."), c.text);
             say(ui, &mut a, tr("To see this again: Settings > Vitral and you."), c.dim);
+            // Somebody who has just installed it is not shown the news.
+            let mut q = a.cut_bottom(282.0);
+            let pic = q.cut_top(q.w * 385.0 / 724.0);
+            shown(ui, "news-discord", pic, 1.0);
+            q.cut_top(12.0);
+            ui.text(tr("Connect Discord and Spotify"), q.cut_top(23.0), 15.5, 600, c.text);
+            ui.para(tr("Who is in your call and which song comes next. Settings > Connections takes you there step by step."), q, 13.0, c.dim);
             let all = [
                 ("home", tr("The island with the music"), tr("Press it: your music, a timer, your to-do list, the messages and the calendar.")),
                 ("quick", tr("The island with the Wi-Fi and the sound"), tr("Press them for Wi-Fi, sound, Bluetooth, the brightness and turning the PC off.")),
@@ -471,14 +478,14 @@ fn new(st: &State, i: u8) -> New {
     let g = &st.cfg.general;
     let n = |pic, title, what, keys| New { pic, title, what, keys, on: None, flip: |_| () };
     match i {
-        0 => n("news-where", tr("The islands, above or below"), tr("Drag an island up or down, or right-click it. Each one goes where you want it, and your apps stay below."), tr("Settings > Islands")),
-        1 => n("news-alttab", tr("Four kinds of Alt+Tab"), tr("Side by side, the real window, in groups or as stained glass. Choose yours in Settings > Tools."), "Alt+Tab"),
-        2 => n("news-glass", tr("Liquid glass, made again from scratch"), tr("It is clearer, bends what is behind and lights up where you press. The one of before is still there to choose."), tr("Settings > Appearance")),
-        3 => n("news-player", tr("A new music player"), tr("The title and the lyrics fill with colour as the song goes on. If you prefer the classic one, right-click the player."), tr("Settings > Music")),
-        4 => n("news-quick", tr("New quick settings"), tr("Sound, light, connection, power and quiet, each in its own piece. Press one and it opens right there."), ""),
-        5 => New { on: Some(g.fan), flip: |c| c.general.fan ^= true, ..n("news-fan", tr("The wallpapers come out of the sides too"), tr("Take the pointer near any edge of the screen and press the keys: the fan opens from there."), "Win+Shift+F") },
-        6 => n("news-settings", tr("The settings, tidied up"), tr("Choose with a click what each island shows. Every page shows what it changes, and the search finds the rest."), ""),
-        _ => n("news-wheel", tr("Any colour you want"), tr("Choose it on the wheel, or press # and write its code, like #7aa2f7. All of Vitral takes it."), tr("Settings > Appearance")),
+        0 => n("news-discord", tr("Your Discord call, in an island"), tr("Who is in it and who speaks. Mute yourself, or turn somebody down, without leaving what you are doing."), tr("Settings > Connections")),
+        1 => n("news-links", tr("Connections, step by step"), tr("Discord, Spotify and your AI plans on one page. It tells you what to press, one step after the other."), tr("Settings > Connections")),
+        2 => n("news-gears", tr("Every island with its own gear"), tr("What it shows is chosen right there. Press the gear and see the change behind it."), tr("Settings > Islands")),
+        _ => New {
+            on: Some(g.show_keys != ShowKeys::Off),
+            flip: |c| c.general.show_keys = if c.general.show_keys == ShowKeys::Off { ShowKeys::Desktop } else { ShowKeys::Off },
+            ..n("news-keys", tr("Your keys light up"), tr("What you press together with the Windows key appears above the dock. Switch it on here, or in Settings > Tools."), "")
+        },
     }
 }
 fn news(ui: &mut Ui, step: u8) {
@@ -511,11 +518,11 @@ fn news(ui: &mut Ui, step: u8) {
     }
     if step == LAST_NEWS {
         let all = [
-            (tr("Less memory"), tr("It lets go of it sooner, also when you close the settings.")),
-            (tr("Notifications"), tr("Choose how long they stay, for all or app by app: Settings > Notifications.")),
-            (tr("Moving wallpapers"), tr("They start again by themselves if Wallpaper Engine had stayed paused.")),
-            (tr("Shadows"), tr("One switch takes them off everything: Settings > Islands.")),
-            (tr("In French"), tr("Vitral now speaks French too.")),
+            (tr("Springy bounces for real"), tr("Panels and menus now overshoot and come back: Settings > Appearance.")),
+            (tr("Windows key and Alt+Tab"), tr("They open Vitral's own over programs run as administrator too.")),
+            (tr("Search"), tr("It finds the settings of Windows by everyday words, like uninstall.")),
+            (tr("Light glass"), tr("It shows your colour in the light theme too: Settings > Appearance.")),
+            (tr("Time of notifications"), tr("It is clearer which apps follow the general time, and which have their own.")),
         ];
         let mut q = a.inset(26.0, 0.0);
         q.cut_top(8.0);
@@ -861,9 +868,9 @@ fn above_or_below(st: &State) -> (bool, bool) {
     (b.below.is_empty(), !b.below.is_empty() && b.order.iter().all(|i| *i == Island::Apps || b.below.contains(i)))
 }
 /// Those one can do without. The gear is not among them: there would be no way to change one's mind. The wallpaper has a
-/// page of its own.
+/// page of its own, and Discord has to be connected first.
 fn islands() -> impl Iterator<Item = Island> {
-    Island::ALL.iter().copied().filter(|i| !i.fixed() && !matches!(i, Island::Gear | Island::Wallpaper | Island::User))
+    Island::ALL.iter().copied().filter(|i| !i.fixed() && !matches!(i, Island::Gear | Island::Wallpaper | Island::User | Island::Discord))
 }
 /// What the cross does, and Escape. Leaving the installer half way leaves nothing behind.
 pub fn leave(step: u8, setup: bool) -> Act {

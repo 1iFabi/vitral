@@ -31,8 +31,13 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("alttab-groups-en", include_bytes!("../res/show/alttab-groups-en.jpg")),
     ("alttab-groups-es", include_bytes!("../res/show/alttab-groups-es.jpg")),
     ("alttab-live", include_bytes!("../res/show/alttab-live.jpg")),
+    ("app-claude", include_bytes!("../res/show/app-claude.png")),
+    ("app-codex", include_bytes!("../res/show/app-codex.png")),
+    ("app-discord", include_bytes!("../res/show/app-discord.png")),
     ("app-en", include_bytes!("../res/show/app-en.jpg")),
     ("app-es", include_bytes!("../res/show/app-es.jpg")),
+    ("app-orca", include_bytes!("../res/show/app-orca.png")),
+    ("app-spotify", include_bytes!("../res/show/app-spotify.png")),
     ("auto", include_bytes!("../res/show/auto.jpg")),
     ("clips-en", include_bytes!("../res/show/clips-en.jpg")),
     ("clips-es", include_bytes!("../res/show/clips-es.jpg")),
@@ -60,17 +65,13 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("menu-es", include_bytes!("../res/show/menu-es.jpg")),
     ("messages", include_bytes!("../res/show/messages.jpg")),
     ("network", include_bytes!("../res/show/network.jpg")),
-    ("news-alttab", include_bytes!("../res/show/news-alttab.jpg")),
-    ("news-fan", include_bytes!("../res/show/news-fan.jpg")),
-    ("news-glass", include_bytes!("../res/show/news-glass.jpg")),
-    ("news-player", include_bytes!("../res/show/news-player.jpg")),
-    ("news-quick-en", include_bytes!("../res/show/news-quick-en.jpg")),
-    ("news-quick-es", include_bytes!("../res/show/news-quick-es.jpg")),
-    ("news-settings-en", include_bytes!("../res/show/news-settings-en.jpg")),
-    ("news-settings-es", include_bytes!("../res/show/news-settings-es.jpg")),
-    ("news-wheel-en", include_bytes!("../res/show/news-wheel-en.jpg")),
-    ("news-wheel-es", include_bytes!("../res/show/news-wheel-es.jpg")),
-    ("news-where", include_bytes!("../res/show/news-where.jpg")),
+    ("news-discord-en", include_bytes!("../res/show/news-discord-en.jpg")),
+    ("news-discord-es", include_bytes!("../res/show/news-discord-es.jpg")),
+    ("news-gears-en", include_bytes!("../res/show/news-gears-en.jpg")),
+    ("news-gears-es", include_bytes!("../res/show/news-gears-es.jpg")),
+    ("news-keys", include_bytes!("../res/show/news-keys.jpg")),
+    ("news-links-en", include_bytes!("../res/show/news-links-en.jpg")),
+    ("news-links-es", include_bytes!("../res/show/news-links-es.jpg")),
     ("peek-en", include_bytes!("../res/show/peek-en.jpg")),
     ("peek-es", include_bytes!("../res/show/peek-es.jpg")),
     ("peek-none", include_bytes!("../res/show/peek-none.jpg")),
@@ -130,8 +131,8 @@ pub fn load(key: &str) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix(BIG) {
         return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
     }
-    // Covers of the songs to come; nowhere else is anything asked for a picture.
-    if key.starts_with("https://i.scdn.co/") {
+    // Covers of the songs to come, and who is in the call; nowhere else is anything asked for a picture.
+    if ["https://i.scdn.co/", "https://cdn.discordapp.com/avatars/"].iter().any(|a| key.starts_with(a)) {
         return image::decode(&smooth_platform::web::fetch(key, 1 << 20, |_| {}).ok()?, 96).ok();
     }
     if let Some(p) = key.strip_prefix("wall:") {

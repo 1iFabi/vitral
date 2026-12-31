@@ -162,7 +162,15 @@ impl Motion {
     }
     /// The pill growing into a panel, an island opening.
     pub fn panel(&self) -> Option<Spring> {
+        self.spring(15.0, 0.6)
+    }
+    /// The same for what comes from far across the screen, where as large a bounce would throw it about.
+    pub fn unfold(&self) -> Option<Spring> {
         self.spring(15.0, 0.78)
+    }
+    /// A panel or a menu that appears; not at all for those who like it calm, for them it just grows.
+    pub fn pop(&self) -> Option<Spring> {
+        self.spring(20.0, 0.5).filter(|s| s.zeta < 1.0)
     }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
@@ -289,6 +297,9 @@ mod tests {
     fn calm_never_overshoots() {
         let m = Motion { style: Style::Calm, ..Default::default() };
         assert_eq!(m.panel().unwrap().overshoot(), 0.0);
+        assert!(m.pop().is_none());
+        // The other one can be told from it.
+        assert!(Motion::default().panel().unwrap().overshoot() > 0.08 && Motion::default().pop().is_some());
         assert_eq!(m.emerge(1.0).unwrap().overshoot(), 0.0);
         assert!(m.hop().is_zero());
     }

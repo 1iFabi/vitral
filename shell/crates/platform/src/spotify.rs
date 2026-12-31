@@ -124,11 +124,10 @@ impl Client {
         let door = TcpListener::bind(("127.0.0.1", PORT)).map_err(|_| Trouble::Silent)?;
         door.set_nonblocking(true).map_err(|_| Trouble::Silent)?;
         let (secret, state) = (random(48).ok_or(Trouble::Silent)?, random(16).ok_or(Trouble::Silent)?);
-        let sum: Vec<u8> = sha256(secret.as_bytes()).as_bytes().chunks(2).filter_map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect();
         post(Event::Browser(format!(
             "https://accounts.spotify.com/authorize?response_type=code&client_id={client}&scope={SCOPE}&redirect_uri={}&state={state}&code_challenge_method=S256&code_challenge={}",
             encode(REDIRECT),
-            base64url(&sum)
+            challenge(&secret)
         )));
         let end = Instant::now() + Duration::from_secs(300);
         let code = loop {
@@ -253,10 +252,15 @@ impl Client {
 }
 
 /// Small hexadecimal letters nobody can guess.
-fn random(n: usize) -> Option<String> {
+pub(crate) fn random(n: usize) -> Option<String> {
     let mut b = vec![0u8; n];
     let ok = unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.is_ok();
     ok.then(|| b.iter().map(|b| format!("{b:02x}")).collect())
+}
+/// What is shown of a secret beforehand, so that only we can use what it brings.
+pub(crate) fn challenge(secret: &str) -> String {
+    let sum: Vec<u8> = sha256(secret.as_bytes()).as_bytes().chunks(2).filter_map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect();
+    base64url(&sum)
 }
 fn base64url(b: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -268,7 +272,7 @@ fn base64url(b: &[u8]) -> String {
     s
 }
 /// Lock with the key Windows keeps for this user, or open again.
-fn seal(b: &[u8], close: bool) -> Option<Vec<u8>> {
+pub(crate) fn seal(b: &[u8], close: bool) -> Option<Vec<u8>> {
     unsafe {
         let from = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
         let mut to = CRYPT_INTEGER_BLOB::default();
@@ -302,8 +306,7 @@ mod tests {
         assert_eq!(seal(&b, false).unwrap(), b"client\nsecret");
         assert!(seal(b"rubbish", false).is_none());
         // The example of RFC 7636.
-        let sum: Vec<u8> = (0..64).step_by(2).map(|i| u8::from_str_radix(&sha256(b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")[i..i + 2], 16).unwrap()).collect();
-        assert_eq!(base64url(&sum), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        assert_eq!(challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
         assert!(random(48).unwrap().len() == 96 && random(16) != random(16));
     }
     /// Everything up to Spotify itself: the page that opens, the answer of the browser, and somebody else's answer.

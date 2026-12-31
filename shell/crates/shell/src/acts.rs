@@ -54,7 +54,9 @@ impl App {
             Some((s.m.x + (p.from.x * s.scale) as i32, s.m.y + (p.from.y * s.scale) as i32))
         });
         // A menu is gone once something was chosen from it.
-        if matches!(at.slot, Slot::Menu | Slot::Sub) && !matches!(a, Act::Hex) {
+        // One about an island stays: what it does is seen behind it, and there may be a name to type.
+        let stays = matches!(self.shown.menu.as_ref().map(|m| &m.what), Some(What::Menu(Menu::Island(_)))) && matches!(a, Act::Set(_) | Act::Field(_) | Act::None);
+        if matches!(at.slot, Slot::Menu | Slot::Sub) && !matches!(a, Act::Hex) && !stays {
             self.close_menu();
         }
         // Back to where one was; only their own list leads to the first page.
@@ -84,6 +86,7 @@ impl App {
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
+            Act::Show(id) => self.show(&id),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -211,6 +214,20 @@ impl App {
             Act::SpotifyAgain(title, artist) => {
                 let _ = self.to.spotify.send(smooth_platform::spotify::Cmd::Again(title, artist));
             }
+            Act::DiscordIn => self.link_discord(),
+            Act::DiscordOut => self.to.discord.send(smooth_platform::discord::Cmd::Unlink),
+            Act::Steps(f) => {
+                let here = at.slot == Slot::Own && self.page == Page::Links;
+                let linked = if f == Field::Discord { self.st.discord.linked } else { self.st.spotify.linked };
+                self.st.steps = Some(f).filter(|_| !linked && (!here || self.st.steps != Some(f)));
+                self.dirty |= topic::VIEW;
+                if !here {
+                    self.open_from(What::Settings(Page::Links), at);
+                }
+            }
+            Act::CallMute(on) => self.to.discord.send(smooth_platform::discord::Cmd::Mute(on)),
+            Act::CallDeafen(on) => self.to.discord.send(smooth_platform::discord::Cmd::Deafen(on)),
+            Act::CallLeave => self.to.discord.send(smooth_platform::discord::Cmd::Leave),
             Act::Folder(f) => self.show_folder(f),
             Act::Sleep(when) => self.sleep_music(when),
             Act::HeardClear => self.clear_heard(),
@@ -442,12 +459,23 @@ impl App {
     fn link_spotify(&mut self) {
         self.commit_field();
         let id = self.st.cfg.feeds.spotify.clone();
-        if id.is_empty() {
+        if !app_id(Field::Spotify, &id) {
             self.say(tr("First paste the Client ID"), "");
         } else {
             (self.st.spotify.waiting, self.st.spotify.trouble) = (true, None);
             self.dirty |= topic::VIEW;
             let _ = self.to.spotify.send(smooth_platform::spotify::Cmd::Link(id));
+        }
+    }
+    pub fn link_discord(&mut self) {
+        self.commit_field();
+        let id = self.st.cfg.feeds.discord.clone();
+        if !app_id(Field::Discord, &id) {
+            self.say(tr("First paste the Application ID"), "");
+        } else {
+            (self.st.discord.waiting, self.st.discord.trouble) = (true, None);
+            self.dirty |= topic::VIEW;
+            self.to.discord.send(smooth_platform::discord::Cmd::Link(id));
         }
     }
     fn play_queued(&mut self, i: usize, uri: String) {
@@ -792,6 +820,7 @@ impl App {
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Setting => {}
             Field::Accent => self.close_menu(),
+            Field::Github if self.shown.menu.is_some() => self.close_menu(),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };
@@ -865,7 +894,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::Spotify | Field::Group => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Spotify | Field::Discord | Field::Group => self.set_field(None),
         }
     }
     /// The number of the colour there is now, ready to be typed over.
@@ -884,6 +913,7 @@ impl App {
             Field::Font => self.set(|c| c.look.font = t),
             Field::Group => self.name_group(&t),
             Field::Spotify => self.set(|c| c.feeds.spotify = t.chars().filter(|c| c.is_ascii_alphanumeric()).collect()),
+            Field::Discord => self.set(|c| c.feeds.discord = t.chars().filter(|c| c.is_ascii_digit()).collect()),
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

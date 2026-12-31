@@ -61,6 +61,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// A key of the shortcut that is being pressed, and whether it is still held.
+    Cap(u16, bool),
     Settings(Page),
     Welcome(u8),
 }
@@ -149,6 +151,8 @@ pub enum Menu {
     Music,
     /// Any colour for the interface.
     Colour,
+    /// What an island shows.
+    Island(Island),
     /// Of the desktop itself.
     Desk(Desk),
     /// When the music is to stop.
@@ -182,9 +186,11 @@ pub enum Page {
     Tools,
     Keys,
     Ai,
+    /// Other programs and services that have to be connected first.
+    Links,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [
+    pub const ALL: [Page; 12] = [
         Page::General,
         Page::Look,
         Page::Bar,
@@ -196,6 +202,7 @@ impl Page {
         Page::Tools,
         Page::Keys,
         Page::Ai,
+        Page::Links,
     ];
 }
 
@@ -216,6 +223,25 @@ pub struct Spotify {
     pub trouble: Option<os::spotify::Trouble>,
     /// The songs to come, once they are known.
     pub queue: Option<Vec<smooth_core::spotify::Next>>,
+}
+
+/// What is known from Discord's own program.
+#[derive(Clone, Debug, Default)]
+pub struct Discord {
+    pub linked: bool,
+    /// The user is being asked, in Discord.
+    pub waiting: bool,
+    pub trouble: Option<os::discord::Trouble>,
+    pub call: Option<smooth_core::discord::Call>,
+}
+
+/// Whether this can be the number of an app at Discord or at Spotify.
+pub fn app_id(f: Field, s: &str) -> bool {
+    let s = s.trim();
+    match f {
+        Field::Discord => (17..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()),
+        _ => s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()),
+    }
 }
 
 /// What is under the song.
@@ -248,6 +274,8 @@ pub enum Field {
     Github,
     /// The client id of the app at Spotify.
     Spotify,
+    /// The same at Discord.
+    Discord,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -280,6 +308,8 @@ pub enum Slide {
     IconSize,
     /// How long the messages of an app stay; without a name, those of all others.
     Told(String),
+    /// How loud somebody in the call is, by their id.
+    Person(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -441,6 +471,17 @@ pub enum Act {
     SpotifyPlay(usize, String),
     /// A song that was heard: title and artist.
     SpotifyAgain(String, String),
+    /// Ask the user, in Discord, to let us in, or give that up.
+    DiscordIn,
+    DiscordOut,
+    /// How to connect Discord or Spotify, by the field for the number of its app: on its page, or put away if it is there.
+    Steps(Field),
+    /// In the call: be silent, hear nothing, or leave it.
+    CallMute(bool),
+    CallDeafen(bool),
+    CallLeave,
+    /// To the window of this app, or start it.
+    Show(String),
     /// Show what is new in one of the user's folders, or in none.
     Folder(Option<os::apps::Folder>),
     /// Copy it and put it where the user was writing.
@@ -643,6 +684,10 @@ pub struct State {
     pub user: String,
     /// The file with their picture.
     pub face: Option<String>,
+    /// The shortcut that is being pressed or was just now.
+    pub chord: os::chord::Chord,
+    /// It began on the desktop.
+    pub chord_desk: bool,
     /// Screens with a maximised window.
     pub wide: Vec<isize>,
     /// The taskbar of Windows on the main screen, if it hides itself: how high it is, and whether it is out.
@@ -691,6 +736,9 @@ pub struct State {
     pub asking: bool,
     pub song_tab: SongTab,
     pub spotify: Spotify,
+    pub discord: Discord,
+    /// Whose steps are open among the connections.
+    pub steps: Option<Field>,
     /// The folder that is open in the panel of the user, and what is new in it once it has been read.
     pub folder: Option<os::apps::Folder>,
     pub files: Option<Vec<(String, String)>>,
@@ -836,6 +884,8 @@ impl State {
             now,
             user: String::new(),
             face: None,
+            chord: Default::default(),
+            chord_desk: false,
             wide: vec![],
             win_bar: None,
             wheel: (0.0, 0.0),
@@ -868,6 +918,8 @@ impl State {
             asking: false,
             song_tab: SongTab::Next,
             spotify: Spotify::default(),
+            discord: Discord::default(),
+            steps: None,
             folder: None,
             files: None,
             heard: vec![],

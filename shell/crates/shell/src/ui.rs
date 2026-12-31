@@ -49,6 +49,9 @@ pub mod g {
     pub const CUT: char = '\u{E8C6}';
     pub const PASTE: char = '\u{E77F}';
     pub const MIC: char = '\u{E720}';
+    pub const MIC_OFF: char = '\u{EC54}';
+    pub const HEADPHONES: char = '\u{E7F6}';
+    pub const HANG_UP: char = '\u{E778}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';

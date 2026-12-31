@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::Color;
-use smooth_core::config::{Agents, Chime, Config, Glass, Hide, Island, Lang, LiquidStyle, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Chime, Config, Glass, Hide, Island, Lang, LiquidStyle, MotionSpeed, MotionStyle, Seat, ShowKeys, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -48,6 +48,8 @@ pub enum Tick {
     /// Is what lies on the desktop still to be seen there?
     Desk,
     Tip,
+    /// The keys of a shortcut have been seen long enough.
+    Chord,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -153,6 +155,7 @@ pub struct Services {
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
     pub spotify: Sender<os::spotify::Cmd>,
+    pub discord: os::discord::To,
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
     pub stats: Sender<Option<os::stats::By>>,
@@ -236,6 +239,8 @@ pub struct App {
     pub game: bool,
     visible: bool,
     listening: bool,
+    /// Discord has been told to answer.
+    calls: bool,
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -332,6 +337,7 @@ impl App {
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             spotify: os::spotify::start(file("spotify.bin"), link.post(Msg::Spotify)),
+            discord: os::discord::start(file("discord.bin"), link.post(Msg::Discord))?,
             notes: notify::start(link.post(Msg::Notes)),
             light: power::brightness(link.post(Msg::Screens)),
             stats: jobs::stats(&link),
@@ -381,6 +387,7 @@ impl App {
             game: false,
             visible: true,
             listening: false,
+            calls: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -591,6 +598,12 @@ impl App {
             Some(What::Graphics) => Some(Island::Cpu),
             _ => None,
         };
+        // Not only while it is in sight: Discord takes back what it was told, being silent too, when we hang up.
+        let call = self.st.cfg.bar.order.contains(&Island::Discord);
+        if call != self.calls {
+            self.calls = call;
+            self.to.discord.send(os::discord::Cmd::Want(call));
+        }
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
         let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
@@ -737,6 +750,16 @@ impl App {
             Tick::Cover => taskbar::cover(),
             Tick::Desk => self.on_the_desktop(),
             Tick::Tip => self.show_tip(),
+            Tick::Chord => {
+                let c = &mut self.st.chord;
+                if !c.held() {
+                    *c = Default::default();
+                } else if !os::chord::armed() {
+                    // A program run as administrator or the lock screen got the release.
+                    c.let_go();
+                }
+                self.chord(self.st.chord);
+            }
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1074,10 +1097,14 @@ impl App {
         self.used.0 = self.st.owner.get(&h).cloned().unwrap_or_default();
     }
 
-    pub fn on_the_desktop(&mut self) {
+    /// The keyboard is with the desktop or the bar, and not with a program.
+    fn desktop_in_front(&self) -> bool {
         let front = wins::foreground();
         let ours = |s: &Overlay| s.input == front || s.below(front);
-        let desktop = front == 0 || wins::is_desktop(front) || self.screens.iter().any(ours);
+        front == 0 || wins::is_desktop(front) || self.screens.iter().any(ours)
+    }
+    pub fn on_the_desktop(&mut self) {
+        let desktop = self.desktop_in_front();
         for s in &mut self.screens {
             s.stay_on_the_desktop(desktop);
         }
@@ -1086,6 +1113,7 @@ impl App {
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
+            Msg::Key(keys::Key::Held(c)) => self.chord(c),
             Msg::Key(k) => {
                 self.key(k);
                 self.tell_glass();
@@ -1356,6 +1384,8 @@ impl App {
                     Linked(r) => {
                         let asked = st.spotify.waiting;
                         st.spotify = Spotify { linked: r == Ok(true), trouble: r.err(), ..Default::default() };
+                        // Once it works nobody needs the steps.
+                        st.steps = st.steps.filter(|f| *f != Field::Spotify || !st.spotify.linked);
                         if asked {
                             match r {
                                 Ok(_) => self.say(tr("Spotify is connected"), tr("The music panel shows what comes next")),
@@ -1366,6 +1396,41 @@ impl App {
                     }
                     Queue(Ok(v)) => (st.spotify.queue, st.spotify.trouble) = (Some(v), None),
                     Queue(Err(t)) => st.spotify.trouble = Some(t),
+                }
+            }
+            Msg::Discord(e) => {
+                use os::discord::Event::*;
+                match e {
+                    Linked(r) => {
+                        let asked = std::mem::take(&mut st.discord.waiting);
+                        (st.discord.linked, st.discord.trouble) = (r == Ok(true), r.err());
+                        st.steps = st.steps.filter(|f| *f != Field::Discord || !st.discord.linked);
+                        self.dirty |= topic::VIEW;
+                        if asked {
+                            match r {
+                                Ok(_) => self.say(tr("Discord is connected"), tr("The island comes when you are in a call")),
+                                Err(t) => self.say(crate::views::settings::discord_trouble(t), ""),
+                            }
+                        }
+                    }
+                    Call(c) => {
+                        let over = c.is_none();
+                        if st.discord.call.is_some() == over {
+                            // It comes, or goes, and the others make room.
+                            self.dirty |= topic::VIEW;
+                        }
+                        // While a slider is being dragged it knows better.
+                        let held = if let crate::input::Grab::Slide(Slide::Person(id), ..) = &self.grab { Some(id.clone()) } else { None };
+                        let was = std::mem::replace(&mut st.discord.call, c);
+                        let find = |c: &smooth_core::discord::Call| c.people.iter().find(|p| Some(&p.id) == held.as_ref()).map(|p| p.volume);
+                        if let (Some(v), Some(c)) = (was.as_ref().and_then(find), &mut st.discord.call) {
+                            c.people.iter_mut().filter(|p| Some(&p.id) == held.as_ref()).for_each(|p| p.volume = v);
+                        }
+                        self.dirty |= topic::CALL;
+                        if over && self.panel() == Some(&What::Widget(Island::Discord)) {
+                            self.close(false);
+                        }
+                    }
                 }
             }
             Msg::Wallpapers(v) => {
@@ -1534,6 +1599,25 @@ impl App {
             notify::hide_snips(self.offers_shots() || a.in_pill && !a.muted.iter().any(|m| m.starts_with(notify::SNIPPING)));
         }
     }
+    /// Show the keys of a shortcut. Not a reason to paint anything else, so it does not go through `dirty`.
+    fn chord(&mut self, c: os::chord::Chord) {
+        if !self.st.chord.held() && c.held() {
+            // What the shortcut opens comes to the front, and does not change it.
+            self.st.chord_desk = self.desktop_in_front();
+        }
+        self.st.chord = c;
+        self.cancel(Tick::Chord);
+        if c.keys().next().is_some() {
+            self.after(Tick::Chord, if c.held() { 400 } else { 900 });
+        }
+        for s in &mut self.screens {
+            if s.caps(&self.st, self.motion).is_err() {
+                // The graphics device is gone; that is dealt with there.
+                self.dirty |= topic::VIEW;
+            }
+            s.pour(&self.st);
+        }
+    }
     fn offers_shots(&self) -> bool {
         let c = &self.st.cfg;
         c.alerts.shots && c.feeds.clipboard && c.feeds.clipboard_pictures
@@ -1586,7 +1670,9 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(rest && clips, Relaxed);
         keys::PEEK.store(rest && g.peek, Relaxed);
-        if on && (g.win_key || g.only || g.fan || g.alt_tab) || rest && (g.media_keys || clips || g.peek) {
+        let show = g.show_keys != ShowKeys::Off;
+        keys::SHOW.store(rest && show, Relaxed);
+        if on && (g.win_key || g.only || g.fan || g.alt_tab) || rest && (g.media_keys || clips || g.peek || show) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2213,7 +2299,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Spotify, &c.feeds.spotify)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Spotify, &c.feeds.spotify), (Field::Discord, &c.feeds.discord)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 if !self.st.setup {
@@ -2263,7 +2349,7 @@ impl App {
         self.further = None;
         if self.shown.menu.take().is_some() {
             self.focus = None;
-            if self.st.field == Some(Field::Accent) {
+            if matches!(self.st.field, Some(Field::Accent | Field::Github)) {
                 self.set_field(None);
             }
             self.st.hex = false;
@@ -2663,7 +2749,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), g.peek, g.clips_key && c.feeds.clipboard, (c.bar.reserve_space, c.bar.maximised), c.bar.hide)
+            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), (g.peek, g.show_keys), g.clips_key && c.feeds.clipboard, (c.bar.reserve_space, c.bar.maximised), c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -3062,6 +3148,100 @@ mod tests {
             let under = a.screens[n].under().expect("something on the desktop");
             a.input(Ev::Move(under, x, y));
             assert_ne!(a.screens[n].hit(s.cx(), s.cy()).map(|p| p.0), Some(Slot::Own));
+            a.leave();
+        }
+    }
+
+    /// What an island shows is behind the gear of its tile, that of Discord leads to its steps, and they go once it is
+    /// connected. Run it alone, with `VITRAL_HOME` at an empty folder.
+    #[test]
+    #[ignore = "needs a desktop"]
+    fn the_gears_of_the_islands_lead_somewhere() {
+        use crate::surface::Place;
+        use smooth_core::config::Part;
+        std::env::var("VITRAL_HOME").expect("a folder of its own");
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let mut a = App::new(Run { trial: true, hands_off: true, ..Default::default() }).unwrap();
+            let run = |a: &mut App, ms: u64| {
+                let end = Instant::now() + Duration::from_millis(ms);
+                while Instant::now() < end {
+                    let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_NULL, Default::default(), Default::default());
+                    a.turn();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            a.st.cfg.bar.order.extend([Island::Cpu, Island::Github, Island::Discord]);
+            run(&mut a, 1500);
+            let n = a.screens.iter().position(|s| s.m.id == a.st.main).unwrap();
+            let k = a.screens[n].scale;
+            a.open(What::Settings(Page::Islands), Some(a.st.main), None);
+            // Only the tiles, so that all of them are in sight.
+            a.st.drafts.insert(Field::Setting, TextBox::new(tr("If you want them")));
+            a.dirty |= topic::EDIT;
+            run(&mut a, 1200);
+            let click = |a: &mut App, slot: Slot, what: &str, f: &dyn Fn(&Act) -> bool| {
+                let all = (0..600).flat_map(|i| [Place::Body(i), Place::Chrome(i)]);
+                let r = all.filter_map(|p| a.screens[n].spot(slot, p)).find(|s| f(&s.0.act)).unwrap_or_else(|| panic!("no {what} among {:?}", (0..600).filter_map(|i| a.screens[n].spot(slot, Place::Body(i))).map(|s| s.0.label.clone()).collect::<Vec<_>>())).1;
+                let h = if slot == Slot::Own { a.screens[n].own().unwrap() } else { a.screens[n].input };
+                let (x, y) = ((r.cx() * k) as i32, (r.cy() * k) as i32);
+                a.input(Ev::Press(h, Button::Left, x, y));
+                a.settle();
+                a.input(Ev::Release(h, Button::Left, x, y));
+                a.settle();
+                run(a, 400);
+            };
+            let gear = |i: Island| move |x: &Act| matches!(x, Act::Open(What::Menu(Menu::Island(j))) if *j == i);
+            click(&mut a, Slot::Own, "gear", &gear(Island::Cpu));
+            assert_eq!(a.shown.menu.as_ref().map(|m| &m.what), Some(&What::Menu(Menu::Island(Island::Cpu))));
+            let has = |a: &App| (a.st.cfg.bar.has(Part::Cpu), a.st.cfg.bar.has(Part::Gpu));
+            // The last of the three: only the graphics.
+            let menu = a.screens[n].surface(Slot::Menu).unwrap();
+            let last = menu.page.out.spots.last().unwrap().r.offset(menu.rect.x, menu.rect.y);
+            let (h, x, y) = (a.screens[n].input, (last.cx() * k) as i32, (last.cy() * k) as i32);
+            a.input(Ev::Press(h, Button::Left, x, y));
+            a.settle();
+            a.input(Ev::Release(h, Button::Left, x, y));
+            run(&mut a, 300);
+            assert_eq!(has(&a), (false, true));
+            assert!(a.shown.menu.is_some(), "it stays, to see what it does");
+            a.input(Ev::Key(0x1B));
+            run(&mut a, 300);
+            assert!(a.shown.menu.is_none());
+
+            // A name is typed there, and counts when the menu goes.
+            click(&mut a, Slot::Own, "gear", &gear(Island::Github));
+            click(&mut a, Slot::Menu, "field", &|x| matches!(x, Act::Field(Field::Github)));
+            assert_eq!(a.st.field, Some(Field::Github));
+            "octocats".chars().for_each(|c| a.input(Ev::Char(c)));
+            a.input(Ev::Key(0x08));
+            a.input(Ev::Key(0x0D));
+            assert!(a.shown.menu.is_none());
+            run(&mut a, 200);
+            assert_eq!((a.st.cfg.feeds.github.as_str(), a.st.field), ("octocat", None));
+
+            // Discord has its steps on a page of its own.
+            let steps = |x: &Act| matches!(x, Act::Steps(Field::Discord));
+            click(&mut a, Slot::Own, "gear", &steps);
+            assert!(a.page == Page::Links && a.st.steps == Some(Field::Discord));
+            a.st.drafts.insert(Field::Setting, TextBox::new(""));
+            a.dirty |= topic::EDIT;
+            run(&mut a, 400);
+            // Without the number of the app nobody is asked.
+            a.link_discord();
+            assert!(!a.st.discord.waiting && a.st.steps.is_some());
+            click(&mut a, Slot::Own, "button", &steps);
+            assert_eq!(a.st.steps, None);
+            click(&mut a, Slot::Own, "button", &steps);
+            a.message(Msg::Discord(os::discord::Event::Linked(Err(os::discord::Trouble::Redirect))));
+            assert!(a.st.steps.is_some(), "what went wrong is told there");
+            a.message(Msg::Discord(os::discord::Event::Linked(Ok(true))));
+            assert!(a.st.steps.is_none() && a.st.discord.linked);
+            run(&mut a, 400);
+            let left = (0..600).filter_map(|i| a.screens[n].spot(Slot::Own, Place::Body(i))).filter(|s| matches!(s.0.act, Act::DiscordIn | Act::DiscordOut)).map(|s| s.0.label.clone()).collect::<Vec<_>>();
+            assert_eq!(left, [tr("Disconnect")]);
             a.leave();
         }
     }
