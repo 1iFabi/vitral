@@ -26,6 +26,10 @@ Example: `Fix: the clock stays behind a maximised window`. Two kinds of change a
 
 From the command line, where the forms do not appear, write the same headings as the form in [`.github/ISSUE_TEMPLATE`](.github/ISSUE_TEMPLATE) and answer each one.
 
+**Looking for something to do?** The [open ideas](https://github.com/1iFabi/vitral/issues?q=is%3Aissue%20is%3Aopen%20label%3Afeature%2Cstyle%20no%3Aassignee) are free for anyone, unless somebody has said there that they take it. Say so before you start.
+
+The maintainer puts the labels: one for the kind (`feature`, `style`, `bug`, `performance`, `translation`, `documentation`) and, on ideas, one for how much it is wanted (`priority: high`, `medium` or `low`).
+
 ## Your first pull request
 
 **Something small** (a fix, a text, a translation): go straight to the pull request. **Something big, or a new look:** open an Idea first and ask. You do not have to, but it saves you from building something that does not fit Vitral.
