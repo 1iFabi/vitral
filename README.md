@@ -41,6 +41,8 @@ None of them is our work. From the Steam Workshop: [nier automata](https://steam
 
 </details>
 
+**Only want one piece?** Take just the fan of wallpapers, the search, the <kbd>Alt</kbd> + <kbd>Tab</kbd>, the Task Manager or any other tool. In the [installer](#install) choose *Only the tools* and pick the ones you want: your Windows taskbar stays as it is, and each tool stays out of sight until you open it.
+
 ## The desktop that goes with it
 
 Floating islands instead of the Windows taskbar, a dock, a search and panels. One native program for Windows 11, written in Rust: no Electron, no browser engine, no account.
@@ -133,13 +135,11 @@ Take all of it or only a few pieces: each one has its own switch.
 | **For developers** | Folders open in Orca or T3 Code, a new Orca workspace from the right click, and a word when an agent needs you. |
 | **Languages** | English, Spanish and French, the last one thanks to [Redmask1974](https://github.com/Redmask1974). |
 
-**Only want the tools?** The installer can leave the Windows taskbar as it is and add just the ones you choose: the search, the look at a file, the fan of wallpapers, the Task Manager and more.
-
 After an update Vitral shows what is new once, with pictures. It stays under *Settings > Vitral and you*.
 
 ## Install
 
-Download **vitral-shell-*version*.exe** from the [latest release](https://github.com/1iFabi/vitral/releases/latest) and open it. It goes step by step, one question at a time: what each piece is, what it changes and whether it is for you. No need to know about computers. In a hurry, go straight to the summary. At the end it shows what to try first, and the tour can be opened again under *Settings > Vitral and you*.
+Download **vitral-shell-*version*.exe** from the [latest release](https://github.com/1iFabi/vitral/releases/latest) and open it. It goes step by step, one question at a time: what each piece is, what it changes and whether it is for you. No need to know about computers. It first asks whether you want all of Vitral or *Only the tools* you pick. In a hurry, go straight to the summary. At the end it shows what to try first, and the tour can be opened again under *Settings > Vitral and you*.
 
 <img src="docs/setup.webp" width="100%" alt="Two pages of the installer: where the islands go and which Alt+Tab to use, each with pictures and an explanation">
 
