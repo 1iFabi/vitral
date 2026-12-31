@@ -2,13 +2,13 @@
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_core::config::{Island, Part, Player};
-use smooth_core::i18n::tr;
-use smooth_core::color::Color;
-use smooth_core::{rect, Rect};
-use smooth_core::removal::{self, Remove};
-use smooth_core::stash::StashKind;
+use vitral_compose::painter::Shared;
+use vitral_core::config::{Island, Part, Player};
+use vitral_core::i18n::tr;
+use vitral_core::color::Color;
+use vitral_core::{rect, Rect};
+use vitral_core::removal::{self, Remove};
+use vitral_core::stash::StashKind;
 
 struct Item {
     glyph: char,
@@ -75,7 +75,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
             if open {
                 head.push(top(g::CLOSE, tr("Close"), Act::CloseApp(id.clone())));
                 // Explorer is also the desktop, and Vitral all that is here.
-                if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) && !st.windows_on(id, monitor).iter().any(|w| st.is_own(w.hwnd)) {
+                if !id.eq_ignore_ascii_case(vitral_core::tasks::EXPLORER) && !st.windows_on(id, monitor).iter().any(|w| st.is_own(w.hwnd)) {
                     head.push(red(g::STOP, tr("End"), Act::EndTask(id.clone())));
                 }
                 v.extend(admin.map(|a| i(g::SHIELD, tr("Run as administrator"), a)));
@@ -216,7 +216,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
 
 /// The menu of the desktop, or of what lies on it.
 fn desk(st: &State, d: Desk) -> Items {
-    use smooth_platform::desktop::{Cmd, Look, New, Sort};
+    use vitral_platform::desktop::{Cmd, Look, New, Sort};
     let s = &st.desk;
     let item = |glyph, label: &str, act, mark| Some(Item { glyph, label: label.into(), act, bad: false, mark });
     let i = |glyph, label: &str, act| item(glyph, label, act, None);
@@ -351,7 +351,7 @@ fn desk(st: &State, d: Desk) -> Items {
 
 /// What is going to be made has the icon it will have here. Of a shortcut Windows only knows an empty page.
 fn kind(act: &Act) -> Option<String> {
-    use smooth_platform::desktop::{Cmd, New};
+    use vitral_platform::desktop::{Cmd, New};
     let ext = match act {
         Act::Desk(Cmd::New(New::Folder, _)) => "",
         Act::Desk(Cmd::New(New::File(ext, _), _)) => ext,
@@ -379,17 +379,17 @@ pub fn wheel_place(st: &State) -> (f32, f32) {
     let (_, c, h) = now.oklch();
     (h, (c / CHROMA).min(1.0))
 }
-fn wheel(n: u32) -> std::rc::Rc<smooth_compose::Bitmap> {
+fn wheel(n: u32) -> std::rc::Rc<vitral_compose::Bitmap> {
     let half = n as f32 / 2.0;
     let px = (0..n * n).flat_map(|i| {
         let (x, y) = ((i % n) as f32 + 0.5 - half, (i / n) as f32 + 0.5 - half);
         let c = wheel_at(y.atan2(x), (x.hypot(y) / half).min(1.0));
         [c.b, c.g, c.r, 1.0].map(|v| (v * 255.0).round() as u8)
     });
-    smooth_compose::Bitmap::new(n, n, px.collect())
+    vitral_compose::Bitmap::new(n, n, px.collect())
 }
 /// The one that leads to it.
-pub fn wheel_small(st: &State) -> std::rc::Rc<smooth_compose::Bitmap> {
+pub fn wheel_small(st: &State) -> std::rc::Rc<vitral_compose::Bitmap> {
     st.wheel_small.get_or_init(|| wheel(40)).clone()
 }
 fn colour(ui: &mut Ui) {
@@ -532,17 +532,17 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_platform::desktop::{Cmd, Picked};
+    use vitral_platform::desktop::{Cmd, Picked};
     #[test]
     fn the_wheel_gives_back_the_colour_it_was_asked_for() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let look = vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         for n in 0..24 {
             let at = (n as f32 * 0.26, n as f32 / 23.0);
             st.cfg.look.accent = wheel_at(at.0, at.1).hex();
             st.wheel = at;
             assert_eq!(wheel_place(&st), at, "the knob stays under the pointer");
-            assert!(smooth_core::color::Palette::new(true, wheel_at(at.0, at.1), 0.5).accent.contrast(Color::BLACK) > 5.0);
+            assert!(vitral_core::color::Palette::new(true, wheel_at(at.0, at.1), 0.5).accent.contrast(Color::BLACK) > 5.0);
         }
         // One that was typed has its place too, on the wheel.
         st.cfg.look.accent = "#ff0000".into();
@@ -551,7 +551,7 @@ mod tests {
     }
     #[test]
     fn what_is_new_has_its_own_icon() {
-        use smooth_platform::desktop::New;
+        use vitral_platform::desktop::New;
         let of = |n| kind(&Act::Desk(Cmd::New(n, String::new())));
         assert_eq!(of(New::Folder).as_deref(), Some("kind:"));
         assert_eq!(of(New::File("xlsx", None)).as_deref(), Some("kind:xlsx"));
@@ -560,7 +560,7 @@ mod tests {
     /// Fewer rows, but nothing that could be done before is out of reach.
     #[test]
     fn everything_is_still_there() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let look = vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.desk.paste = true;
         st.desk.terminal = true;

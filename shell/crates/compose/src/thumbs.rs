@@ -1,6 +1,6 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
-use smooth_motion::{Animated, Spring};
-use smooth_shapes::{rect, Rect};
+use vitral_motion::{Animated, Spring};
+use vitral_shapes::{rect, Rect};
 use std::ffi::c_void;
 use std::time::Instant;
 use windows::core::*;

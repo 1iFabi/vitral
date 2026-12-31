@@ -1,6 +1,6 @@
 //! Тема, шрифты и примитивы рисования (GDI) в стиле диспетчера задач Windows 11.
 use winapi::shared::windef::{HFONT, HGDIOBJ, RECT};
-use smooth_shapes::color::{Color, Palette, rgb};
+use vitral_shapes::color::{Color, Palette, rgb};
 use winapi::um::wingdi::*;
 
 mod canvas;
@@ -183,7 +183,7 @@ fn mk(face: &str, px: i32, weight: i32) -> HFONT {
 /// Есть ли в системе шрифт значков Windows 11.
 fn icon_face() -> &'static str {
     // Segoe Fluent Icons есть в Windows 11; в Windows 10 — Segoe MDL2 Assets (те же коды символов)
-    winrust_common::style::icon_face()
+    vitral_common::style::icon_face()
 }
 
 /// Vitral's own typeface, for this program only: GDI knows its weights by name.

@@ -1,11 +1,11 @@
-//! Space on a file that is picked shows it. Everything slow happens in `smooth_platform::peek`.
+//! Space on a file that is picked shows it. Everything slow happens in `vitral_platform::peek`.
 use crate::app::{App, Tick};
 use crate::state::*;
 use crate::views::topic;
-use smooth_compose::Bitmap;
-use smooth_core::config::PeekSound;
-use smooth_platform::{keys, util};
-use smooth_platform::peek::{Cmd, Event};
+use vitral_compose::Bitmap;
+use vitral_core::config::PeekSound;
+use vitral_platform::{keys, util};
+use vitral_platform::peek::{Cmd, Event};
 use std::sync::atomic::Ordering::Relaxed;
 
 impl App {
@@ -28,7 +28,7 @@ impl App {
         match e {
             Event::Show(f) => {
                 let there = self.shown.panel.as_ref().filter(|p| p.what == What::Peek).map(|p| p.monitor);
-                self.st.peek_at = f.at.map(|(x, y, side)| smooth_core::rect(x as f32, y as f32, side as f32, side as f32));
+                self.st.peek_at = f.at.map(|(x, y, side)| vitral_core::rect(x as f32, y as f32, side as f32, side as f32));
                 let home = self.st.peek_at.map(|r| util::monitor_at(r.cx() as i32, r.cy() as i32)).filter(|m| self.screen(*m).is_some());
                 let monitor = there.or(home).unwrap_or_else(|| self.here());
                 let scale = self.screen(monitor).map_or(1.0, |s| s.scale);

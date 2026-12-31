@@ -1,10 +1,10 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
-use smooth_core::i18n::tr;
-use smooth_core::store::write_atomic;
-use smooth_core::APP;
-use smooth_platform::{apps, taskbar, util};
+use vitral_core::i18n::tr;
+use vitral_core::store::write_atomic;
+use vitral_core::APP;
+use vitral_platform::{apps, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ fn shortcut() -> PathBuf {
     menu(APP)
 }
 /// The tools that open by themselves, for whoever has only those: name in both languages, and the option.
-const TOOLS: [([&str; 3], &str); 2] = [(["Vitral Wallpapers", "Fondos Vitral", "Fonds Vitral"], crate::fan::FLAG), (["Vitral Task Manager", "Administrador de tareas Vitral", "Gestionnaire des tâches Vitral"], winrust_tasks::FLAG)];
+const TOOLS: [([&str; 3], &str); 2] = [(["Vitral Wallpapers", "Fondos Vitral", "Fonds Vitral"], crate::fan::FLAG), (["Vitral Task Manager", "Administrador de tareas Vitral", "Gestionnaire des tâches Vitral"], vitral_tasks::FLAG)];
 /// Shortcuts for them, those that were chosen.
 fn tools(exe: &str, on: [bool; 2]) -> Done {
     for ((names, how), on) in TOOLS.into_iter().zip(on) {
@@ -72,7 +72,7 @@ fn tools(exe: &str, on: [bool; 2]) -> Done {
             let _ = std::fs::remove_file(menu(n));
         }
         if on {
-            apps::write_link(&menu(names[if smooth_core::i18n::french() { 2 } else { smooth_core::i18n::spanish() as usize }]), exe, how, tr("A tool of Vitral"))?;
+            apps::write_link(&menu(names[if vitral_core::i18n::french() { 2 } else { vitral_core::i18n::spanish() as usize }]), exe, how, tr("A tool of Vitral"))?;
         }
     }
     Ok(())
@@ -82,7 +82,7 @@ fn tools(exe: &str, on: [bool; 2]) -> Done {
 fn stop(file: &Path) -> Done {
     let gone = call(Call::Quit).is_none_or(|pid| crate::guard::ended(pid, Duration::from_secs(6)));
     // An open Task Manager is this same file, perhaps as administrator. Windows lets it be renamed, not overwritten.
-    if gone && winrust_tasks::is_open() {
+    if gone && vitral_tasks::is_open() {
         let old = file.with_extension("old.exe");
         let _ = std::fs::remove_file(&old);
         let _ = std::fs::rename(file, old);
@@ -142,7 +142,7 @@ pub fn install() -> Done {
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
-    let g = smooth_core::config::Config::load(&crate::app::file("config.toml")).general;
+    let g = vitral_core::config::Config::load(&crate::app::file("config.toml")).general;
     tools(&path, [g.only && g.fan, g.only && g.tasks])?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
@@ -320,7 +320,7 @@ fn git_bash() -> Option<PathBuf> {
 pub fn claude_line() {
     let mut json = String::new();
     let _ = std::io::stdin().read_to_string(&mut json);
-    let plan = smooth_core::usage::claude(&json, util::now());
+    let plan = vitral_core::usage::claude(&json, util::now());
     if plan.is_some() {
         let _ = write_atomic(&crate::jobs::claude_file(), json.as_bytes());
     }
@@ -338,8 +338,8 @@ pub fn claude_line() {
         }
     }
     let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-    let ai = smooth_core::config::Config::load(&crate::app::file("config.toml")).ai;
-    let left = if ai.count == smooth_core::config::Count::Left { " left" } else { "" };
+    let ai = vitral_core::config::Config::load(&crate::app::file("config.toml")).ai;
+    let left = if ai.count == vitral_core::config::Count::Left { " left" } else { "" };
     let mut out = v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude").to_string();
     for w in plan.iter().flat_map(|p| &p.windows) {
         out += &format!(" · {} {:.0}%{left}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);

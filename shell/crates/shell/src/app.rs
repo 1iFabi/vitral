@@ -8,21 +8,21 @@ use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
-use smooth_compose::{Bitmap, Gfx};
-use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::Color;
-use smooth_core::config::{Agents, Chime, Config, Glass, Hide, Island, Lang, LiquidStyle, MotionSpeed, MotionStyle, Seat, ShowKeys, Theme};
-use smooth_core::edit::TextBox;
-use smooth_core::i18n::tr;
-use smooth_core::release::{Memory, News, Version};
-use smooth_core::stash::StashKind;
-use smooth_core::store::{self, KeptTimer};
-use smooth_core::tray_menu::{self, Foreground, MenuFocus};
-use smooth_core::usage::{self, Turn};
-use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Speed, Style};
-use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use vitral_compose::{Bitmap, Gfx};
+use vitral_core::agents::{Agent, Phase};
+use vitral_core::color::Color;
+use vitral_core::config::{Agents, Chime, Config, Glass, Hide, Island, Lang, LiquidStyle, MotionSpeed, MotionStyle, Seat, ShowKeys, Theme};
+use vitral_core::edit::TextBox;
+use vitral_core::i18n::tr;
+use vitral_core::release::{Memory, News, Version};
+use vitral_core::stash::StashKind;
+use vitral_core::store::{self, KeptTimer};
+use vitral_core::tray_menu::{self, Foreground, MenuFocus};
+use vitral_core::usage::{self, Turn};
+use vitral_core::{rect, Rect};
+use vitral_motion::{Motion, Speed, Style};
+use vitral_platform as os;
+use vitral_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -251,7 +251,7 @@ pub struct App {
     pub tapped: Option<Instant>,
     /// The song whose words are shown or asked for, and the words of those before.
     song: String,
-    songs: HashMap<String, Vec<smooth_core::lyrics::Line>>,
+    songs: HashMap<String, Vec<vitral_core::lyrics::Line>>,
     /// The line in the middle of the open words, and since when somebody reads elsewhere in them.
     pub sung: Option<usize>,
     pub strayed: Option<Instant>,
@@ -271,7 +271,7 @@ pub struct App {
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
-    pub shots: smooth_core::stash::ShotOffers,
+    pub shots: vitral_core::stash::ShotOffers,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -634,7 +634,7 @@ impl App {
         }
         if let Some(t) = self.st.track.as_ref().filter(|t| t.playing && (sings || self.visible && !self.game && self.st.cfg.widgets.island || self.panel() == Some(&What::Players))) {
             let now = t.now() + crate::views::music::EARLY;
-            if let Some(s) = smooth_core::lyrics::next(&self.st.lyrics, now, t.duration) {
+            if let Some(s) = vitral_core::lyrics::next(&self.st.lyrics, now, t.duration) {
                 self.later(Tick::Line, (s * 1000.0) as u64 + 5);
             }
         }
@@ -686,8 +686,8 @@ impl App {
             }
             Tick::Heard => {
                 if let Some(t) = self.st.track.as_ref().filter(|_| self.st.cfg.widgets.heard && self.hearing.is_some()) {
-                    let song = smooth_core::heard::Song { title: t.title.clone(), artist: t.artist.clone(), app: t.app.clone(), at: util::now() };
-                    smooth_core::heard::add(&mut self.st.heard, song);
+                    let song = vitral_core::heard::Song { title: t.title.clone(), artist: t.artist.clone(), app: t.app.clone(), at: util::now() };
+                    vitral_core::heard::add(&mut self.st.heard, song);
                     self.unsaved.heard = true;
                     self.after(Tick::Save, 5000);
                     self.dirty |= topic::SONG;
@@ -828,7 +828,7 @@ impl App {
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
-                let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
+                let now = vitral_platform::agents::root().and_then(|r| vitral_platform::agents::stamp(&r));
                 if now != self.agents_at {
                     self.agents_at = now;
                     jobs::agents(&self.link);
@@ -984,7 +984,7 @@ impl App {
             Ev::Call(Call::Peek) => self.peek_key(!keys::PEEKING.load(Relaxed)),
             Ev::Colour(c) => {
                 self.wall_told = Some(Instant::now());
-                self.st.accent = smooth_core::color::rgb(c);
+                self.st.accent = vitral_core::color::rgb(c);
                 self.look();
                 self.restyle();
             }
@@ -1422,7 +1422,7 @@ impl App {
                         // While a slider is being dragged it knows better.
                         let held = if let crate::input::Grab::Slide(Slide::Person(id), ..) = &self.grab { Some(id.clone()) } else { None };
                         let was = std::mem::replace(&mut st.discord.call, c);
-                        let find = |c: &smooth_core::discord::Call| c.people.iter().find(|p| Some(&p.id) == held.as_ref()).map(|p| p.volume);
+                        let find = |c: &vitral_core::discord::Call| c.people.iter().find(|p| Some(&p.id) == held.as_ref()).map(|p| p.volume);
                         if let (Some(v), Some(c)) = (was.as_ref().and_then(find), &mut st.discord.call) {
                             c.people.iter_mut().filter(|p| Some(&p.id) == held.as_ref()).for_each(|p| p.volume = v);
                         }
@@ -1449,13 +1449,13 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_spanish(match cfg.general.language {
+        vitral_core::i18n::set_spanish(match cfg.general.language {
             Lang::Auto => sys.spanish,
             Lang::En | Lang::Fr => false,
             Lang::Es => true,
         });
         if cfg.general.language == Lang::Fr || (cfg.general.language == Lang::Auto && os::util::french_windows()) {
-            smooth_core::i18n::set_french();
+            vitral_core::i18n::set_french();
         }
         let dark = match cfg.look.theme {
             Theme::Dark => true,
@@ -1463,7 +1463,7 @@ impl App {
             Theme::Auto => sys.dark,
         };
         let accent = match cfg.look.accent.as_str() {
-            "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
+            "windows" => sys.accent.map(|c| vitral_core::color::readable(vitral_core::color::rgb(c))),
             c => Color::parse(c),
         };
         let accent = accent.unwrap_or(self.st.accent);
@@ -1480,13 +1480,13 @@ impl App {
         os::lock::plan(&self.st.lock_plan());
         self.gfx.shared.halo.set(dark && sys.transparency && cfg.look.glass == Glass::Liquid && cfg.look.liquid == LiquidStyle::Clear);
         let pal = cfg.look.palette(dark, accent);
-        if std::mem::replace(&mut self.st.pal, pal) != pal && winrust_tasks::is_open() {
+        if std::mem::replace(&mut self.st.pal, pal) != pal && vitral_tasks::is_open() {
             self.dress_tasks();
         }
     }
     /// The Task Manager is a program of its own: it finds the colours and the typeface in a file.
     pub fn dress_tasks(&self) {
-        winrust_tasks::wear(&file("tasks"), self.st.pal.dark, self.st.pal.accent, &self.st.cfg.look.font);
+        vitral_tasks::wear(&file("tasks"), self.st.pal.dark, self.st.pal.accent, &self.st.cfg.look.font);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1679,7 +1679,7 @@ impl App {
         }
         // Not in a game: every move of the mouse would come by here first.
         if rest && g.desktop_menu {
-            use smooth_core::config::MenuOn;
+            use vitral_core::config::MenuOn;
             os::desktop::ON_DESKTOP.store(g.menu_on != MenuOn::Folders, Relaxed);
             os::desktop::IN_FOLDERS.store(g.menu_on != MenuOn::Desktop, Relaxed);
             os::desktop::start(self.link.post(Msg::Desktop));
@@ -1738,7 +1738,7 @@ impl App {
     fn mend_pins(&mut self) {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
+        let mend = |v: &[String]| vitral_core::tasks::mend(v, &st.shortcuts, &apps);
         let bar = st.cfg.bar.pins.as_deref().map(mend);
         st.taskbar_pins = mend(&st.taskbar_pins);
         self.set(|c| c.bar.pins = bar);
@@ -1759,8 +1759,8 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
         for w in &list {
-            let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
-            let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
+            let own = vitral_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
+            let app = || vitral_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
             let id = own.or_else(app).unwrap_or_else(|| {
                 // A pinned program that is not in the app list goes by its path.
                 if !w.exe.is_empty() {
@@ -1776,11 +1776,11 @@ impl App {
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
             // of one's own is in the settings.
-            smooth_core::tasks::pins_first(&mut st.order, &pins);
+            vitral_core::tasks::pins_first(&mut st.order, &pins);
             self.pins_were.clone_from(&pins);
         }
         pins.extend(st.guests.iter().flatten().filter(|g| !st.pins().contains(g)).cloned());
-        let tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        let tasks = vitral_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
         for id in owner.values() {
             if id.contains(":\\") && !st.apps.iter().any(|a| a.id == *id) && !st.names.contains_key(id) {
                 st.names.insert(id.clone(), util::file_stem(id));
@@ -2015,7 +2015,7 @@ impl App {
     fn sing(&mut self) {
         let w = &self.st.cfg.widgets;
         let song = match &self.st.track {
-            Some(t) if (w.music && w.lyrics || w.island || self.panel() == Some(&What::Players) && (w.lyrics || w.words)) && t.duration > 0.0 && !t.title.is_empty() && !t.artist.is_empty() && smooth_core::lyrics::sings(&t.app) => format!("{}\n{}", t.artist, t.title),
+            Some(t) if (w.music && w.lyrics || w.island || self.panel() == Some(&What::Players) && (w.lyrics || w.words)) && t.duration > 0.0 && !t.title.is_empty() && !t.artist.is_empty() && vitral_core::lyrics::sings(&t.app) => format!("{}\n{}", t.artist, t.title),
             _ => String::new(),
         };
         if song != self.song {
@@ -2046,7 +2046,7 @@ impl App {
         if self.panel() != Some(&What::Players) || self.st.song_tab != SongTab::Words || self.strayed.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
             return;
         }
-        let line = self.st.track.as_ref().and_then(|t| smooth_core::lyrics::at(&self.st.lyrics, t.now() + crate::views::music::EARLY));
+        let line = self.st.track.as_ref().and_then(|t| vitral_core::lyrics::at(&self.st.lyrics, t.now() + crate::views::music::EARLY));
         if line == self.sung {
             return;
         }
@@ -2063,11 +2063,11 @@ impl App {
                 self.hush();
             }
         }
-        let now = self.st.track.as_ref().filter(|t| t.playing && !t.title.is_empty() && smooth_core::lyrics::sings(&t.app)).map(|t| (t.artist.clone(), t.title.clone()));
+        let now = self.st.track.as_ref().filter(|t| t.playing && !t.title.is_empty() && vitral_core::lyrics::sings(&t.app)).map(|t| (t.artist.clone(), t.title.clone()));
         if now != self.hearing {
             self.cancel(Tick::Heard);
             if now.is_some() {
-                self.after(Tick::Heard, smooth_core::heard::SECONDS * 1000);
+                self.after(Tick::Heard, vitral_core::heard::SECONDS * 1000);
             }
             self.hearing = now;
         }
@@ -2451,7 +2451,7 @@ impl App {
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
-            if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
+            if let Some(d) = vitral_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
                 let copied = self.st.cfg.alerts.code_copy && self.copy(&d);
@@ -2470,7 +2470,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: vitral_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
         let until = Instant::now() + self.st.cfg.alerts.time("");
         self.st.tell(Toast { note: n, until, to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
@@ -2579,7 +2579,7 @@ impl App {
                 let limit = |used| crate::views::bar::limit(&self.st.cfg.ai, used);
                 match t {
                     Turn::NearlyOut if w.resets_at > now => {
-                        self.say(&format!("{name}: {}", tr("limit nearly used up")), &format!("{what}: {}, {} {}", limit(w.used), tr("resets in"), smooth_core::date::span(w.resets_at - now)))
+                        self.say(&format!("{name}: {}", tr("limit nearly used up")), &format!("{what}: {}, {} {}", limit(w.used), tr("resets in"), vitral_core::date::span(w.resets_at - now)))
                     }
                     Turn::NearlyOut => self.say(&format!("{name}: {}", tr("limit nearly used up")), &format!("{what}: {}", limit(w.used))),
                     Turn::Fresh => self.say(&format!("{name}: {}", tr("limit is back")), &what),
@@ -2592,7 +2592,7 @@ impl App {
         let was = std::mem::replace(&mut self.st.agents, now);
         self.dirty |= topic::APPS | topic::PILL;
         let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
-        let mut news = smooth_core::agents::news(&was, now);
+        let mut news = vitral_core::agents::news(&was, now);
         news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
         let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
@@ -2712,7 +2712,7 @@ impl App {
         unsafe {
             let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
         }
-        let len = smooth_core::date::exact(t.total);
+        let len = vitral_core::date::exact(t.total);
         self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
         self.dirty |= topic::TIMER;
     }
@@ -2915,7 +2915,7 @@ mod tests {
             let mut shown = (false, false, false);
             if there {
                 let id = a.st.owner[&open[0]].clone();
-                a.open_soft(What::Windows(id), a.here(), smooth_core::rect(600.0, 800.0, 40.0, 40.0));
+                a.open_soft(What::Windows(id), a.here(), vitral_core::rect(600.0, 800.0, 40.0, 40.0));
                 until(&mut a, 400, &|_| false);
                 shown.0 = a.panel().is_some();
                 let at = crate::acts::At { monitor: a.here(), slot: Slot::Pop, from: Default::default(), x: 0.0, y: 0.0 };
@@ -2956,7 +2956,7 @@ mod tests {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             };
-            a.st.cfg.general.alt_tab_style = smooth_core::config::SwitchStyle::Groups;
+            a.st.cfg.general.alt_tab_style = vitral_core::config::SwitchStyle::Groups;
             run(&mut a, 300);
             let front = wins::foreground();
             let open = |a: &mut App| {
@@ -3158,7 +3158,7 @@ mod tests {
     #[ignore = "needs a desktop"]
     fn the_gears_of_the_islands_lead_somewhere() {
         use crate::surface::Place;
-        use smooth_core::config::Part;
+        use vitral_core::config::Part;
         std::env::var("VITRAL_HOME").expect("a folder of its own");
         unsafe {
             RoInitialize(RO_INIT_SINGLETHREADED).unwrap();

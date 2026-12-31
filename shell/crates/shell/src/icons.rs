@@ -1,6 +1,6 @@
 //! Where pictures come from. A key is an app id, a path, or one of these prefixes.
-use smooth_platform::image::Pixels;
-use smooth_platform::{apps, image};
+use vitral_platform::image::Pixels;
+use vitral_platform::{apps, image};
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 /// Pixels of an app icon; depends on how fine the screens are.
@@ -117,7 +117,7 @@ pub fn load(key: &str) -> Option<Pixels> {
         return image::decode(SHOWN.iter().find(|s| s.0 == p)?.1, 1400).ok();
     }
     if key.starts_with(NOW) {
-        let p = smooth_platform::wallpaper::main_view(1120, 630).ok()?;
+        let p = vitral_platform::wallpaper::main_view(1120, 630).ok()?;
         if !key.starts_with(SOFT) {
             return Some(p);
         }
@@ -133,7 +133,7 @@ pub fn load(key: &str) -> Option<Pixels> {
     }
     // Covers of the songs to come, and who is in the call; nowhere else is anything asked for a picture.
     if ["https://i.scdn.co/", "https://cdn.discordapp.com/avatars/"].iter().any(|a| key.starts_with(a)) {
-        return image::decode(&smooth_platform::web::fetch(key, 1 << 20, |_| {}).ok()?, 96).ok();
+        return image::decode(&vitral_platform::web::fetch(key, 1 << 20, |_| {}).ok()?, 96).ok();
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();

@@ -1,9 +1,9 @@
 //! What opens from the user's picture: their folders with what is new in them, and the way out.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::i18n::tr;
-use smooth_core::rect;
-use smooth_platform::apps::Folder;
+use vitral_core::i18n::tr;
+use vitral_core::rect;
+use vitral_platform::apps::Folder;
 
 const W: f32 = 352.0;
 const PAD: f32 = 16.0;

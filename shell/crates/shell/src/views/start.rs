@@ -2,8 +2,8 @@
 //! only the line and the four buttons.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::i18n::tr;
-use smooth_core::{rect, search, Rect};
+use vitral_core::i18n::tr;
+use vitral_core::{rect, search, Rect};
 
 const W: f32 = 520.0;
 const PAD: f32 = 14.0;
@@ -139,7 +139,7 @@ fn list(ui: &mut Ui, mut a: Rect, k: f32) {
     }
 }
 /// A name with the letters that were typed underlined.
-fn name(ui: &mut Ui, r: Rect, title: &str, query: &str, ink: smooth_core::color::Color, size: f32) {
+fn name(ui: &mut Ui, r: Rect, title: &str, query: &str, ink: vitral_core::color::Color, size: f32) {
     let letters: Vec<char> = title.chars().collect();
     let spots = search::spots(query, title);
     let whole = |a: usize, b: usize| letters[a..b].iter().collect::<String>();

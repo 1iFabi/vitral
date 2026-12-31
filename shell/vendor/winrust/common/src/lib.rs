@@ -1,5 +1,5 @@
 //! Code shared by the WinRust programs: the language switch (`t!`, `tf!`, `lang!`, `en!`), the NTFS MFT reader, Win+D.
-//! Use it with `#[macro_use] extern crate winrust_common;` at the crate root.
+//! Use it with `#[macro_use] extern crate vitral_common;` at the crate root.
 //!
 //! The language of %ProgramData%\WinRust\lang.txt ("en", "ru", "ja", "pt", "zh", ..., "uk", written by the language list in the
 //! installer and in rust-settings); until one is picked, the Windows display language (English if untranslated).

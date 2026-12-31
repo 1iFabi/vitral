@@ -1,10 +1,10 @@
 //! The slit on the desktop, just above the dock: a line of glass that rises under the pointer and leads to the wallpapers.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::Bitmap;
-use smooth_core::color::{accent as accent_of, Color};
-use smooth_core::i18n::tr;
-use smooth_core::{rect, Rect};
+use vitral_compose::Bitmap;
+use vitral_core::color::{accent as accent_of, Color};
+use vitral_core::i18n::tr;
+use vitral_core::{rect, Rect};
 
 const LINE: (f32, f32) = (120.0, 6.0);
 const OPEN: (f32, f32) = (236.0, 58.0);
@@ -55,7 +55,7 @@ pub fn draw(ui: &mut Ui, open: bool) {
         // Half a window: the other half would be below the line it stands on.
         ui.p.clip(rect(a.x, a.y, 92.0, hub.1 - a.y));
         let petals: Vec<_> = tones.iter().enumerate().map(|(i, c)| (*c, (i as f32 - 3.0) * 28f32.to_radians(), 1.0)).collect();
-        ui.p.rose(hub, 0.62, smooth_compose::fan::Side::Bottom, 1.0, &petals);
+        ui.p.rose(hub, 0.62, vitral_compose::fan::Side::Bottom, 1.0, &petals);
         ui.p.unclip();
         ui.text(label, rect(a.x + 94.0, a.y, a.w - 106.0, a.h), 13.5, 600, ui.c.text);
     } else {
@@ -84,7 +84,7 @@ mod tests {
     }
     #[test]
     fn a_black_wallpaper_gets_colours_too() {
-        let accent = smooth_core::color::rgb(0x7aa2f7);
+        let accent = vitral_core::color::rgb(0x7aa2f7);
         let black = Bitmap::new(8, 8, [0, 0, 0, 255].repeat(64));
         let t = tones(Some(&black), accent);
         assert_eq!(t, tones(None, accent));

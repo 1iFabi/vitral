@@ -2,9 +2,9 @@
 //! bottom while the chosen window itself is seen in its place.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::SwitchStyle;
-use smooth_core::i18n::tr;
-use smooth_core::{rect, Rect};
+use vitral_core::config::SwitchStyle;
+use vitral_core::i18n::tr;
+use vitral_core::{rect, Rect};
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;

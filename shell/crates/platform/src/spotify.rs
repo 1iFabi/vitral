@@ -1,8 +1,8 @@
 //! The songs to come. Windows does not know them, so Spotify's own service is asked, with the user's permission.
 use crate::util::{sha256, thread};
 use crate::{web, Post};
-use smooth_core::search::encode;
-use smooth_core::spotify::{answer, before, device, found, jump, plays, queue, steps, tokens, Next, Tokens};
+use vitral_core::search::encode;
+use vitral_core::spotify::{answer, before, device, found, jump, plays, queue, steps, tokens, Next, Tokens};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -115,7 +115,7 @@ impl Client {
         if let Some(r) = t.refresh {
             self.refresh = r;
             if let Some(b) = seal(format!("{}\n{}", self.client, self.refresh).as_bytes(), true) {
-                let _ = smooth_core::store::write_atomic(&self.file, &b);
+                let _ = vitral_core::store::write_atomic(&self.file, &b);
             }
         }
         self.access = Some((t.access, Instant::now() + Duration::from_secs(t.seconds.saturating_sub(60))));
@@ -149,8 +149,8 @@ impl Client {
             let n = s.read(&mut b).unwrap_or(0);
             let a = answer(&String::from_utf8_lossy(&b[..n]), &state);
             let (code, say) = match &a {
-                Some(Ok(_)) => ("200 OK", smooth_core::i18n::tr("Spotify is connected. You can close this page.")),
-                Some(Err(())) => ("200 OK", smooth_core::i18n::tr("Spotify is not connected. You can close this page.")),
+                Some(Ok(_)) => ("200 OK", vitral_core::i18n::tr("Spotify is connected. You can close this page.")),
+                Some(Err(())) => ("200 OK", vitral_core::i18n::tr("Spotify is not connected. You can close this page.")),
                 None => ("404 Not Found", ""),
             };
             let page = format!("<!doctype html><meta charset=utf-8><title>Vitral</title><body style=\"font:18px system-ui;background:#10131c;color:#eee;display:grid;place-items:center;height:90vh\">{say}");

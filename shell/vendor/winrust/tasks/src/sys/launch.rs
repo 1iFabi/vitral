@@ -70,7 +70,7 @@ pub fn properties(path: &str) {
 
 /// The Task Manager of Windows, for when this one cannot go on.
 pub fn start_real_taskmgr() {
-    let exe = wide(&format!(r"{}\Taskmgr.exe", winrust_common::launch::system32_dir()));
+    let exe = wide(&format!(r"{}\Taskmgr.exe", vitral_common::launch::system32_dir()));
     unsafe { winapi::um::shellapi::ShellExecuteW(null_mut(), wide("open").as_ptr(), exe.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
 }
 

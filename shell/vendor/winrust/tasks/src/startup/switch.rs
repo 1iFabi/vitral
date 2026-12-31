@@ -51,7 +51,7 @@ fn asks(it: &Item, error: u32, admin: bool) -> bool {
 }
 
 fn elevated(it: &Item, on: bool, owner: usize) -> Result<(), u32> {
-    let args = [FLAG, if on { "on" } else { "off" }, &it.key()].map(winrust_common::launch::quoted_arg).join(" ");
+    let args = [FLAG, if on { "on" } else { "off" }, &it.key()].map(vitral_common::launch::quoted_arg).join(" ");
     match sys::run_as_admin(owner, &args)? {
         0 => Ok(()),
         e => Err(e),

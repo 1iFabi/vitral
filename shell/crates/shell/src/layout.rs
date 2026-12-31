@@ -2,10 +2,10 @@
 use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
-use smooth_compose::painter::Shared;
-use smooth_core::config::{Balance, End, Hide, Island, Maximised, Place};
-use smooth_core::layout::{fit_apps, side_by_side};
-use smooth_core::{rect, Rect};
+use vitral_compose::painter::Shared;
+use vitral_core::config::{Balance, End, Hide, Island, Maximised, Place};
+use vitral_core::layout::{fit_apps, side_by_side};
+use vitral_core::{rect, Rect};
 
 pub const GAP: f32 = 8.0;
 /// Around panels and menus.
@@ -581,13 +581,13 @@ pub fn launcher(ctx: Ctx, s: (f32, f32)) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_compose::Gfx;
+    use vitral_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let look = vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.main = 1;
-        st.track = Some(smooth_platform::media::Track { title: "A rather long title of a song".into(), artist: "Somebody".into(), playing: true, app: String::new(), cover: None, position: 0.0, duration: 0.0, at: std::time::Instant::now(), can_next: true, can_prev: true, can_seek: true, sources: 1 });
-        st.tasks = (0..7).map(|i| smooth_core::tasks::Task { id: format!("app{i}"), windows: vec![i], pinned: false }).collect();
+        st.track = Some(vitral_platform::media::Track { title: "A rather long title of a song".into(), artist: "Somebody".into(), playing: true, app: String::new(), cover: None, position: 0.0, duration: 0.0, at: std::time::Instant::now(), can_next: true, can_prev: true, can_seek: true, sources: 1 });
+        st.tasks = (0..7).map(|i| vitral_core::tasks::Task { id: format!("app{i}"), windows: vec![i], pinned: false }).collect();
         (Ctx { apps: 0, monitor: 1, w, h }, st)
     }
     #[test]
@@ -636,7 +636,7 @@ mod tests {
                     _ => {}
                 }
                 let before = islands(&st, &sh, &mut ctx, None);
-                st.lyrics = smooth_core::lyrics::parse("[00:00.00] when the evening opened like a door and nobody asked us where we were going");
+                st.lyrics = vitral_core::lyrics::parse("[00:00.00] when the evening opened like a door and nobody asked us where we were going");
                 assert_eq!(islands(&st, &sh, &mut ctx, None), before, "it was not asked for");
                 st.cfg.widgets.island = true;
                 let get = places(&st, &mut ctx);
@@ -863,10 +863,10 @@ mod tests {
             }
             // It survives being written down.
             st.cfg.repair();
-            assert_eq!(smooth_core::config::Config::parse(&toml_of(&st.cfg)).bar.places, st.cfg.bar.places);
+            assert_eq!(vitral_core::config::Config::parse(&toml_of(&st.cfg)).bar.places, st.cfg.bar.places);
         }
     }
-    fn toml_of(c: &smooth_core::config::Config) -> String {
+    fn toml_of(c: &vitral_core::config::Config) -> String {
         let f = std::env::temp_dir().join(format!("vitral-places-{}.toml", std::process::id()));
         c.save(&f).unwrap();
         let t = std::fs::read_to_string(&f).unwrap();
@@ -929,13 +929,13 @@ mod tests {
     fn many_apps_leave_room_for_the_rest() {
         let (mut ctx, mut st) = screen(1366.0, 768.0);
         (st.wide, st.main) = (vec![1], 1);
-        st.tasks = (0..40).map(|i| smooth_core::tasks::Task { id: format!("app{i}"), windows: vec![], pinned: true }).collect();
+        st.tasks = (0..40).map(|i| vitral_core::tasks::Task { id: format!("app{i}"), windows: vec![], pinned: true }).collect();
         let at = places(&st, &mut ctx);
         assert!(ctx.apps < 40 && at(Island::Pill).is_some() && at(Island::Status).is_some());
         // Without music its island stays, unless it was taken off the bar.
         st.track = None;
         assert!(places(&st, &mut ctx)(Island::Pill).is_some());
-        st.cfg.bar.without = vec![smooth_core::config::Part::Music];
+        st.cfg.bar.without = vec![vitral_core::config::Part::Music];
         assert!(places(&st, &mut ctx)(Island::Pill).is_none());
     }
     #[test]

@@ -1,9 +1,9 @@
 //! The keys of a shortcut on the desktop: one piece of glass for each, which takes the accent while it is held.
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_core::i18n::tr;
-use smooth_core::{rect, Rect};
-use smooth_platform::chord;
+use vitral_compose::painter::Shared;
+use vitral_core::i18n::tr;
+use vitral_core::{rect, Rect};
+use vitral_platform::chord;
 
 const SIDE: f32 = 64.0;
 const GAP: f32 = 8.0;

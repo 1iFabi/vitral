@@ -7,9 +7,9 @@
 //! that did, and draws again only if one of them is near glass. Without glass on show it lets go of the
 //! screen altogether, so a game or a video has it to itself.
 use crate::gfx::Gfx;
-use smooth_motion::Animated;
-use smooth_shapes::color::Color;
-use smooth_shapes::{rect, Rect};
+use vitral_motion::Animated;
+use vitral_shapes::color::Color;
+use vitral_shapes::{rect, Rect};
 use std::cell::OnceCell;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};

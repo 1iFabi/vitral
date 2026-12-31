@@ -3,11 +3,11 @@
 //! start, everything goes back to how it was.
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
-use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
-use smooth_core::store;
-use smooth_platform::util::{sha256, thread};
-use smooth_platform::web;
+use vitral_core::i18n::tr;
+use vitral_core::release::{self, Memory, Release, LARGEST, REPO};
+use vitral_core::store;
+use vitral_platform::util::{sha256, thread};
+use vitral_platform::web;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -105,7 +105,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     };
     // A folder that belongs to administrators, for example.
     write().map_err(|e| format!("{} {e}", tr("Vitral cannot change its own file:")))?;
-    if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
+    if says(&new).as_deref() != Some(&format!("{} {}", vitral_core::APP, r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
     }
@@ -157,7 +157,7 @@ fn wait(p: &mut Child, time: Duration) -> Option<bool> {
 /// and take its place again if it ends badly or never gets anywhere.
 pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     if !guard::ended(pid, Duration::from_secs(20)) {
-        smooth_platform::wins::end(pid);
+        vitral_platform::wins::end(pid);
     }
     let me = exe();
     // smooth.old.exe → smooth.exe

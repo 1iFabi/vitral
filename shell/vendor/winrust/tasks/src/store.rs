@@ -223,7 +223,7 @@ pub fn save(s: &Settings) {
 /// The whole file or the old one: `fs::write` empties the file first, so a crash or a full disk in the middle of it would
 /// lose every setting and rule. The new text goes to a file of its own, which then takes the place of the old one.
 pub fn replace(path: &Path, text: &str) -> io::Result<()> {
-    winrust_common::style::write_atomic_bytes(path, text.as_bytes())
+    vitral_common::style::write_atomic_bytes(path, text.as_bytes())
 }
 
 /// One damaged byte (a line cut in the middle of a letter) must cost that line, not the whole file.

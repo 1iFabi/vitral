@@ -1,7 +1,7 @@
 //! Suspicion reasons of each process, assessed again only when what they depend on has changed.
 use crate::suspect::{Facts, Reason, Sig};
 use std::collections::HashMap;
-use winrust_common::Lang;
+use vitral_common::Lang;
 
 /// What the assessment of one process saw, and what it found.
 struct Seen {

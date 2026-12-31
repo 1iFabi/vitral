@@ -380,67 +380,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
-name = "smooth-compose"
-version = "2.4.0"
-dependencies = [
- "smooth-core",
- "smooth-motion",
- "smooth-shapes",
- "windows",
- "windows-collections",
- "windows-core",
- "windows-numerics",
-]
-
-[[package]]
-name = "smooth-core"
-version = "2.4.0"
-dependencies = [
- "serde",
- "serde_json",
- "smooth-shapes",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "smooth-motion"
-version = "2.4.0"
-
-[[package]]
-name = "smooth-platform"
-version = "2.4.0"
-dependencies = [
- "serde_json",
- "smooth-core",
- "windows",
- "windows-collections",
- "windows-core",
-]
-
-[[package]]
-name = "smooth-shapes"
-version = "2.4.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "smooth-shell"
-version = "2.4.0"
-dependencies = [
- "serde_json",
- "smooth-compose",
- "smooth-core",
- "smooth-motion",
- "smooth-platform",
- "windows",
- "windows-core",
- "windows-numerics",
- "winresource",
- "winrust-tasks",
-]
-
-[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -571,6 +510,92 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vitral-common"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "quick-xml",
+ "sha2",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
+name = "vitral-compose"
+version = "2.4.0"
+dependencies = [
+ "vitral-core",
+ "vitral-motion",
+ "vitral-shapes",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "windows-numerics",
+]
+
+[[package]]
+name = "vitral-core"
+version = "2.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "vitral-shapes",
+]
+
+[[package]]
+name = "vitral-motion"
+version = "2.4.0"
+
+[[package]]
+name = "vitral-platform"
+version = "2.4.0"
+dependencies = [
+ "serde_json",
+ "vitral-core",
+ "windows",
+ "windows-collections",
+ "windows-core",
+]
+
+[[package]]
+name = "vitral-shapes"
+version = "2.4.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "vitral-shell"
+version = "2.4.0"
+dependencies = [
+ "serde_json",
+ "vitral-compose",
+ "vitral-core",
+ "vitral-motion",
+ "vitral-platform",
+ "vitral-tasks",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
+name = "vitral-tasks"
+version = "0.1.0"
+dependencies = [
+ "native-windows-gui",
+ "sysinfo",
+ "vitral-common",
+ "vitral-shapes",
+ "winapi",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "wasm-bindgen"
@@ -798,31 +823,6 @@ checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
 dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "version_check",
-]
-
-[[package]]
-name = "winrust-common"
-version = "0.1.0"
-dependencies = [
- "miniz_oxide",
- "quick-xml",
- "sha2",
- "windows",
- "windows-core",
- "windows-sys 0.61.2",
- "zip",
-]
-
-[[package]]
-name = "winrust-tasks"
-version = "0.1.0"
-dependencies = [
- "native-windows-gui",
- "smooth-shapes",
- "sysinfo",
- "winapi",
- "windows-sys 0.61.2",
- "winrust-common",
 ]
 
 [[package]]

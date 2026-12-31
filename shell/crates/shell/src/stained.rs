@@ -3,14 +3,14 @@
 //! what there is, and hears what the mouse did.
 use crate::jobs::{Link, Msg};
 use crate::win::{self, Button, Ev};
-use smooth_compose::stained::{self as glass, Label, Scene, Stage};
-use smooth_compose::{Bitmap, Gfx};
-use smooth_core::color::{self, Color};
-use smooth_core::config::{Config, Lang};
-use smooth_core::stained::{cell, Cell, Stained, MOST};
-use smooth_core::{rect, Rect};
-use smooth_platform::image::Pixels;
-use smooth_platform::util::{self, hwnd, thread, Monitor};
+use vitral_compose::stained::{self as glass, Label, Scene, Stage};
+use vitral_compose::{Bitmap, Gfx};
+use vitral_core::color::{self, Color};
+use vitral_core::config::{Config, Lang};
+use vitral_core::stained::{cell, Cell, Stained, MOST};
+use vitral_core::{rect, Rect};
+use vitral_platform::image::Pixels;
+use vitral_platform::util::{self, hwnd, thread, Monitor};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
@@ -206,7 +206,7 @@ fn scene<'a>(l: &'a Look) -> Scene<'a> {
         let size = at.map_or((m.w as f32, m.h as f32), |a| a.1);
         let mut pic = cover(&c, size);
         // All of a window is to be seen, not a piece of it from close by. Only its corners go under the lead.
-        let less = (smooth_core::stained::inside(&seeds, i, wide, &c, size.0 / size.1).1 * CORNERS / pic.h).min(1.0);
+        let less = (vitral_core::stained::inside(&seeds, i, wide, &c, size.0 / size.1).1 * CORNERS / pic.h).min(1.0);
         pic = rect(c.cx - pic.w * less / 2.0, c.cy - pic.h * less / 2.0, pic.w * less, pic.h * less);
         let chosen = p.key == s.chosen;
         if let (true, true, Some(to)) = (s.going(), chosen, l.land) {
@@ -386,9 +386,9 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let cfg = Config::load(&crate::app::file("config.toml"));
     match cfg.general.language {
-        Lang::Es => smooth_core::i18n::set_spanish(true),
-        Lang::En => smooth_core::i18n::set_spanish(false),
-        Lang::Fr => smooth_core::i18n::set_french(),
+        Lang::Es => vitral_core::i18n::set_spanish(true),
+        Lang::En => vitral_core::i18n::set_spanish(false),
+        Lang::Fr => vitral_core::i18n::set_french(),
         _ => {}
     }
     win::register()?;
@@ -593,10 +593,10 @@ pub fn sample(args: &[String]) -> Result<()> {
     let names = ["cover", "ai", "clips-en", "files-en", "home-en", "peek-en", "quick-en", "start-en", "tasks-en", "github"];
     // `pics=a.png,b.png`: others instead, by their file names.
     let own: Vec<String> = val("pics").map_or(vec![], |v| v.split(',').map(str::to_string).collect());
-    let stems: Vec<String> = own.iter().map(|f| smooth_platform::util::file_stem(f)).collect();
+    let stems: Vec<String> = own.iter().map(|f| vitral_platform::util::file_stem(f)).collect();
     let names: Vec<&str> = if own.is_empty() { names.to_vec() } else { stems.iter().map(|s| s.as_str()).collect() };
     let n = n.min(names.len());
-    let load = |i: usize| if let Some(f) = own.get(i) { smooth_platform::image::load(f, 1400).ok() } else { crate::icons::load(&format!("{}{}", crate::icons::SHOW, names[i])) };
+    let load = |i: usize| if let Some(f) = own.get(i) { vitral_platform::image::load(f, 1400).ok() } else { crate::icons::load(&format!("{}{}", crate::icons::SHOW, names[i])) };
     let pics: Vec<Pixels> = (0..names.len()).filter_map(load).collect();
     // Side by side, as the live ones are.
     let (cw, ch) = (1400u32, 1000u32);
@@ -626,7 +626,7 @@ pub fn sample(args: &[String]) -> Result<()> {
     let l = Look { s: &o.s, m: &m, told: &o.told, faces: &faces, looks: &o.looks, on_close: None, near: None, slot: &slot, large: None, land: None };
     let front = pics[0].shrink(w, h);
     let px = glass::offscreen(&gfx, (w, h), m.scale, &front.bgra, (cw * 4, ch * 3, &all), &scene(&l))?;
-    smooth_platform::image::save_png(std::path::Path::new(args.first().map_or("out.png", |a| a.as_str())), &Pixels { w, h, bgra: px })
+    vitral_platform::image::save_png(std::path::Path::new(args.first().map_or("out.png", |a| a.as_str())), &Pixels { w, h, bgra: px })
 }
 
 #[cfg(test)]

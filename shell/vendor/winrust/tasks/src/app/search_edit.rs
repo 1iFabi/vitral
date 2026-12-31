@@ -1,7 +1,7 @@
 use super::{nwg, wide};
 use std::ptr::{null, null_mut};
 use winapi::{shared::windef::{HFONT, HWND}, um::winuser::*};
-use winrust_common::Lang;
+use vitral_common::Lang;
 
 /// Horizontal padding inside the search box: 10 logical px on the left, 34 on the right for the icon, plus edit margins.
 pub(crate) const SEARCH_PAD_LOGICAL: f64 = 58.0;

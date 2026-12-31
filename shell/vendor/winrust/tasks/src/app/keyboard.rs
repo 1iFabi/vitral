@@ -6,7 +6,7 @@ use super::{*, navigate::{Side, side_key}};
 impl App {
     /// `held`: the key repeats because it is held down.
     pub fn on_key(&self, hwnd: HWND, vk: u32, held: bool) {
-        use winrust_common::shortcuts::{current_mods, get, Action, MOD_ALT, MOD_CONTROL, MOD_WIN};
+        use vitral_common::shortcuts::{current_mods, get, Action, MOD_ALT, MOD_CONTROL, MOD_WIN};
         let mods = current_mods();
         if self.window_key(vk, mods) {
             return;
@@ -187,7 +187,7 @@ impl App {
     pub fn on_timer(&self) {
         // the window icon follows the style and the variant (a no-op while they are unchanged)
         if let Some(h) = self.win.handle.hwnd() {
-            winrust_common::icons::apply(h as _, 1);
+            vitral_common::icons::apply(h as _, 1);
         }
         // Elevated windows can miss appearance broadcasts from unelevated settings apps.
         self.refresh_system_theme();

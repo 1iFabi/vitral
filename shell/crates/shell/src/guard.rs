@@ -1,6 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back, and so does the banner of the Snipping Tool.
-use smooth_platform::{notify, taskbar, util};
+use vitral_platform::{notify, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::time::Duration;

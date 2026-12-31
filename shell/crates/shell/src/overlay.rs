@@ -6,16 +6,16 @@ use crate::surface::{px, Cx, Place, Surface, HAZE, SWELL};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
-use smooth_compose::parts::{Frame, Lens};
-use smooth_compose::liquid::{Pane, Shade};
-use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Liquid, Thumbs};
-use smooth_core::config::{Island, LightGlass, LiquidStyle, ShowKeys};
-use smooth_core::{rect, Rect};
-use smooth_motion::Motion;
-use smooth_platform::taskbar::Strip;
-use smooth_platform::util::Monitor;
-use smooth_platform::wins::Landing;
+use vitral_compose::parts::{Frame, Lens};
+use vitral_compose::liquid::{Pane, Shade};
+use vitral_compose::play::{Away, Carrier, Held, Touch};
+use vitral_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Liquid, Thumbs};
+use vitral_core::config::{Island, LightGlass, LiquidStyle, ShowKeys};
+use vitral_core::{rect, Rect};
+use vitral_motion::Motion;
+use vitral_platform::taskbar::Strip;
+use vitral_platform::util::Monitor;
+use vitral_platform::wins::Landing;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -178,13 +178,13 @@ impl Caps {
         win::destroy(input);
         let made = (|| {
             let c = &gfx.compositor;
-            let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
+            let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(vitral_platform::util::hwnd(show), false)? };
             let root = c.CreateContainerVisual()?;
             target.SetRoot(&root)?;
             Ok((target, root))
         })();
         let (target, root) = made.inspect_err(|_: &Error| win::destroy(show))?;
-        smooth_compose::liquid::leave_out(show);
+        vitral_compose::liquid::leave_out(show);
         Ok(Caps { show, _target: target, root, keys: vec![], leaving: vec![], top })
     }
     fn surfaces(&self) -> impl Iterator<Item = &Surface> {
@@ -278,7 +278,7 @@ impl Overlay {
         let scale = if st.setup { views::welcome::fitting(m.scale, size, m.h as f32) } else { m.scale * size };
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
-        let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
+        let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(vitral_platform::util::hwnd(show), false)? };
         let root = c.CreateContainerVisual()?;
         target.SetRoot(&root)?;
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
@@ -355,7 +355,7 @@ impl Overlay {
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
-        let liquid = !solid && wall.is_none() && st.cfg.look.glass == smooth_core::config::Glass::Liquid;
+        let liquid = !solid && wall.is_none() && st.cfg.look.glass == vitral_core::config::Glass::Liquid;
         if !liquid {
             self.liquid = None;
         } else if self.liquid.is_none() {
@@ -757,7 +757,7 @@ impl Overlay {
         }
         let top = mode == ShowKeys::Everywhere;
         // In the settings one tries what one has just picked there.
-        let trying = self.own.as_ref().is_some_and(|d| d.input == smooth_platform::wins::foreground());
+        let trying = self.own.as_ref().is_some_and(|d| d.input == vitral_platform::wins::foreground());
         let here = self.m.id == st.main && (trying || top || st.chord_desk && !self.kept_off && !st.wide.contains(&self.m.id));
         let mut keys: Vec<(u16, bool)> = st.chord.keys().filter(|k| here && !views::caps::label(k.0).is_empty()).collect();
         let names: Vec<u16> = keys.iter().map(|k| k.0).collect();
@@ -786,7 +786,7 @@ impl Overlay {
             }
             win::visible(c.show, true);
             // "Show desktop" has put the desktop in front of what lies on it.
-            if top || trying || smooth_platform::wins::under_desktop(c.show) {
+            if top || trying || vitral_platform::wins::under_desktop(c.show) {
                 win::raise(c.show);
             }
         }
@@ -845,9 +845,9 @@ impl Overlay {
             None => {
                 let m = &self.m;
                 let name = match p.what {
-                    What::Welcome(_) if st.setup => smooth_core::i18n::tr("Vitral installer"),
-                    What::Welcome(_) => smooth_core::APP,
-                    _ => smooth_core::i18n::tr("Vitral settings"),
+                    What::Welcome(_) if st.setup => vitral_core::i18n::tr("Vitral installer"),
+                    What::Welcome(_) => vitral_core::APP,
+                    _ => vitral_core::i18n::tr("Vitral settings"),
                 };
                 let d = Desk::new(&cx, &self.style, (m.w as f32, m.h as f32), win::window(m.x, m.y, m.w, m.h, name)?, &p.what, r)?;
                 win::visible(d.input, true);
@@ -893,7 +893,7 @@ impl Overlay {
     /// All that windows may take of this screen.
     fn whole(&self) -> Rect {
         let (m, k) = (&self.m, self.scale);
-        let (l, t, r, b) = smooth_platform::util::work_area(m.id).unwrap_or((m.x, m.y, m.x + m.w, m.y + m.h));
+        let (l, t, r, b) = vitral_platform::util::work_area(m.id).unwrap_or((m.x, m.y, m.x + m.w, m.y + m.h));
         let (l, t, r, b) = (l.max(m.x) - m.x, t.max(m.y) - m.y, r.min(m.x + m.w) - m.x, b.min(m.y + m.h) - m.y);
         rect(l as f32 / k, t as f32 / k, (r - l) as f32 / k, (b - t) as f32 / k).inset(layout::MARGIN, layout::MARGIN)
     }
@@ -935,7 +935,7 @@ impl Overlay {
             if d.carried {
                 continue;
             }
-            let lift = if d.lifted { desktop_in_front } else { smooth_platform::wins::under_desktop(d.show) };
+            let lift = if d.lifted { desktop_in_front } else { vitral_platform::wins::under_desktop(d.show) };
             if lift == d.lifted {
                 continue;
             }
@@ -1189,7 +1189,7 @@ impl Overlay {
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
     }
     /// Where the islands would stand if this one were let go now, for both rows: what one leaves behind keeps its gaps.
-    pub fn settled(&self, st: &State, held: &layout::Held) -> Vec<(String, Vec<smooth_core::config::Place>)> {
+    pub fn settled(&self, st: &State, held: &layout::Held) -> Vec<(String, Vec<vitral_core::config::Place>)> {
         if layout::on_window(st, self.m.id) {
             // Pushed aside by the buttons of the window: that is not where they belong.
             return vec![];
@@ -1205,7 +1205,7 @@ impl Overlay {
         [mode].into_iter().chain(two).map(|m| layout::keep(st, &all, ctx, m, held.island)).collect()
     }
     /// Where all stand now, if the bar has chosen that itself.
-    pub fn frozen(&self, st: &State, held: &layout::Held) -> Option<Vec<(String, Vec<smooth_core::config::Place>)>> {
+    pub fn frozen(&self, st: &State, held: &layout::Held) -> Option<Vec<(String, Vec<vitral_core::config::Place>)>> {
         layout::balanced(st, layout::mode(st, self.ctx, held.island)).then(|| self.settled(st, held)).filter(|p| !p.is_empty())
     }
     /// Where the music would be if it were not wider for a line of its song.
@@ -1402,7 +1402,7 @@ impl Overlay {
         let h = w * to.h / to.w;
         let on = |at: i32, size: f32, all: i32| (at as f32 - size / 2.0).clamp(12.0 * k, (all as f32 - size - 12.0 * k).max(12.0 * k));
         let from = rect(on(at.0 - self.m.x, w, self.m.w), on(at.1 - self.m.y, h, self.m.h), w, h);
-        let v = smooth_compose::play::fly(&self.gfx, b, k, from, to, views::bar::SHOT_ROUND * k, f.fresh, time).ok()?;
+        let v = vitral_compose::play::fly(&self.gfx, b, k, from, to, views::bar::SHOT_ROUND * k, f.fresh, time).ok()?;
         self.panels.Children().and_then(|c| c.InsertAtTop(&v)).ok()?;
         self.shot_flight = Some(v);
         Some(time)
@@ -1510,7 +1510,7 @@ impl Desk {
     fn new(cx: &Cx, style: &GlassStyle, size: (f32, f32), (show, input): (isize, isize), what: &What, r: Rect) -> Result<Desk> {
         let made = (|| {
             let c = &cx.gfx.compositor;
-            let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
+            let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(vitral_platform::util::hwnd(show), false)? };
             let root = c.CreateContainerVisual()?;
             target.SetRoot(&root)?;
             let surface = Surface::new(cx, style, size, what, r, (0.5, 0.5))?;
@@ -1522,7 +1522,7 @@ impl Desk {
             win::destroy(show);
         })?;
         // The glass looks at what is behind it, not at itself.
-        smooth_compose::liquid::leave_out(show);
+        vitral_compose::liquid::leave_out(show);
         Ok(Desk { show, input, _target: target, surface, region: Rect::default(), carried: false, lifted: false, covered: false, owed: 0 })
     }
     /// Take clicks where the glass is.
@@ -1565,11 +1565,11 @@ mod tests {
         use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
         use windows::Win32::System::WinRT::*;
         let var = |n: &str| std::env::var(n).unwrap();
-        smooth_platform::viewer::PROGRAM.get_or_init(|| var("VITRAL_EXE").into());
+        vitral_platform::viewer::PROGRAM.get_or_init(|| var("VITRAL_EXE").into());
         let _queue = unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap() };
         win::register().unwrap();
         let gfx = Gfx::new().unwrap();
-        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: true, accent: None });
+        let mut st = State::new(Default::default(), vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: true, accent: None });
         let (w, h) = (1600, 900);
         let m = Monitor { id: 1, name: String::new(), x: 30000, y: 0, w, h, scale: 1.0, primary: false };
         let motion = Motion::default();
@@ -1582,7 +1582,7 @@ mod tests {
             let b = CreateCompatibleBitmap(screen, w, h);
             let was = SelectObject(dc, b.into());
             // PW_RENDERFULLCONTENT
-            assert!(PrintWindow(smooth_platform::util::hwnd(o_show()), dc, PRINT_WINDOW_FLAGS(2)).as_bool());
+            assert!(PrintWindow(vitral_platform::util::hwnd(o_show()), dc, PRINT_WINDOW_FLAGS(2)).as_bool());
             SelectObject(dc, was);
             let mut head = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
             let mut px = vec![0u8; (w * h * 4) as usize];
@@ -1594,7 +1594,7 @@ mod tests {
         fn o_show() -> isize {
             SHOW.get()
         }
-        let mut f = smooth_platform::peek::file(&var("PEEK"), (1200, 720));
+        let mut f = vitral_platform::peek::file(&var("PEEK"), (1200, 720));
         let icon: Vec<f32> = var("ICON").split(',').map(|n| n.parse().unwrap()).collect();
         st.peek_at = Some(rect(30000.0 + icon[0], icon[1], icon[2], icon[2]));
         f.at = None;
@@ -1631,7 +1631,7 @@ mod tests {
         println!("painted in {:?}", t.elapsed());
         run(&mut o, &st, "a", 800);
         if let Ok(next) = std::env::var("NEXT") {
-            st.peek = Some(Peek::new(smooth_platform::peek::file(&next, (1200, 720)), 1.0, gfx.shared.clone()));
+            st.peek = Some(Peek::new(vitral_platform::peek::file(&next, (1200, 720)), 1.0, gfx.shared.clone()));
             o.refresh(&st, motion, &open, u32::MAX).unwrap();
             run(&mut o, &st, "c", 500);
         }

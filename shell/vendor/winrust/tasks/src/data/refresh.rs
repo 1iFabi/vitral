@@ -84,8 +84,8 @@ impl Data {
         self.procs.reserve(cur.len());
 
         // ---- processes and suspicious activity ----
-        let windir = winrust_common::launch::windows_dir();
-        let progfiles = winrust_common::launch::program_files_dir();
+        let windir = vitral_common::launch::windows_dir();
+        let progfiles = vitral_common::launch::program_files_dir();
         let self_pid = std::process::id();
         let lang = lang!();
         self.user_cache.extend(slow.new_users);

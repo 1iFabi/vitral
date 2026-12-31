@@ -1,6 +1,6 @@
 //! Finding files by name. The names are kept in memory: read once from the disks, then kept up to date by what
 //! Windows says about new, renamed and deleted files. Needs no administrator and writes nothing.
-use smooth_core::search::fold;
+use vitral_core::search::fold;
 use std::collections::HashMap;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};

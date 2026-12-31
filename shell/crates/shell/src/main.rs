@@ -26,7 +26,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{taskbar, util, viewer};
+use vitral_platform::{taskbar, util, viewer};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -68,9 +68,9 @@ fn main() {
         }
     };
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    smooth_core::i18n::set_spanish(util::system_look().spanish);
+    vitral_core::i18n::set_spanish(util::system_look().spanish);
     if util::french_windows() {
-        smooth_core::i18n::set_french();
+        vitral_core::i18n::set_french();
     }
     match first {
         "" if install::is_setup() => run(true, true, false),
@@ -84,10 +84,10 @@ fn main() {
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
-        winrust_tasks::FLAG => {
+        vitral_tasks::FLAG => {
             // It measures the screen once, so Windows does the scaling on the others.
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE) };
-            winrust_tasks::run(app::file("tasks"), &args[1..])
+            vitral_tasks::run(app::file("tasks"), &args[1..])
         }
         viewer::VIEW => viewer::run(&args[1..]),
         fan::FLAG => {
@@ -116,7 +116,7 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
-        "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
+        "--version" => println!("{} {}", vitral_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {
             eprintln!("unknown option: {other}\n{HELP}");
@@ -126,7 +126,7 @@ fn main() {
 }
 
 fn run(trial: bool, setup: bool, guide: bool) {
-    let g = smooth_core::config::Config::load(&app::file("config.toml")).general;
+    let g = vitral_core::config::Config::load(&app::file("config.toml")).general;
     // The bar that is there makes room for the one being put together, and comes back if nothing is installed.
     let had = setup && win::call(win::Call::Quit).is_some_and(|pid| guard::ended(pid, Duration::from_secs(10)));
     let since = Instant::now();
@@ -157,7 +157,7 @@ fn run(trial: bool, setup: bool, guide: bool) {
     }
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
-        let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+        let text = format!("{} {}\n{p}\n{}\n", vitral_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
         let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
         before(p);
     }));

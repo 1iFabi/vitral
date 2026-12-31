@@ -57,7 +57,7 @@ pub struct Picked {
     /// It is one folder.
     pub dir: bool,
     /// If it is only one: what it is on the bar.
-    pub pin: Option<smooth_core::tasks::Shortcut>,
+    pub pin: Option<vitral_core::tasks::Shortcut>,
 }
 /// How the desktop or a folder stands.
 #[derive(Clone, Debug, PartialEq, Default)]

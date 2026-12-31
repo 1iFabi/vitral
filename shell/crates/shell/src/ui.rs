@@ -1,10 +1,10 @@
 //! The controls. A view is a function that draws itself and says what can be clicked;
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
-use smooth_compose::ink::Ink;
-use smooth_compose::{Align, Bitmap, Painter, TextStyle};
-use smooth_core::color::{Color, Palette};
-use smooth_core::{rect, Rect};
+use vitral_compose::ink::Ink;
+use vitral_compose::{Align, Bitmap, Painter, TextStyle};
+use vitral_core::color::{Color, Palette};
+use vitral_core::{rect, Rect};
 use std::rc::Rc;
 
 pub mod g {
@@ -448,7 +448,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.
-    pub fn sender(&self, n: &smooth_platform::notify::Note, r: Rect) {
+    pub fn sender(&self, n: &vitral_platform::notify::Note, r: Rect) {
         let app = if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(self.st.sender(n)) };
         match n.face.as_ref().filter(|_| self.p.sees(r)).and_then(|f| Some((self.st.icon(&format!("{}{}", crate::icons::FACE, f.path))?, f.round))) {
             Some((b, round)) => {
@@ -534,10 +534,10 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    if smooth_core::i18n::french() {
+    if vitral_core::i18n::french() {
         return format!("{} {}", s.replace('.', ","), u.replace('B', "o"));
     }
-    format!("{} {u}", if smooth_core::i18n::spanish() { s.replace('.', ",") } else { s })
+    format!("{} {u}", if vitral_core::i18n::spanish() { s.replace('.', ",") } else { s })
 }
 
 #[cfg(test)]

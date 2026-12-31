@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 use winapi::um::{processthreadsapi::ProcessIdToSessionId, winuser::{FindWindowW, GetShellWindow, GetWindowThreadProcessId}};
-use winrust_common::{proc, settings};
+use vitral_common::{proc, settings};
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static FAILED: Mutex<Vec<String>> = Mutex::new(vec![]);

@@ -1,6 +1,6 @@
 //! Windows and their messages. A window procedure only writes down what happened; the program
 //! reads it later, so nothing is ever called back in the middle of something else.
-use smooth_platform::util::{hwnd, id};
+use vitral_platform::util::{hwnd, id};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use windows::core::*;
@@ -57,7 +57,7 @@ pub enum Ev {
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
     /// What is in there that could be pinned. Comes before the first `Drag`.
-    Bring(Vec<smooth_core::tasks::Shortcut>),
+    Bring(Vec<vitral_core::tasks::Shortcut>),
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
@@ -212,11 +212,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             },
             WM_WTSSESSION_CHANGE => match w.0 as u32 {
                 WTS_SESSION_LOCK => {
-                    smooth_platform::lock::session(true);
+                    vitral_platform::lock::session(true);
                     push(Ev::Visible(false));
                 }
                 WTS_SESSION_UNLOCK => {
-                    smooth_platform::lock::session(false);
+                    vitral_platform::lock::session(false);
                     push(Ev::Visible(true));
                 }
                 _ => {}
@@ -225,7 +225,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Ending);
                 return LRESULT(1);
             }
-            WM_ENDSESSION if w.0 != 0 => smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_ENDSESSION if w.0 != 0 => vitral_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;
@@ -263,7 +263,7 @@ pub fn register() -> Result<()> {
 
 /// Instances with different data are different programs.
 fn home() -> HSTRING {
-    smooth_platform::util::data_dir().as_os_str().into()
+    vitral_platform::util::data_dir().as_os_str().into()
 }
 /// The window that hears about the system. Never shown.
 pub fn host() -> Result<isize> {
@@ -275,7 +275,7 @@ pub fn host() -> Result<isize> {
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
-        smooth_platform::clipboard::watch(id(h));
+        vitral_platform::clipboard::watch(id(h));
         Ok(id(h))
     }
 }
@@ -289,7 +289,7 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32, top: bool) -> Result<(isize, isize)>
         let common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | if top { WS_EX_TOPMOST } else { WINDOW_EX_STYLE(0) };
         let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
-        let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        let input = CreateWindowExW(common, CLASS, &HSTRING::from(vitral_core::APP), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         for h in [show, input] {
             let on = BOOL(1);
@@ -344,7 +344,7 @@ fn wide(screen: i32, front: bool) -> i32 {
     screen - front as i32
 }
 /// Windows moves and shrinks the windows of a screen that goes away, and does not always put them back.
-pub fn cover(h: isize, m: &smooth_platform::util::Monitor) {
+pub fn cover(h: isize, m: &vitral_platform::util::Monitor) {
     unsafe {
         let _ = SetWindowPos(hwnd(h), None, m.x, m.y, wide(m.w, GetActiveWindow() == hwnd(h)), m.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
@@ -402,7 +402,7 @@ pub fn focus(h: isize) {
         if minimised(h) {
             let _ = ShowWindow(hwnd(h), SW_RESTORE);
         }
-        smooth_platform::util::earn_foreground();
+        vitral_platform::util::earn_foreground();
         let _ = SetForegroundWindow(hwnd(h));
         let _ = SetFocus(Some(hwnd(h)));
     }
@@ -433,7 +433,7 @@ pub fn call(c: Call) -> Option<u32> {
     send(c as usize, 0)
 }
 const COLOUR: usize = 5;
-pub fn colour(c: smooth_core::color::Color) {
+pub fn colour(c: vitral_core::color::Color) {
     let _ = send(COLOUR, i64::from_str_radix(&c.hex()[1..], 16).unwrap_or(0) as isize);
 }
 fn send(what: usize, more: isize) -> Option<u32> {

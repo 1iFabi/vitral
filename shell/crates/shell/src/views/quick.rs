@@ -2,10 +2,10 @@
 use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::date::{clock, minutes, Date};
-use smooth_core::i18n::tr;
-use smooth_core::{rect, Rect};
-use smooth_platform::power::Mode;
+use vitral_core::date::{clock, minutes, Date};
+use vitral_core::i18n::tr;
+use vitral_core::{rect, Rect};
+use vitral_platform::power::Mode;
 use std::rc::Rc;
 
 const W: f32 = 384.0;
@@ -43,18 +43,18 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect, size: f32) {
     s.tip = Some(tip);
     ui.picture(&IconRef::File(format!("tray:{i}")), q.center(size, size));
 }
-fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
+fn brightness(st: &State, ctx: Ctx) -> Option<&vitral_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
 }
 
 #[test]
 fn brightness_never_controls_a_different_screen() {
-    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+    let look = vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
     let mut st = State::new(Default::default(), look);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-    st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
+    st.screens.push(vitral_platform::power::Screen { monitor: 2, level: 0.5 });
     assert!(brightness(&st, ctx).is_none());
-    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
+    st.screens.push(vitral_platform::power::Screen { monitor: 1, level: 0.3 });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 
@@ -375,7 +375,7 @@ fn rows<'s>(st: &'s State, ctx: Ctx, b: Bead) -> Vec<Row<'s>> {
             }
             v.push(label(tr("Appearance")));
             v.push(row(40.0, |ui, r| {
-                use smooth_core::config::Theme;
+                use vitral_core::config::Theme;
                 let set = |t: Theme| Act::Set(Rc::new(move |c| c.look.theme = t));
                 let dark = ui.c.dark;
                 ui.segments(r, &[(tr("Light").into(), !dark, set(Theme::Light)), (tr("Dark").into(), dark, set(Theme::Dark))]);
@@ -467,7 +467,7 @@ fn rows<'s>(st: &'s State, ctx: Ctx, b: Bead) -> Vec<Row<'s>> {
             v.push(row(36.0, move |ui, mut r| {
                 if let Some(t) = st.timer.as_ref().filter(|t| t.focus) {
                     ui.button(r.cut_right(110.0), None, tr("End"), Kind::Normal, Act::TimerStop);
-                    let left = smooth_core::date::exact(t.left().as_secs() as i64);
+                    let left = vitral_core::date::exact(t.left().as_secs() as i64);
                     return ui.text(&left, r.inset(4.0, 0.0), 15.0, 600, ui.c.text);
                 }
                 for (r, m) in r.columns(3, 8.0).into_iter().zip([25, 45, 60]) {
@@ -535,7 +535,7 @@ fn networks<'s>(st: &'s State, v: &mut Vec<Row<'s>>, all: bool) {
     v.push(space());
 }
 
-fn battery(ui: &mut Ui, r: Rect, b: &smooth_platform::power::Battery) {
+fn battery(ui: &mut Ui, r: Rect, b: &vitral_platform::power::Battery) {
     let c = ui.c;
     ui.card(r);
     let mut r = r.inset(16.0, 0.0);
@@ -549,7 +549,7 @@ fn battery(ui: &mut Ui, r: Rect, b: &smooth_platform::power::Battery) {
     } else if b.plugged {
         tr("Plugged in").to_string()
     } else {
-        b.minutes.map_or(tr("On battery").to_string(), |m| format!("{} {}", smooth_core::date::span(m as i64 * 60), tr("left")))
+        b.minutes.map_or(tr("On battery").to_string(), |m| format!("{} {}", vitral_core::date::span(m as i64 * 60), tr("left")))
     };
     ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
 }
@@ -671,7 +671,7 @@ mod tests {
 
     #[test]
     fn a_piece_says_what_needs_attention() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let look = vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         st.in_use.microphone = vec!["call.exe".into()];
@@ -686,14 +686,14 @@ mod tests {
         assert!(bead_size(&st, ctx, Bead::Net, true).1 > bare);
         // However many networks there are, only so many take up room.
         st.net.wifi = Some(true);
-        let near = smooth_platform::net::Wifi { ssid: "Near".into(), signal: 50, secure: false, known: false, connected: false, profile: String::new() };
+        let near = vitral_platform::net::Wifi { ssid: "Near".into(), signal: 50, secure: false, known: false, connected: false, profile: String::new() };
         st.net.networks = vec![near; 30];
         assert_eq!(size(&st, ctx, Quick::Only(Bead::Wifi)).1, HEAD + 6.0 * 48.0 + PAD);
         assert!(length(&st, ctx, Bead::Wifi) > 30.0 * 48.0, "all of them can be scrolled to");
         assert!(length(&st, ctx, Bead::Net) < 10.0 * 48.0);
         assert_eq!(bead_size(&st, ctx, Bead::Net, true).1, HEAD + 6.0 * 48.0 + PAD);
         st.cfg.alerts.hush(true, Date::new(2026, 5, 14).at(EVENING));
-        st.cfg.general.clock = smooth_core::config::Clock::H24;
+        st.cfg.general.clock = vitral_core::config::Clock::H24;
         assert_eq!(value(&st, ctx, Bead::Quiet), ("Until 20:00".to_string(), false));
     }
 }

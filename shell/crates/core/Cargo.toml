@@ -1,5 +1,5 @@
 [package]
-name = "smooth-core"
+name = "vitral-core"
 description = "Configuration, layout and logic of the Smooth shell, free of OS code"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-smooth-shapes.workspace = true
+vitral-shapes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
