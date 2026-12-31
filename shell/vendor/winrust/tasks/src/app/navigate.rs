@@ -1,6 +1,6 @@
 //! The keyboard around the list: Tab, the menu key, Left / Right on groups, the search box, and what brings the keys here at all.
 use winapi::shared::windef::HWND;
-use winrust_common::shortcuts::{MOD_CONTROL, MOD_SHIFT};
+use vitral_common::shortcuts::{MOD_CONTROL, MOD_SHIFT};
 use super::*;
 
 /// The window's answer to WM_GETDLGCODE. nwg's message loop treats every window as a dialog and keeps the arrows, Tab, Enter
@@ -86,7 +86,7 @@ impl App {
 
     /// A key in the search box. True: not for the box itself.
     pub fn on_search_key(&self, hwnd: HWND, vk: u32) -> bool {
-        let mods = winrust_common::shortcuts::current_mods();
+        let mods = vitral_common::shortcuts::current_mods();
         let to_list = || unsafe { SetFocus(hwnd) };
         match vk as i32 {
             VK_TAB if mods & MOD_CONTROL != 0 => {

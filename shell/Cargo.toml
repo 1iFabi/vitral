@@ -10,11 +10,11 @@ license = "GPL-3.0-only"
 authors = ["1iFabi", "Smooth contributors"]
 
 [workspace.dependencies]
-smooth-shapes = { path = "crates/shapes" }
-smooth-core = { path = "crates/core" }
-smooth-motion = { path = "crates/motion" }
-smooth-compose = { path = "crates/compose" }
-smooth-platform = { path = "crates/platform" }
+vitral-shapes = { path = "crates/shapes" }
+vitral-core = { path = "crates/core" }
+vitral-motion = { path = "crates/motion" }
+vitral-compose = { path = "crates/compose" }
+vitral-platform = { path = "crates/platform" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "0.9"

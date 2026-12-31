@@ -1,7 +1,7 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
 use crate::image::{self, Pixels};
 use crate::util::take as text;
-use smooth_core::walls::Live;
+use vitral_core::walls::Live;
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
@@ -229,7 +229,7 @@ fn calmed(file: &str) -> Option<String> {
     let ours = format!("vitral-{id}");
     let to = home.join(r"projects\myprojects").join(&ours).join("project.json");
     let (config, user) = engine_config();
-    let changed = |folder: &str| smooth_core::widgets::changed(&config, &user, folder);
+    let changed = |folder: &str| vitral_core::widgets::changed(&config, &user, folder);
     if changed(&id) && !(to.is_file() && changed(&ours)) {
         return None;
     }
@@ -237,11 +237,11 @@ fn calmed(file: &str) -> Option<String> {
     let project: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
     // Of a page of the web only the names of its settings can be read.
     let web = project["type"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("web"));
-    let off = smooth_core::widgets::off(&project, &if web { Default::default() } else { crate::scene::inside(path)? });
+    let off = vitral_core::widgets::off(&project, &if web { Default::default() } else { crate::scene::inside(path)? });
     if off.is_empty() {
         return None;
     }
-    let preset = smooth_core::widgets::preset(&project, &id, &off);
+    let preset = vitral_core::widgets::preset(&project, &id, &off);
     if std::fs::read_to_string(&to).ok().as_deref() != Some(&preset) {
         std::fs::create_dir_all(to.parent()?).and_then(|_| std::fs::write(&to, &preset)).inspect_err(|e| eprintln!("wallpaper: no preset: {e}")).ok()?;
     }
@@ -251,7 +251,7 @@ fn calmed(file: &str) -> Option<String> {
 /// place it opens nothing for screens that are a group (December 2026, when `-control getWallpaper` says nothing).
 fn engine_set() -> (Vec<String>, Option<String>) {
     let (config, user) = engine_config();
-    let (at, file) = smooth_core::walls::selected(&config, &user);
+    let (at, file) = vitral_core::walls::selected(&config, &user);
     (at, file.filter(|p| std::path::Path::new(p).is_file()))
 }
 /// The name of its folder tells one of its wallpapers from another.
@@ -650,7 +650,7 @@ mod tests {
         for l in engine_has() {
             let v = std::fs::read_to_string(&l.project).ok().and_then(|j| serde_json::from_str(j.trim_start_matches('\u{feff}')).ok());
             if let (Some(p), Some(s)) = (v, crate::scene::inside(std::path::Path::new(&l.project))) {
-                let off = smooth_core::widgets::off(&p, &s);
+                let off = vitral_core::widgets::off(&p, &s);
                 if !off.is_empty() {
                     println!("{} {}: {off:?}", folder_of(&l.project), l.title);
                 }

@@ -173,7 +173,7 @@ impl Curtain {
         let Monitor { x, y, w, h, scale: k, .. } = all.into_iter().find(|m| m.primary).ok_or(Error::from(E_FAIL))?;
         let side = (SIDE * 1.3 * k) as i32;
         let lock = Sheet::new(POINT { x: x + (w - side) / 2, y: y + (h - side) / 2 }, SIZE { cx: side, cy: side })?;
-        let seed = smooth_core::color::Color::parse(std::fs::read_to_string(home().join("vitral-color.txt")).unwrap_or_default().split(' ').next().unwrap_or(""));
+        let seed = vitral_core::color::Color::parse(std::fs::read_to_string(home().join("vitral-color.txt")).unwrap_or_default().split(' ').next().unwrap_or(""));
         let seed = seed.map_or([150.0; 3], |c| [c.r, c.g, c.b].map(|v| v * 255.0));
         let mut new = Curtain { walls, lock, k, seed, alpha: -1.0 };
         new.show(0.0)?;

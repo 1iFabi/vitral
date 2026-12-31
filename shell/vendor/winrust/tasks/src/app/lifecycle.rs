@@ -160,7 +160,7 @@ impl App {
                     ShowWindow(h, SW_RESTORE); // only then: it would also shrink a maximized window
                 }
                 crate::single::ensure_on_screen(h);
-                winrust_common::fg::force(h as _);
+                vitral_common::fg::force(h as _);
             }
         }
         // up to 5 s old from the tray: fresh numbers right away

@@ -1,5 +1,5 @@
 [package]
-name = "smooth-motion"
+name = "vitral-motion"
 description = "Interruptible springs and motion tokens"
 version.workspace = true
 edition.workspace = true

@@ -1,20 +1,20 @@
 //! Everything the interface can show, and everything it can ask for.
-use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island, Kind, LockCard, Part, SwitchStyle};
-use smooth_core::date::Date;
-use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Town, Weather};
-use smooth_core::i18n::tr;
-use smooth_core::ics::Event;
-use smooth_core::release::{Release, Version};
-use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
-use smooth_core::tasks::Task;
-use smooth_core::usage::Plan;
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
+use vitral_compose::Bitmap;
+use vitral_core::agents::{Agent, Phase};
+use vitral_core::color::{Color, Palette};
+use vitral_core::config::{Agents, AppsOn, Config, Island, Kind, LockCard, Part, SwitchStyle};
+use vitral_core::date::Date;
+use vitral_core::edit::TextBox;
+use vitral_core::feeds::{Town, Weather};
+use vitral_core::i18n::tr;
+use vitral_core::ics::Event;
+use vitral_core::release::{Release, Version};
+use vitral_core::stash::{Sort, Stash};
+use vitral_core::store::{OwnEvent, ScreenTime, Todo};
+use vitral_core::tasks::Task;
+use vitral_core::usage::Plan;
+use vitral_platform as os;
+use vitral_platform::image::Pixels;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -222,7 +222,7 @@ pub struct Spotify {
     pub waiting: bool,
     pub trouble: Option<os::spotify::Trouble>,
     /// The songs to come, once they are known.
-    pub queue: Option<Vec<smooth_core::spotify::Next>>,
+    pub queue: Option<Vec<vitral_core::spotify::Next>>,
 }
 
 /// What is known from Discord's own program.
@@ -232,7 +232,7 @@ pub struct Discord {
     /// The user is being asked, in Discord.
     pub waiting: bool,
     pub trouble: Option<os::discord::Trouble>,
-    pub call: Option<smooth_core::discord::Call>,
+    pub call: Option<vitral_core::discord::Call>,
 }
 
 /// Whether this can be the number of an app at Discord or at Spotify.
@@ -361,11 +361,11 @@ pub struct Peek {
     pub coming: Option<u32>,
     /// Of the screen it is on.
     pub scale: f32,
-    pub letters: Rc<smooth_compose::painter::Shared>,
+    pub letters: Rc<vitral_compose::painter::Shared>,
     pub heights: RefCell<(f32, Vec<(f32, f32)>)>,
 }
 impl Peek {
-    pub fn new(f: os::peek::File, scale: f32, letters: Rc<smooth_compose::painter::Shared>) -> Peek {
+    pub fn new(f: os::peek::File, scale: f32, letters: Rc<vitral_compose::painter::Shared>) -> Peek {
         use os::peek::Body;
         let (kind, picture, film) = match f.body {
             Body::Picture(p, s) => (PeekKind::Picture(s), Some(p), None),
@@ -721,7 +721,7 @@ pub struct State {
     /// What is being held over the dock to be pinned there. It already has its place among the others.
     pub guests: Option<Vec<String>>,
     /// The same pins as Windows keeps them.
-    pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    pub shortcuts: Vec<vitral_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -731,7 +731,7 @@ pub struct State {
     /// The covers of all players, by their key.
     pub covers: HashMap<u64, (Arc<Pixels>, Rc<Bitmap>)>,
     /// The words of the song, if they are wanted and known.
-    pub lyrics: Vec<smooth_core::lyrics::Line>,
+    pub lyrics: Vec<vitral_core::lyrics::Line>,
     /// Its words are on their way.
     pub asking: bool,
     pub song_tab: SongTab,
@@ -742,7 +742,7 @@ pub struct State {
     /// The folder that is open in the panel of the user, and what is new in it once it has been read.
     pub folder: Option<os::apps::Folder>,
     pub files: Option<Vec<(String, String)>>,
-    pub heard: Vec<smooth_core::heard::Song>,
+    pub heard: Vec<vitral_core::heard::Song>,
     pub sleep: Option<Sleep>,
     pub levels: [f32; os::audio::BANDS],
     /// The volume is open in the music on the desktop.
@@ -829,7 +829,7 @@ pub struct State {
     pub renaming: Option<String>,
     pub peek: Option<Peek>,
     /// The icon it came out of and goes back to, in pixels of the desktop.
-    pub peek_at: Option<smooth_core::Rect>,
+    pub peek_at: Option<vitral_core::Rect>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
@@ -861,7 +861,7 @@ pub struct Group {
 }
 /// What a group is called as long as nobody has given it a name.
 pub fn group_name(key: &str) -> &str {
-    match smooth_core::groups::kind_of(key) {
+    match vitral_core::groups::kind_of(key) {
         Some(Kind::Work) => tr("Work"),
         Some(Kind::Talk) => tr("Talk"),
         Some(Kind::Media) => tr("Music and video"),
@@ -874,7 +874,7 @@ pub fn group_name(key: &str) -> &str {
 
 impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
-        let accent = smooth_core::color::rgb(0x7aa2f7);
+        let accent = vitral_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
             pal: cfg.look.palette(true, accent),
@@ -1000,7 +1000,7 @@ impl State {
         Date::of(self.now)
     }
     pub fn h24(&self) -> bool {
-        use smooth_core::config::Clock;
+        use vitral_core::config::Clock;
         match self.cfg.general.clock {
             Clock::Auto => self.look.h24,
             Clock::H24 => true,
@@ -1008,7 +1008,7 @@ impl State {
         }
     }
     pub fn clock(&self, minutes: i64) -> String {
-        smooth_core::date::clock(minutes, self.h24())
+        vitral_core::date::clock(minutes, self.h24())
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -1061,9 +1061,9 @@ impl State {
     /// Which app a player is, if that is beyond doubt.
     pub fn player_app(&self, source: &str) -> Option<&str> {
         let windows = self.wins.iter().filter_map(|w| Some((self.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
-        smooth_core::tasks::media_owner(source, windows).or_else(|| {
+        vitral_core::tasks::media_owner(source, windows).or_else(|| {
             let apps: Vec<_> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-            smooth_core::tasks::media_owner(source, apps.iter().map(|a| (a.0, a.0, a.1)))
+            vitral_core::tasks::media_owner(source, apps.iter().map(|a| (a.0, a.0, a.1)))
         })
     }
     pub fn player_name(&self, source: &str) -> String {
@@ -1073,9 +1073,9 @@ impl State {
         self.apps.iter().find(|a| a.id == id)
     }
     /// The name under which something is kept on the bar.
-    pub fn pin_of(&self, s: &smooth_core::tasks::Shortcut) -> String {
+    pub fn pin_of(&self, s: &vitral_core::tasks::Shortcut) -> String {
         let apps: Vec<_> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        smooth_core::tasks::to_pin(s, &apps)
+        vitral_core::tasks::to_pin(s, &apps)
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
@@ -1090,7 +1090,7 @@ impl State {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+        vitral_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
@@ -1109,7 +1109,7 @@ impl State {
     /// The line of the song that the island shows instead of the title: only while there is something sung.
     pub fn line(&self) -> Option<usize> {
         let t = self.track.as_ref().filter(|t| t.playing && self.cfg.widgets.island)?;
-        smooth_core::lyrics::at(&self.lyrics, t.now() + crate::views::music::EARLY).filter(|i| !self.lyrics[*i].words.is_empty())
+        vitral_core::lyrics::at(&self.lyrics, t.now() + crate::views::music::EARLY).filter(|i| !self.lyrics[*i].words.is_empty())
     }
     /// Let the pill say this now.
     pub fn tell(&mut self, t: Toast) {
@@ -1235,7 +1235,7 @@ impl State {
     /// Put the windows of the switcher in groups, if that is wanted. `all`: every one, the latest first. The chosen one stays chosen,
     /// and groups that are there already stay where they are.
     pub fn sort_switch(&mut self, all: &[isize]) {
-        use smooth_core::groups::{arrange, folded, Seen};
+        use vitral_core::groups::{arrange, folded, Seen};
         let was: Vec<String> = std::mem::take(&mut self.switch_groups).into_iter().map(|g| folded(&g.key)).collect();
         if self.cfg.general.alt_tab_style != SwitchStyle::Groups {
             return;
@@ -1297,7 +1297,7 @@ impl State {
     }
     /// Is it music from Spotify that plays, or did last?
     pub fn spotify_plays(&self) -> bool {
-        self.track.as_ref().is_some_and(|t| smooth_core::spotify::plays_it(&t.app))
+        self.track.as_ref().is_some_and(|t| vitral_core::spotify::plays_it(&t.app))
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

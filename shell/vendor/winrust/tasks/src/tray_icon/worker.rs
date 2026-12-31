@@ -29,7 +29,7 @@ const MAX_PENDING_NOTICES: usize = 8;
 pub(super) struct MeterJob {
     pub hwnd: usize,
     pub cpu_pct: f32,
-    pub lang: winrust_common::Lang,
+    pub lang: vitral_common::Lang,
     pub force_add: bool,
 }
 
@@ -144,7 +144,7 @@ struct MeterState {
     size: usize,
     filled_rows: usize,
     rounded_pct: u8,
-    lang: winrust_common::Lang,
+    lang: vitral_common::Lang,
 }
 
 #[derive(Default)]
@@ -324,15 +324,15 @@ mod tests {
         });
 
         let t0 = Instant::now();
-        worker.enqueue_meter(MeterJob { hwnd: 1, cpu_pct: 10.0, lang: winrust_common::Lang::Ru, force_add: false });
+        worker.enqueue_meter(MeterJob { hwnd: 1, cpu_pct: 10.0, lang: vitral_common::Lang::Ru, force_add: false });
         rx.recv_timeout(Duration::from_secs(2)).expect("worker started first call");
 
         // While the worker is stuck inside a simulated hung Shell_NotifyIconW, 50 rapid UI updates + a restore + a notice
         // must return immediately without blocking, coalesce to the latest CPU %, and preserve force_add.
         let burst = Instant::now();
-        worker.enqueue_meter(MeterJob { hwnd: 1, cpu_pct: 20.0, lang: winrust_common::Lang::Ru, force_add: true });
+        worker.enqueue_meter(MeterJob { hwnd: 1, cpu_pct: 20.0, lang: vitral_common::Lang::Ru, force_add: true });
         for p in 21..=70 {
-            worker.enqueue_meter(MeterJob { hwnd: 1, cpu_pct: p as f32, lang: winrust_common::Lang::Ru, force_add: false });
+            worker.enqueue_meter(MeterJob { hwnd: 1, cpu_pct: p as f32, lang: vitral_common::Lang::Ru, force_add: false });
         }
         worker.enqueue_notice(NoticeJob { hwnd: 1, title: "T".into(), body: "B".into() });
         assert!(burst.elapsed() < Duration::from_millis(100), "enqueue blocked UI thread: {:?}", burst.elapsed());
@@ -366,7 +366,7 @@ mod tests {
             notices: Arc::new(Mutex::new(Vec::new())),
             deleted: Arc::new(Mutex::new(Vec::new())),
         });
-        worker.enqueue_meter(MeterJob { hwnd: 1, cpu_pct: 5.0, lang: winrust_common::Lang::Ru, force_add: false });
+        worker.enqueue_meter(MeterJob { hwnd: 1, cpu_pct: 5.0, lang: vitral_common::Lang::Ru, force_add: false });
         rx.recv_timeout(Duration::from_secs(2)).expect("worker entered simulated hang");
 
         let t = Instant::now();

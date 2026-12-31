@@ -2,8 +2,8 @@
 use crate::gfx::Gfx;
 use crate::liquid::{self, Lens};
 use crate::painter::{Align, Painter, TextStyle};
-use smooth_shapes::color::Color;
-use smooth_shapes::{rect, Rect};
+use vitral_shapes::color::Color;
+use vitral_shapes::{rect, Rect};
 use std::cell::RefCell;
 use std::rc::Rc;
 use windows::core::*;
@@ -589,7 +589,7 @@ pub fn offscreen<R>(gfx: &Rc<Gfx>, (w, h): (u32, u32), scale: f32, side: Side, h
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_core::fan::{Fan, Phase, HUB};
+    use vitral_core::fan::{Fan, Phase, HUB};
     use windows::Win32::System::WinRT::*;
 
     const ALL: [Side; 4] = [Side::Top, Side::Bottom, Side::Left, Side::Right];

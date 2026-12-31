@@ -1,9 +1,9 @@
 //! For whoever wants no more than the fan of wallpapers and the Task Manager: this listens for their two shortcuts.
 //! Both run in processes of their own, so there is nothing to draw here and almost nothing to keep in memory.
 use crate::win::{self, Call, Ev};
-use smooth_core::config::General;
-use smooth_platform::keys::{self, Key};
-use smooth_platform::util;
+use vitral_core::config::General;
+use vitral_platform::keys::{self, Key};
+use vitral_platform::util;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::channel;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ pub fn run(g: &General) -> Result<()> {
     }));
     if g.fan {
         // Or Wallpaper Engine draws over the chosen picture again after a restart.
-        util::thread("wallpaper keeper", || smooth_platform::wallpaper::keep(|| ()));
+        util::thread("wallpaper keeper", || vitral_platform::wallpaper::keep(|| ()));
     }
     util::rest();
     let mut m = MSG::default();
@@ -47,7 +47,7 @@ pub fn run(g: &General) -> Result<()> {
         for k in rx.try_iter() {
             match k {
                 Key::Walls => crate::fan::launch(util::cursor()),
-                Key::Tasks => drop(util::run(&exe, winrust_tasks::FLAG, false)),
+                Key::Tasks => drop(util::run(&exe, vitral_tasks::FLAG, false)),
                 _ => {}
             }
         }

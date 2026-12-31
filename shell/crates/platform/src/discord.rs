@@ -3,8 +3,8 @@
 use crate::spotify::{challenge, random, seal};
 use crate::util::{now, thread};
 use crate::{web, Post};
-use smooth_core::discord::{ask, deafen, leave, mute, unwrap, volume, wrap, Call, Talk};
-use smooth_core::spotify::{tokens, Tokens};
+use vitral_core::discord::{ask, deafen, leave, mute, unwrap, volume, wrap, Call, Talk};
+use vitral_core::spotify::{tokens, Tokens};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -123,7 +123,7 @@ impl Client {
         self.refresh = t.refresh.unwrap_or(std::mem::take(&mut self.refresh));
         let until = now() + t.seconds.saturating_sub(300) as i64;
         if let Some(b) = seal(format!("{}\n{}\n{}\n{until}", self.client, self.refresh, t.access).as_bytes(), true) {
-            let _ = smooth_core::store::write_atomic(&self.file, &b);
+            let _ = vitral_core::store::write_atomic(&self.file, &b);
         }
         self.access = Some((t.access, until));
     }

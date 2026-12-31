@@ -1,5 +1,5 @@
 [package]
-name = "smooth-shell"
+name = "vitral-shell"
 description = "A shell for Windows 11: a floating bar of glass islands and a pill that turns into whatever you need"
 version.workspace = true
 edition.workspace = true
@@ -12,11 +12,11 @@ name = "vitral-shell"
 path = "src/main.rs"
 
 [dependencies]
-smooth-core.workspace = true
-smooth-motion.workspace = true
-smooth-compose.workspace = true
-smooth-platform.workspace = true
-winrust-tasks = { path = "../../vendor/winrust/tasks" }
+vitral-core.workspace = true
+vitral-motion.workspace = true
+vitral-compose.workspace = true
+vitral-platform.workspace = true
+vitral-tasks = { path = "../../vendor/winrust/tasks" }
 serde_json.workspace = true
 windows.workspace = true
 windows-core.workspace = true

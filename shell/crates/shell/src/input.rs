@@ -8,12 +8,12 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Alerts, Bar, Island, Kind, SwitchStyle};
-use smooth_core::edit::{Move, TextBox};
-use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
-use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, util, wins};
+use vitral_core::config::{Alerts, Bar, Island, Kind, SwitchStyle};
+use vitral_core::edit::{Move, TextBox};
+use vitral_core::i18n::tr;
+use vitral_core::layout::{drop_index, move_item};
+use vitral_core::{rect, Rect};
+use vitral_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE};
@@ -40,9 +40,9 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     /// An icon of the background on its way out of its panel: its key and its picture.
-    Icon(String, std::rc::Rc<smooth_compose::Bitmap>),
+    Icon(String, std::rc::Rc<vitral_compose::Bitmap>),
     /// Something found by the search, on its way to the bar: its name there and its picture.
-    Pin(String, std::rc::Rc<smooth_compose::Bitmap>),
+    Pin(String, std::rc::Rc<vitral_compose::Bitmap>),
     /// An empty part of an island, which may still become a drag.
     Bare { island: Island, x: f32, y: f32 },
     /// An island, and how far from its left side and its top it was taken.
@@ -168,7 +168,7 @@ impl App {
                         let Some(b) = self.st.icon(self.st.cfg.bar.icons.get(&key).unwrap_or(&key)) else { return };
                         self.feel(n, Slot::Pop, place, None);
                         // A file may be a shortcut to an app that is known by another name.
-                        let id = if key.contains(":\\") { smooth_platform::apps::as_pin(&key).map_or(key, |s| self.st.pin_of(&s)) } else { key };
+                        let id = if key.contains(":\\") { vitral_platform::apps::as_pin(&key).map_or(key, |s| self.st.pin_of(&s)) } else { key };
                         self.grab = Grab::Pin(id, b);
                         self.drag_pin();
                     }
@@ -674,7 +674,7 @@ impl App {
                         let act = match &spot.alt {
                             Act::TrayMenu(i) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
-                                let pid = smooth_platform::tray::owner_pid(icon);
+                                let pid = vitral_platform::tray::owner_pid(icon);
                                 let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
                                 Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
                             }
@@ -775,7 +775,7 @@ impl App {
     /// The player stays on the screen the pointer is on.
     fn put_down(&mut self) {
         let Some(t) = self.shown.song.take() else { return };
-        let on = |m: &smooth_platform::util::Monitor| (m.x..m.x + m.w).contains(&t.at.0) && (m.y..m.y + m.h).contains(&t.at.1);
+        let on = |m: &vitral_platform::util::Monitor| (m.x..m.x + m.w).contains(&t.at.0) && (m.y..m.y + m.h).contains(&t.at.1);
         if let Some(s) = self.screens.iter().find(|s| on(&s.m)) {
             let r = crate::views::music::carried(self.st.cfg.widgets.player, s.point(t.at.0 - s.m.x, t.at.1 - s.m.y), t.grip, s.ctx, s.scale);
             let at = crate::views::music::share(r, s.ctx);
@@ -830,7 +830,7 @@ impl App {
                 for x in self.st.screens.iter_mut().filter(|x| x.monitor == *m) {
                     x.level = v;
                 }
-                let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
+                let _ = self.to.light.send(vitral_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
             Slide::Part(a, b) => self.slide_to(&Slide::Seek, (*a as f32 + (*b as f32 - *a as f32) * v) / 1000.0),
@@ -862,7 +862,7 @@ impl App {
                 if let Some(p) = self.st.discord.call.as_mut().and_then(|c| c.people.iter_mut().find(|p| p.id == *id)) {
                     p.volume = v;
                 }
-                self.to.discord.send(smooth_platform::discord::Cmd::Volume(id.clone(), v));
+                self.to.discord.send(vitral_platform::discord::Cmd::Volume(id.clone(), v));
                 self.dirty |= topic::CALL;
             }
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
@@ -871,7 +871,7 @@ impl App {
     fn slide_end(&mut self, s: &Slide) {
         // A song is moved once, when the finger lifts.
         if let (Slide::Seek | Slide::Part(..), Some(t)) = (s, &self.st.track) {
-            let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+            let _ = self.to.media.send(vitral_platform::media::Cmd::Seek(t.position));
         }
         if let (Slide::Peek, Some(p)) = (s, &mut self.st.peek) {
             if let (Some(f), Some(to)) = (&p.film, p.held.take()) {
@@ -993,7 +993,7 @@ impl App {
         if let Some(places) = s.frozen(&self.st, &held) {
             self.set(|c| {
                 c.bar.places.extend(places);
-                c.bar.balance = smooth_core::config::Balance::Free;
+                c.bar.balance = vitral_core::config::Balance::Free;
             });
         }
         self.shown.held = Some(held);
@@ -1276,7 +1276,7 @@ impl App {
             Field::Clips => self.first_clip(),
             Field::Accent => {
                 // As soon as it is a colour it shows.
-                if let Some(c) = smooth_core::color::Color::parse(self.st.draft(f)) {
+                if let Some(c) = vitral_core::color::Color::parse(self.st.draft(f)) {
                     self.set(|k| k.look.accent = c.hex());
                 }
             }
@@ -1710,7 +1710,7 @@ impl App {
     pub fn name_group(&mut self, name: &str) {
         let Some(key) = self.st.renaming.take() else { return };
         let name: String = name.chars().take(40).collect();
-        let id = smooth_core::groups::folded(&key);
+        let id = vitral_core::groups::folded(&key);
         let own = !name.is_empty() && name != group_name(&key);
         self.set(|c| {
             if own {
@@ -1770,11 +1770,11 @@ impl App {
     fn move_to_group(&mut self, by: isize) {
         let Some(w) = self.st.switch.get(self.st.selected).and_then(|h| self.st.win(*h)) else { return };
         let h = w.hwnd;
-        let here = self.st.switch_groups.iter().find(|g| g.wins.contains(&h)).and_then(|g| smooth_core::groups::kind_of(&g.key));
-        let now = here.unwrap_or_else(|| smooth_core::groups::kind(&self.st.owner.get(&h).map_or(String::new(), |id| self.st.app_name(id).to_string()), &w.exe));
+        let here = self.st.switch_groups.iter().find(|g| g.wins.contains(&h)).and_then(|g| vitral_core::groups::kind_of(&g.key));
+        let now = here.unwrap_or_else(|| vitral_core::groups::kind(&self.st.owner.get(&h).map_or(String::new(), |id| self.st.app_name(id).to_string()), &w.exe));
         let at = Kind::ALL.iter().position(|k| *k == now).unwrap_or(0) as isize;
         let to = Kind::ALL[(at + by).rem_euclid(Kind::ALL.len() as isize) as usize];
-        self.regroup(h, smooth_core::groups::key(to));
+        self.regroup(h, vitral_core::groups::key(to));
     }
     /// While the strip is there, the chosen window is seen in its place.
     pub fn see_through(&mut self) {
@@ -1813,9 +1813,9 @@ impl App {
         if !self.glass.as_ref().is_some_and(|g| g.shown) {
             return;
         }
-        let page = self.st.selected / smooth_core::stained::MOST * smooth_core::stained::MOST;
+        let page = self.st.selected / vitral_core::stained::MOST * vitral_core::stained::MOST;
         let own = self.st.sheet.as_ref().map(|s| s.1.hwnd);
-        let wins = self.st.switch.iter().skip(page).take(smooth_core::stained::MOST).filter_map(|h| {
+        let wins = self.st.switch.iter().skip(page).take(vitral_core::stained::MOST).filter_map(|h| {
             let app = self.st.owner.get(h).cloned().unwrap_or_default();
             let name = self.st.win(*h)?.title.clone();
             Some(Shown { key: *h, icon: if own == Some(*h) { format!("{}logo", crate::icons::SHOW) } else { app }, name })
@@ -1969,7 +1969,7 @@ impl App {
         let fits = |h: &isize| {
             let Some(w) = st.win(*h) else { return false };
             let app = st.owner.get(h).map(|o| st.app_name(o)).unwrap_or_default();
-            q.is_empty() || smooth_core::search::score(&q, &app).max(smooth_core::search::score(&q, &w.title)).is_some()
+            q.is_empty() || vitral_core::search::score(&q, &app).max(vitral_core::search::score(&q, &w.title)).is_some()
         };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         // The best is the latest that fits, wherever its group stands.
@@ -2021,7 +2021,7 @@ impl App {
         }
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
-        use smooth_core::stash::StashKind;
+        use vitral_core::stash::StashKind;
         if self.take_in() {
             // On the dock it is pinned, not kept.
         } else if !files.is_empty() {

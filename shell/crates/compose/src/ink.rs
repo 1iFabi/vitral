@@ -3,8 +3,8 @@
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{span, ui_color};
 use crate::painter::{Align, Painter, TextStyle};
-use smooth_shapes::color::Color;
-use smooth_shapes::Rect;
+use vitral_shapes::color::Color;
+use vitral_shapes::Rect;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -87,12 +87,12 @@ impl Ink {
     pub fn rows(&self, wide: impl Fn(&str) -> f32) -> Vec<Rect> {
         let h = self.size * LINE;
         let y = self.r.cy() - h * self.lines.len() as f32 / 2.0;
-        self.lines.iter().enumerate().map(|(i, l)| smooth_shapes::rect(self.r.x, y + h * i as f32, wide(l).min(self.r.w), h)).collect()
+        self.lines.iter().enumerate().map(|(i, l)| vitral_shapes::rect(self.r.x, y + h * i as f32, wide(l).min(self.r.w), h)).collect()
     }
     /// Line `i`, with some room around it.
     fn paint(&self, p: &Painter, i: usize, row: Rect, strength: f32) {
         let style = TextStyle { size: self.size, weight: WEIGHT, align: Align::Left, color: self.color.alpha(self.color.a * strength), wrap: false };
-        p.text(&self.lines[i], smooth_shapes::rect(ROOM, ROOM, row.w + ROOM, row.h), style);
+        p.text(&self.lines[i], vitral_shapes::rect(ROOM, ROOM, row.w + ROOM, row.h), style);
     }
     /// All of it at once, `done` 0–1 of it full; for pictures.
     pub fn draw(&self, p: &mut Painter, done: f32) {
@@ -104,7 +104,7 @@ impl Ink {
             left -= row.w;
             for (from, to, strength) in [(0.0, front, 1.0), (front, all.w, FAINT)] {
                 p.inner(all, |p| {
-                    p.clip(smooth_shapes::rect(from, 0.0, to - from, all.h));
+                    p.clip(vitral_shapes::rect(from, 0.0, to - from, all.h));
                     self.paint(p, i, *row, strength);
                     p.unclip();
                 });
@@ -222,7 +222,7 @@ impl Letters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_shapes::rect;
+    use vitral_shapes::rect;
 
     /// Letters as wide as half their height.
     fn wide(s: &str, size: f32) -> f32 {

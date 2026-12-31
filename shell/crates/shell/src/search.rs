@@ -1,9 +1,9 @@
 //! What typing in Start finds.
 use crate::state::*;
 use crate::ui::g;
-use smooth_core::i18n::tr;
-use smooth_core::removal::Remove;
-use smooth_core::{calc, quickadd, search};
+use vitral_core::i18n::tr;
+use vitral_core::removal::Remove;
+use vitral_core::{calc, quickadd, search};
 
 /// Pages of Windows settings people look for, with words they might type in any of our languages.
 const PAGES: &[(&str, &str, char, &str)] = &[
@@ -135,7 +135,7 @@ pub fn pins_changed(st: &mut State) {
     }
 }
 /// `n`: its place among the files found, which come best first.
-pub fn file_hit((n, f): (usize, &smooth_platform::files::Hit)) -> Hit {
+pub fn file_hit((n, f): (usize, &vitral_platform::files::Hit)) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60 - n as i32);
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
@@ -157,11 +157,11 @@ pub fn other_ways(query: &str) -> Vec<String> {
     v
 }
 /// What Arke answered to a search; `None` when it could not look.
-pub fn from_arke(json: &str) -> Option<Vec<smooth_platform::files::Hit>> {
+pub fn from_arke(json: &str) -> Option<Vec<vitral_platform::files::Hit>> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let one = |h: &serde_json::Value| {
         let path = h["path"].as_str()?;
-        Some(smooth_platform::files::Hit { name: path.rsplit('\\').next()?.into(), path: path.into(), folder: h["is_dir"].as_bool()? })
+        Some(vitral_platform::files::Hit { name: path.rsplit('\\').next()?.into(), path: path.into(), folder: h["is_dir"].as_bool()? })
     };
     Some(v["hits"].as_array()?.iter().filter_map(one).collect())
 }
@@ -180,7 +180,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let words: Vec<&str> = q.split_whitespace().collect();
     if words.len() > 1 && ["timer", "temporizador", "minutnik"].contains(&words[0].to_lowercase().as_str()) {
         if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
-            v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
+            v.push(hit(&format!("{} {}", tr("Timer"), vitral_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
         }
     }
     if let Some((name, url)) = search::shortcut(q) {
@@ -218,7 +218,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
         let also: &[&str] = if name == "Weather" { &["Clima", "Temperatura", "Temperature", "Pronóstico", "Forecast"] } else { &[] };
         if let Some(s) = also.iter().chain(&[tr(name), name]).filter_map(|n| search::score(q, n)).max() {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+            v.push(hit(tr(name), vitral_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
     for (name, url, glyph, words) in PAGES {
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     #[ignore = "asks the Arke on this PC"]
     fn asks_the_real_arke() {
-        let exe = smooth_platform::util::arke().unwrap();
+        let exe = vitral_platform::util::arke().unwrap();
         for q in ["vitral", "vitral readme", "readme vitral", "configuración", "ext:pdf"] {
             let at = std::time::Instant::now();
             let hits = crate::jobs::from_arke(&exe, q, || true).unwrap();
@@ -295,9 +295,9 @@ mod tests {
         assert!(from_arke("").is_none());
     }
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let look = vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
         let mut st = State::new(Default::default(), look);
-        st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
+        st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| vitral_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
     }
     #[test]
@@ -356,14 +356,14 @@ mod tests {
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
         all.retain(|t| !t.contains("\").skip"));
         assert!(all.len() > 300);
-        let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
+        let missing: Vec<_> = all.iter().filter(|t| !vitral_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");
     }
     #[test]
     fn the_weather_is_found_by_its_other_names() {
         let mut st = state();
         for q in ["clima", "temperatura", "weather"] {
-            st.weather = smooth_core::feeds::weather(r#"{"current":{"time":"2026-12-27T04:00","weather_code":0},"hourly":{"time":[]},"daily":{"time":[]}}"#);
+            st.weather = vitral_core::feeds::weather(r#"{"current":{"time":"2026-12-27T04:00","weather_code":0},"hourly":{"time":[]},"daily":{"time":[]}}"#);
             assert!(results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Weather))), "{q}");
             st.weather = None;
             assert!(results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Settings(Page::Home)))), "{q}");
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn windows_answers_to_what_people_call_it() {
         let mut st = state();
-        let app = |n: &str| smooth_platform::apps::App { id: n.to_lowercase(), name: n.into(), ..Default::default() };
+        let app = |n: &str| vitral_platform::apps::App { id: n.to_lowercase(), name: n.into(), ..Default::default() };
         st.apps.extend(["Desinstalar Foo", "Uninstall Bar", "Discord"].map(app));
         st.controls = vec![("{1}".into(), "Desinstalar un programa".into())];
         let first = |q: &str| results(&st, q)[0].title.clone();
@@ -395,7 +395,7 @@ mod tests {
     fn refresh_drops_uninstalled_apps_and_keeps_files() {
         let mut st = state();
         let mut prev = results(&st, "notep");
-        prev.push(file_hit((0, &smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false })));
+        prev.push(file_hit((0, &vitral_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false })));
         st.apps.retain(|a| a.id != "notepad");
         let after = refresh(&st, "notep", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));

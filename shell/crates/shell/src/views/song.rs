@@ -1,10 +1,10 @@
 //! What opens from the music on the bar: the song, its words, everything that plays, and what was heard.
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::date::countdown;
-use smooth_core::i18n::tr;
-use smooth_core::{lyrics, rect, Rect};
-use smooth_platform::media::{Button, Cmd, Player};
+use vitral_core::date::countdown;
+use vitral_core::i18n::tr;
+use vitral_core::{lyrics, rect, Rect};
+use vitral_platform::media::{Button, Cmd, Player};
 use std::rc::Rc;
 
 const W: f32 = 456.0;
@@ -240,7 +240,7 @@ fn words(ui: &mut Ui) {
             c.text.alpha(0.62)
         };
         let said = if l.words.is_empty() { "♪" } else { &l.words };
-        let style = smooth_compose::painter::TextStyle { wrap: true, ..Ui::style(WORDS, 650, ink, smooth_compose::painter::Align::Left) };
+        let style = vitral_compose::painter::TextStyle { wrap: true, ..Ui::style(WORDS, 650, ink, vitral_compose::painter::Align::Left) };
         ui.p.text(said, rect(12.0, y + 6.0, w - 24.0, h - 11.0), style);
         if on {
             ui.out.follow = Some(r.cy());
@@ -332,7 +332,7 @@ fn heard(ui: &mut Ui) {
     for s in &st.heard {
         let r = a.cut_top(HEARD).inset(0.0, 1.0);
         let name = if s.artist.is_empty() { s.title.clone() } else { format!("{} - {}", s.artist, s.title) };
-        if smooth_core::spotify::plays_it(&s.app) {
+        if vitral_core::spotify::plays_it(&s.app) {
             ui.spot(r, &format!("{} {name}", tr("Play")), 12.0, Act::SpotifyAgain(s.title.clone(), s.artist.clone()));
         }
         let mut q = r.inset(8.0, 0.0);

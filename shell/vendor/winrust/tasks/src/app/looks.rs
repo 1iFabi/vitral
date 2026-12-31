@@ -22,7 +22,7 @@ fn number(x: impl Hash) -> u64 {
 
 /// The language and the style. A program that missed the message about a change finds out by itself, at any moment (an
 /// elevated one always misses it); then everything is painted.
-pub type Dress = (winrust_common::Lang, winrust_common::style::Style);
+pub type Dress = (vitral_common::Lang, vitral_common::style::Style);
 
 /// The parts of the page with a table. None: it is painted as a whole.
 pub fn looks(ui: &Ui, d: &Data, scale: f64) -> Option<Vec<Look>> {
@@ -66,7 +66,7 @@ fn changed(was: &[Look], now: &[Look]) -> Option<Vec<R>> {
 impl App {
     /// After a refresh: only what looks different is painted.
     pub(super) fn invalidate_changed(&self) {
-        let dress = Some((winrust_common::lang(), winrust_common::style::style()));
+        let dress = Some((vitral_common::lang(), vitral_common::style::style()));
         if self.dress.replace(dress) != dress {
             return self.invalidate();
         }

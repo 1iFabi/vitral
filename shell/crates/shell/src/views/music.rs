@@ -1,13 +1,13 @@
 //! The song on the desktop: its cover with the words, and everything to play it with.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::ink::{self, Ink};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::Player;
-use smooth_core::i18n::tr;
-use smooth_core::date::countdown;
-use smooth_core::{lyrics, rect, Rect};
-use smooth_platform::media::Cmd;
+use vitral_compose::ink::{self, Ink};
+use vitral_core::color::{Color, Palette};
+use vitral_core::config::Player;
+use vitral_core::i18n::tr;
+use vitral_core::date::countdown;
+use vitral_core::{lyrics, rect, Rect};
+use vitral_platform::media::Cmd;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -57,7 +57,7 @@ pub fn carried(p: Player, (x, y): (f32, f32), grip: (f32, f32), ctx: Ctx, k: f32
 pub const EARLY: f64 = 0.2;
 
 /// What is playing, in two lines.
-fn names(track: Option<&smooth_platform::media::Track>) -> (&str, &str) {
+fn names(track: Option<&vitral_platform::media::Track>) -> (&str, &str) {
     match track {
         Some(t) => (if t.title.is_empty() { tr("Unknown track") } else { &t.title }, t.artist.as_str()),
         None => (tr("Nothing playing"), tr("Play something and it shows up here")),
@@ -173,7 +173,7 @@ fn fill(ui: &mut Ui, ink: Ink, done: f32, left: Option<Duration>) {
     ui.out.inks.push((ink, done, left));
 }
 /// The line that is sung fills with colour, and the next one waits under it.
-fn words(ui: &mut Ui, a: Rect, k: f32, t: &smooth_platform::media::Track) {
+fn words(ui: &mut Ui, a: Rect, k: f32, t: &vitral_platform::media::Track) {
     let (st, c) = (ui.st, ui.c);
     let now = t.now() + EARLY;
     let i = lyrics::at(&st.lyrics, now);
@@ -342,7 +342,7 @@ fn cover(ui: &mut Ui, a: Rect, k: f32) {
     ui.p.fill_gradient(a, round, &[(0.0, dark(0.0)), (from, dark(0.0)), (from + (1.0 - from) * 0.55, dark(0.8)), (1.0, dark(0.8))], false);
     let para = |ui: &mut Ui, s: &str, r: Rect, size: f32, weight, col| {
         ui.p.clip(r);
-        ui.p.text(s, rect(r.x, r.y, r.w, ui.p.height(s, size, weight, r.w)), smooth_compose::painter::TextStyle { wrap: true, ..Ui::style(size, weight, col, smooth_compose::painter::Align::Left) });
+        ui.p.text(s, rect(r.x, r.y, r.w, ui.p.height(s, size, weight, r.w)), vitral_compose::painter::TextStyle { wrap: true, ..Ui::style(size, weight, col, vitral_compose::painter::Align::Left) });
         ui.p.unclip();
     };
     let mut r = rect(a.x + 16.0 * k, a.bottom() - 14.0 * k - two - 4.0 * k - one, w, one);

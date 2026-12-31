@@ -1,17 +1,17 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
-use smooth_core::agents::Agent;
-use smooth_core::color::Color;
-use smooth_core::date::{self, Date};
-use smooth_core::feeds::{self, Town, Weather};
-use smooth_core::i18n::tr;
-use smooth_core::ics::{self, Event};
-use smooth_core::removal::Remove;
-use smooth_core::stash::{is_shot, Picture, StashKind};
-use smooth_core::usage::{self, Plan};
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
-use smooth_platform::util::{data_dir, hwnd, thread, to_local};
-use smooth_platform::Post;
+use vitral_core::agents::Agent;
+use vitral_core::color::Color;
+use vitral_core::date::{self, Date};
+use vitral_core::feeds::{self, Town, Weather};
+use vitral_core::i18n::tr;
+use vitral_core::ics::{self, Event};
+use vitral_core::removal::Remove;
+use vitral_core::stash::{is_shot, Picture, StashKind};
+use vitral_core::usage::{self, Plan};
+use vitral_platform as os;
+use vitral_platform::image::Pixels;
+use vitral_platform::util::{data_dir, hwnd, thread, to_local};
+use vitral_platform::Post;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -57,12 +57,12 @@ pub enum Msg {
     /// Installed apps changed on this computer.
     AppsChanged,
     /// What is pinned to the Windows taskbar.
-    Pins(Vec<smooth_core::tasks::Shortcut>),
+    Pins(Vec<vitral_core::tasks::Shortcut>),
     Name(String, String),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     /// The words of a song, none if nobody has them.
-    Lyrics(String, Vec<smooth_core::lyrics::Line>),
+    Lyrics(String, Vec<vitral_core::lyrics::Line>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
@@ -195,7 +195,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
             let what = if shot { tr("Screenshot") } else { tr("Picture") };
             let path = own.join(format!("{what} {}.png", date::stamp(os::util::local_now())));
             match png {
-                Some(b) => smooth_core::store::write_atomic(&path, b).ok()?,
+                Some(b) => vitral_core::store::write_atomic(&path, b).ok()?,
                 None => os::image::save_png(&path, p).ok()?,
             }
             path
@@ -240,7 +240,7 @@ pub fn apps(link: &Link) {
                 v.push(g);
             }
         }
-        v.sort_by_key(|a| a.name.chars().flat_map(|c| smooth_core::search::fold(c).to_lowercase()).collect::<String>());
+        v.sort_by_key(|a| a.name.chars().flat_map(|c| vitral_core::search::fold(c).to_lowercase()).collect::<String>());
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
@@ -373,7 +373,7 @@ pub fn weather(link: &Link, t: &Town) {
 }
 /// Sends the artist, the title and the length to lrclib.net. Without a network nothing comes back.
 pub fn lyrics(link: &Link, song: String, t: &os::media::Track) {
-    use smooth_core::lyrics;
+    use vitral_core::lyrics;
     let (link, artist, title, seconds) = (link.clone(), t.artist.clone(), t.title.clone(), t.duration);
     thread("lyrics", move || {
         // Not to be there is an answer too.
@@ -388,14 +388,14 @@ pub fn lyrics(link: &Link, song: String, t: &os::media::Track) {
     });
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::french() {
+    let lang = if vitral_core::i18n::french() {
         "fr"
-    } else if smooth_core::i18n::spanish() {
+    } else if vitral_core::i18n::spanish() {
         "es"
     } else {
         "en"
     };
-    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
+    let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", vitral_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
@@ -411,7 +411,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
             let text = match os::web::get(u) {
                 Ok(t) if t.contains("BEGIN:VCALENDAR") => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
+                    let _ = vitral_core::store::write_atomic(&copy, t.as_bytes());
                     t
                 }
                 _ => std::fs::read_to_string(&copy).unwrap_or_default(),
@@ -472,11 +472,11 @@ pub fn agents(link: &Link) {
     let link = link.clone();
     thread("agents", move || {
         let rows = os::agents::root().and_then(|r| os::agents::read(&r));
-        link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
+        link.send(Msg::Agents(rows.map(|r| vitral_core::agents::agents(&r))));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
+pub fn limits(link: &Link, cfg: &vitral_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
         let f = claude_file();
@@ -555,8 +555,8 @@ fn codex() -> Option<Plan> {
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height. `told`: Windows was just given one, so
 /// what is to be seen is still the one before.
 /// The colour that Vitral takes from a wallpaper.
-pub fn accent(p: &os::image::Pixels) -> smooth_core::color::Color {
-    use smooth_core::color::{self, rgb};
+pub fn accent(p: &os::image::Pixels) -> vitral_core::color::Color {
+    use vitral_core::color::{self, rgb};
     let rgba = p.rgba();
     // Bright and without a colour is white; dark and without one gets Vitral's own.
     let light = rgba.iter().map(|v| *v as u64).sum::<u64>() / rgba.len().max(1) as u64;

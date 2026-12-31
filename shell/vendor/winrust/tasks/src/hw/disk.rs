@@ -20,7 +20,7 @@ pub struct DiskInfo {
 
 /// Whether Windows has a page file on one of the volumes `letters` ("D: E:"): it can be on any of them, or nowhere.
 pub fn has_page_file(letters: &str) -> bool {
-    page_file_on(&winrust_common::reg::get_multi(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management", "ExistingPageFiles"), letters)
+    page_file_on(&vitral_common::reg::get_multi(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management", "ExistingPageFiles"), letters)
 }
 
 /// `files` as Windows lists them: `\??\D:\pagefile.sys`.

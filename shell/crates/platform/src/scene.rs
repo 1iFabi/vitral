@@ -5,7 +5,7 @@
 use crate::apps;
 use crate::image::{self, Pixels};
 use serde_json::Value;
-use smooth_core::walls::Live;
+use vitral_core::walls::Live;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

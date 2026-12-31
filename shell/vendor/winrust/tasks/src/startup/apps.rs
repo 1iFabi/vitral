@@ -1,6 +1,6 @@
 //! Task Manager display names and toggles for packaged startup tasks.
 use super::{APP, Item};
-use winrust_common::{reg, startup::apps::tasks};
+use vitral_common::{reg, startup::apps::tasks};
 
 // StartupTaskState of Windows
 const OFF_BY_USER: u32 = 1;

@@ -5,12 +5,12 @@ use crate::render::view;
 use crate::state::*;
 use crate::ui::*;
 use crate::views;
-use smooth_compose::{Bitmap, Painter};
-use smooth_core::agents::Phase;
-use smooth_core::color::Color;
-use smooth_core::config::{Agents, Config, Glass, Hide, Island, Part};
-use smooth_core::i18n::{spanish, tr};
-use smooth_core::{rect, Rect};
+use vitral_compose::{Bitmap, Painter};
+use vitral_core::agents::Phase;
+use vitral_core::color::Color;
+use vitral_core::config::{Agents, Config, Glass, Hide, Island, Part};
+use vitral_core::i18n::{spanish, tr};
+use vitral_core::{rect, Rect};
 use std::rc::Rc;
 
 const ROUND: f32 = 16.0;
@@ -373,7 +373,7 @@ fn pictures(ui: &mut Ui, r: Rect, all: Vec<Shown>) {
         words = words.center(words.w, tall + 20.0);
         super::welcome::tick(ui, words.x + 9.0, words.y + 9.0, 9.0, on);
         words.cut_left(28.0);
-        let style = smooth_compose::TextStyle { wrap: true, ..Ui::style(13.0, 600, if on { ui.c.text } else { ui.c.dim }, smooth_compose::Align::Left) };
+        let style = vitral_compose::TextStyle { wrap: true, ..Ui::style(13.0, 600, if on { ui.c.text } else { ui.c.dim }, vitral_compose::Align::Left) };
         ui.p.text(name, rect(words.x, words.y, words.w, tall + 1.0), style);
         ui.text(if on { tr("On") } else { tr("Off") }, rect(words.x, words.y + tall + 2.0, words.w, 17.0), 12.0, 400, if on { ui.c.accent } else { ui.c.faint });
         ui.spot(cell, name, ROUND, Act::Set(Rc::new(turn))).role = Role::Toggle(on);

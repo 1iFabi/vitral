@@ -3,24 +3,24 @@
 use crate::state::*;
 use crate::ui::*;
 use crate::{layout, views};
-use smooth_compose::{Bitmap, Gfx, Painter, TextStyle};
-use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color};
-use smooth_core::config::{Agents, Config, Island, SwitchStyle};
-use smooth_core::date::Date;
-use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::i18n::tr;
-use smooth_core::ics::Event;
-use smooth_core::release::{Note, Release, Version};
-use smooth_core::removal::{Entry, Remove};
-use smooth_core::stash::{Picture, Sort, StashKind};
-use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::tasks::Task;
-use smooth_core::usage::{Plan, Window};
-use smooth_core::{rect, Rect};
-use smooth_platform as os;
-use smooth_platform::image::Pixels;
+use vitral_compose::{Bitmap, Gfx, Painter, TextStyle};
+use vitral_core::agents::{Agent, Phase};
+use vitral_core::color::{rgb, Color};
+use vitral_core::config::{Agents, Config, Island, SwitchStyle};
+use vitral_core::date::Date;
+use vitral_core::edit::TextBox;
+use vitral_core::feeds::{Sky, Town, Weather};
+use vitral_core::i18n::tr;
+use vitral_core::ics::Event;
+use vitral_core::release::{Note, Release, Version};
+use vitral_core::removal::{Entry, Remove};
+use vitral_core::stash::{Picture, Sort, StashKind};
+use vitral_core::store::{OwnEvent, Todo};
+use vitral_core::tasks::Task;
+use vitral_core::usage::{Plan, Window};
+use vitral_core::{rect, Rect};
+use vitral_platform as os;
+use vitral_platform::image::Pixels;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,9 +39,9 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_spanish(has("es"));
+        vitral_core::i18n::set_spanish(has("es"));
         if has("fr") {
-            smooth_core::i18n::set_french();
+            vitral_core::i18n::set_french();
         }
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
@@ -79,7 +79,7 @@ pub fn run(args: &[String]) -> Result<()> {
             icons.insert(format!("{}{}", crate::icons::FACE, val("face").unwrap_or("")), picture("face"));
             let staged = || {
                 let mut st = demo(!has("light"), None, val("accent").and_then(Color::parse));
-                st.notes[0].face = val("face").map(|f| smooth_core::toast::Face { path: f.into(), round: true });
+                st.notes[0].face = val("face").map(|f| vitral_core::toast::Face { path: f.into(), round: true });
                 if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
                     st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra)));
                 }
@@ -126,7 +126,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "mixed" => st.cfg.bar.below = vec![Island::Pill, Island::Cpu],
                 "words" | "words-strip" => {
                     st.cfg.widgets.island = true;
-                    st.lyrics = smooth_core::lyrics::parse("[00:00.00] and carries it slowly out to sea");
+                    st.lyrics = vitral_core::lyrics::parse("[00:00.00] and carries it slowly out to sea");
                     if let Some(t) = &mut st.track {
                         t.position = 2.0;
                     }
@@ -137,7 +137,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "second" => st.main = 2,
                 "keys" => {
                     st.keys = Some(1);
-                    st.cfg.bar.balance = smooth_core::config::Balance::Sides;
+                    st.cfg.bar.balance = vitral_core::config::Balance::Sides;
                 }
                 _ => {}
             }
@@ -156,7 +156,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             if let Some(c) = &mut st.discord.call {
                 let p = c.people[2].clone();
                 c.people[0].speaks = true;
-                c.people.extend((5..=25).map(|n| smooth_core::discord::Person { id: n.to_string(), name: format!("{} {n}", ["Rui", "Ines", "Tom"][n % 3]), muted: n % 4 == 0, speaks: n == 19, ..p.clone() }));
+                c.people.extend((5..=25).map(|n| vitral_core::discord::Person { id: n.to_string(), name: format!("{} {n}", ["Rui", "Ines", "Tom"][n % 3]), muted: n % 4 == 0, speaks: n == 19, ..p.clone() }));
                 c.arrange();
             }
             if name == "call-full-bar" {
@@ -182,8 +182,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => SongTab::Words,
             };
             let words = ["The river keeps the light we gave it", "and carries it slowly out to sea", "", "We were only passing through the valley", "when the evening opened like a door and nobody asked us where we were going", "Hold the lantern a little higher", "so the water knows our names"];
-            st.lyrics = words.iter().enumerate().map(|(i, w)| smooth_core::lyrics::Line { at: if i < 3 { i as f64 } else { 900.0 + i as f64 }, words: w.to_string() }).collect();
-            let song = |title: &str, artist: &str, ago| smooth_core::heard::Song { title: title.into(), artist: artist.into(), app: "Spotify.exe".into(), at: os::util::now() - ago };
+            st.lyrics = words.iter().enumerate().map(|(i, w)| vitral_core::lyrics::Line { at: if i < 3 { i as f64 } else { 900.0 + i as f64 }, words: w.to_string() }).collect();
+            let song = |title: &str, artist: &str, ago| vitral_core::heard::Song { title: title.into(), artist: artist.into(), app: "Spotify.exe".into(), at: os::util::now() - ago };
             st.heard = vec![song("Slow Rivers", "Paper Boats", 20), song("Northern Lights", "The Quiet Hours", 400), song("Lantern", "Paper Boats", 9000)];
             let p = |key, app: &str, title: &str, artist: &str, playing| os::media::Player { key, app: app.into(), title: title.into(), artist: artist.into(), cover: None, playing, can_play_pause: true, can_prev: true, can_next: true };
             st.players = vec![p(1, "MSEdge", "Northern Lights", "The Quiet Hours", true), p(2, "Spotify.exe", "Slow Rivers", "Paper Boats", false), p(3, "Brave", "A rather long title of a video about gardens", "", true)];
@@ -194,7 +194,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             if let Some(t) = &mut st.track {
                 t.app = "Spotify.exe".into();
             }
-            let song = |title: &str, artist: &str, seconds| smooth_core::spotify::Next { uri: title.into(), title: title.into(), artist: artist.into(), cover: String::new(), seconds };
+            let song = |title: &str, artist: &str, seconds| vitral_core::spotify::Next { uri: title.into(), title: title.into(), artist: artist.into(), cover: String::new(), seconds };
             let v = vec![song("Northern Lights", "The Quiet Hours", 214), song("Lantern", "Paper Boats", 187), song("A rather long title of a song that does not fit in its line", "Somebody, Somebody Else", 301), song("Tide", "Paper Boats", 243), song("Harbour", "The Quiet Hours", 199), song("Embers", "Low Sun", 222)];
             st.spotify = Spotify { linked: name == "next", queue: Some(v), ..Default::default() };
             What::Players
@@ -211,9 +211,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "music" | "music-plain" | "music-volume" | "music-classic" => {
             st.mixer = name == "music-volume";
             if name == "music-classic" {
-                st.cfg.widgets.player = smooth_core::config::Player::Classic;
+                st.cfg.widgets.player = vitral_core::config::Player::Classic;
             }
-            st.lyrics = if name != "music" && name != "music-classic" { vec![] } else { smooth_core::lyrics::parse("[00:01.00] The river keeps the light we gave it\n[09:00.00] and carries it slowly out to sea") };
+            st.lyrics = if name != "music" && name != "music-classic" { vec![] } else { vitral_core::lyrics::parse("[00:01.00] The river keeps the light we gave it\n[09:00.00] and carries it slowly out to sea") };
             // Without them it would say why there are none.
             st.cfg.widgets.lyrics &= name != "music-plain";
             What::Music
@@ -402,7 +402,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "gpu" => What::Graphics,
         "desk" | "desk-view" | "desk-sort" | "desk-new" | "desk-more" | "desk-item" | "desk-item-more" | "desk-many" | "folder" | "folder-view" => {
             use os::desktop::{New, Picked, Sort, State};
-            let one = Picked { paths: vec![r"C:\Photos".into()], dir: true, pin: Some(smooth_core::tasks::Shortcut { id: r"C:\Photos".into(), file: r"C:\Photos".into(), ..Default::default() }) };
+            let one = Picked { paths: vec![r"C:\Photos".into()], dir: true, pin: Some(vitral_core::tasks::Shortcut { id: r"C:\Photos".into(), file: r"C:\Photos".into(), ..Default::default() }) };
             let picked = match name {
                 "desk-item" | "desk-item-more" => Some(one),
                 "desk-many" => Some(Picked { paths: vec!["a".into(), "b".into()], ..Default::default() }),
@@ -754,10 +754,10 @@ pub fn sample(st: &State) -> State {
     let mut s = demo(st.pal.dark, None, None);
     (s.user, s.face, s.look, s.apps) = (st.user.clone(), st.face.clone(), st.look, st.apps.clone());
     let words = ["The river keeps the light we gave it", "and carries it slowly out to sea", "We were only passing through the valley", "Hold the lantern a little higher", "so the water knows our names"];
-    s.lyrics = words.iter().enumerate().map(|(i, w)| smooth_core::lyrics::Line { at: [0.0, 80.0, 900.0, 910.0, 920.0][i], words: w.to_string() }).collect();
-    let song = |title: &str, artist: &str, ago| smooth_core::heard::Song { title: title.into(), artist: artist.into(), app: String::new(), at: os::util::now() - ago };
+    s.lyrics = words.iter().enumerate().map(|(i, w)| vitral_core::lyrics::Line { at: [0.0, 80.0, 900.0, 910.0, 920.0][i], words: w.to_string() }).collect();
+    let song = |title: &str, artist: &str, ago| vitral_core::heard::Song { title: title.into(), artist: artist.into(), app: String::new(), at: os::util::now() - ago };
     s.heard = vec![song("Slow Rivers", "Paper Boats", 20), song("Northern Lights", "The Quiet Hours", 400), song("Lantern", "Paper Boats", 9000)];
-    if smooth_core::i18n::spanish() {
+    if vitral_core::i18n::spanish() {
         for (n, t, b) in [(0, "Ana Rojas", "¿Sigue en pie lo de mañana? Llevo las fotos."), (1, "Reunión", "Empieza en 15 minutos")] {
             (s.notes[n].title, s.notes[n].body) = (t.into(), b.into());
         }
@@ -807,7 +807,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 st.cfg.bar.order.retain(|i| *i != Island::Wallpaper);
             }
             None => {
-                st.accent = smooth_core::color::accent(&p.rgba()).unwrap_or(st.accent);
+                st.accent = vitral_core::color::accent(&p.rgba()).unwrap_or(st.accent);
                 p.blur(9);
             }
         }
@@ -970,9 +970,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
-    let who = |id: &str, name: &str, speaks, muted, volume, me| smooth_core::discord::Person { id: id.into(), name: name.into(), face: String::new(), speaks, muted, deaf: name == "Sofia", volume, me, ..Default::default() };
+    let who = |id: &str, name: &str, speaks, muted, volume, me| vitral_core::discord::Person { id: id.into(), name: name.into(), face: String::new(), speaks, muted, deaf: name == "Sofia", volume, me, ..Default::default() };
     let people = vec![who("1", "Ada", false, false, 1.0, true), who("2", "Olek", true, false, 1.3, false), who("3", "Mila", false, true, 0.9, false), who("4", "Sofia", false, true, 1.0, false)];
-    let mut call = smooth_core::discord::Call { channel: "Lounge".into(), server: "Sunday sailors".into(), people, ..Default::default() };
+    let mut call = vitral_core::discord::Call { channel: "Lounge".into(), server: "Sunday sailors".into(), people, ..Default::default() };
     call.arrange();
     st.discord = Discord { linked: true, call: Some(call), ..Default::default() };
     st

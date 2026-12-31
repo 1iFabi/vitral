@@ -2,16 +2,16 @@
 use crate::layout::{self, Edge};
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
-use smooth_compose::Align;
-use smooth_core::agents::Phase;
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, Part};
-use smooth_core::date::{countdown, minutes, span, Date};
-use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, tr, weekday_short};
-use smooth_core::{rect, Rect};
-use smooth_platform::media::Cmd;
+use vitral_compose::painter::Shared;
+use vitral_compose::Align;
+use vitral_core::agents::Phase;
+use vitral_core::color::{Color, Palette};
+use vitral_core::config::{Ai, Count, Detail, DiskShows, Island, Part};
+use vitral_core::date::{countdown, minutes, span, Date};
+use vitral_core::feeds::Sky;
+use vitral_core::i18n::{plural, tr, weekday_short};
+use vitral_core::{rect, Rect};
+use vitral_platform::media::Cmd;
 
 /// Islands along the top of a screen, and those beside the apps.
 pub const H: f32 = 36.0;
@@ -51,7 +51,7 @@ struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
-    bar: &'u smooth_core::config::Bar,
+    bar: &'u vitral_core::config::Bar,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -158,7 +158,7 @@ fn detail(st: &State, i: Island) -> String {
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => format!("{}, {} {}", percent(s.cpu), tr("Graphics"), percent(s.gpu)),
-        Island::Clock => smooth_core::i18n::long_date(Date::of(st.now)) + ", " + &st.clock(minutes(st.now)),
+        Island::Clock => vitral_core::i18n::long_date(Date::of(st.now)) + ", " + &st.clock(minutes(st.now)),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {} {}", d.letter, bytes(d.free), tr("free")),
             DiskShows::Activity => format!("{}: {} {}", d.letter, percent(d.busy), tr("active")),
@@ -218,9 +218,9 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
-    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+fn on_bar(st: &State) -> impl Iterator<Item = (&vitral_core::usage::Plan, vitral_core::usage::Window)> {
+    let seats = vitral_core::usage::seats(&st.cfg.ai, &st.accounts);
+    st.accounts.iter().zip(seats).filter(|x| x.1 == vitral_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
 }
 
 pub fn percent(v: f32) -> String {
@@ -276,7 +276,7 @@ pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
     }
 }
 pub fn degrees(st: &State, t: f32) -> String {
-    let t = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
+    let t = if st.cfg.weather.units == vitral_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
     format!("{}°", t.round() as i32)
 }
 pub fn net_glyph(st: &State) -> char {
@@ -299,7 +299,7 @@ pub fn volume_glyph(st: &State) -> char {
         _ => g::VOLUME[3],
     }
 }
-pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
+pub fn battery_glyph(b: &vitral_platform::power::Battery) -> char {
     let i = (b.percent as usize + 5) / 10;
     if b.plugged {
         g::CHARGING[i.min(10)]
@@ -319,7 +319,7 @@ fn hour(st: &State) -> (String, Option<String>, String, String) {
     let day = Date::of(st.now);
     let time = st.clock(minutes(st.now));
     let (h, half) = time.split_once(' ').map_or((time.as_str(), None), |t| (t.0, Some(t.1.to_string())));
-    let dot = if smooth_core::i18n::spanish() || smooth_core::i18n::french() { "." } else { "" };
+    let dot = if vitral_core::i18n::spanish() || vitral_core::i18n::french() { "." } else { "" };
     (h.into(), half, format!("{}{dot}", weekday_short(day.weekday())), day.d.to_string())
 }
 
@@ -409,7 +409,7 @@ fn call(f: &mut Flow, st: &State) {
     let (muted, deaf) = (call.silent(), call.deaf);
     if let Some(me) = call.own() {
         // The button beside it says whether they are silent.
-        let me = smooth_core::discord::Person { muted: false, speaks: me.speaks && !muted, ..me.clone() };
+        let me = vitral_core::discord::Person { muted: false, speaks: me.speaks && !muted, ..me.clone() };
         f.add(24.0, |ui, r| person(ui, &me, r.center(24.0, 24.0)));
         f.gap(4.0);
     }
@@ -450,7 +450,7 @@ pub fn headphones(ui: &Ui, r: Rect, size: f32, deaf: bool, ink: Color) {
     }
 }
 /// Their picture, or the first letter of the name, with a ring while they speak and a mark if they are silent.
-pub fn person(ui: &Ui, p: &smooth_core::discord::Person, r: Rect) {
+pub fn person(ui: &Ui, p: &vitral_core::discord::Person, r: Rect) {
     let q = r.h / 2.0;
     match ui.st.icon(&p.face).filter(|_| !p.face.is_empty()) {
         Some(b) => ui.p.image(&b, r, q, 1.0),
@@ -666,7 +666,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
 
 /// Seconds since 1970 in UTC; the state keeps local time.
 pub fn utc(_: &State) -> i64 {
-    smooth_platform::util::now()
+    vitral_platform::util::now()
 }
 pub fn level_color(c: &Palette, level: u8) -> Color {
     match level {
@@ -754,7 +754,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
 pub const RULER: f32 = 106.0;
 /// Says how wide every empty stretch is while an island is moved, and how much is free in either half. `row`: where the
 /// islands are in the strip.
-pub fn ruler(p: &mut smooth_compose::Painter, st: &State, ctx: Ctx, row: Rect, free: &(Vec<(f32, f32)>, f32, f32), ghost: Option<f32>, k: f32, screen: (i32, i32)) {
+pub fn ruler(p: &mut vitral_compose::Painter, st: &State, ctx: Ctx, row: Rect, free: &(Vec<(f32, f32)>, f32, f32), ghost: Option<f32>, k: f32, screen: (i32, i32)) {
     let c = &st.pal;
     let px = |v: f32| (v * k).round() as i32;
     let (ground, letters) = c.label;
@@ -895,7 +895,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
             let up = (f.h - 34.0) / 2.0;
             f.add(room, |ui, r| {
                 if let Some(line) = st.line() {
-                    let (done, left) = smooth_core::lyrics::sung(&st.lyrics, line, t.now() + super::music::EARLY);
+                    let (done, left) = vitral_core::lyrics::sung(&st.lyrics, line, t.now() + super::music::EARLY);
                     let style = Ui::style(LINE.0, LINE.1, c.text.alpha(0.75), Align::Left);
                     ui.out.sung = Some(Sung { r: r.center(r.w, 22.0), line, words: st.lyrics[line].words.clone(), style, color: c.accent, done, ends: std::time::Instant::now() + std::time::Duration::from_secs_f32(left) });
                     return;
@@ -977,10 +977,10 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 let title = if n.title.is_empty() { &n.app } else { &n.title };
                 let body = n.body.replace('\n', " · ");
                 f.gap(9.0);
-                f.add(24.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+                f.add(24.0, |ui, r| match vitral_core::color::Color::parse(&n.body) {
                     _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(24.0, 24.0)),
                     Some(picked) => ui.p.fill(r.center(22.0, 22.0), 7.0, picked),
-                    None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(24.0, 24.0)),
+                    None if n.app == vitral_core::APP => super::welcome::mark(ui, r.center(24.0, 24.0)),
                     None => ui.p.icon(g::BELL, r, 17.0, c.dim),
                 });
                 f.gap(9.0);
@@ -999,10 +999,10 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 return;
             }
             f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+            f.add(32.0, |ui, r| match vitral_core::color::Color::parse(&n.body) {
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
                 Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(34.0, 34.0)),
+                None if n.app == vitral_core::APP => super::welcome::mark(ui, r.center(34.0, 34.0)),
                 None => ui.p.icon(g::BELL, r, 20.0, c.dim),
             });
             f.gap(13.0);

@@ -20,7 +20,7 @@ pub mod widgets;
 
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
-use smooth_compose::painter::Shared;
+use vitral_compose::painter::Shared;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -60,7 +60,7 @@ pub mod topic {
 
 /// What a surface is called, for those who cannot see it.
 pub fn title(st: &State, w: &What) -> String {
-    use smooth_core::i18n::tr;
+    use vitral_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
         What::Notes => tr("Notifications").into(),
@@ -81,7 +81,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
-        What::Welcome(_) => smooth_core::APP.into(),
+        What::Welcome(_) => vitral_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Peek => st.peek.as_ref().map_or(String::new(), |p| p.name.clone()),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
@@ -94,7 +94,7 @@ pub fn title(st: &State, w: &What) -> String {
 }
 
 pub fn topics(w: &What) -> u32 {
-    use smooth_core::config::Island as I;
+    use vitral_core::config::Island as I;
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
@@ -175,7 +175,7 @@ pub fn change(old: &Key, new: &Key) -> Change {
 }
 
 pub fn key(st: &State, w: &What) -> Key {
-    use smooth_core::config::Island as I;
+    use vitral_core::config::Island as I;
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
@@ -242,15 +242,15 @@ pub fn flows(a: &What, b: &What) -> bool {
     matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
 }
 /// A tip that names a colour shows it too.
-fn swatch(t: &str) -> Option<smooth_core::color::Color> {
-    t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
+fn swatch(t: &str) -> Option<vitral_core::color::Color> {
+    t.starts_with('#').then(|| vitral_core::color::Color::parse(t)).flatten()
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, r: smooth_core::Rect) -> f32 {
+pub fn radius(w: &What, r: vitral_core::Rect) -> f32 {
     let h = r.h;
     match w {
-        What::Island(smooth_core::config::Island::Apps) => 26.0,
+        What::Island(vitral_core::config::Island::Apps) => 26.0,
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) | What::Cap(..) => 18.0,
         What::Music => music::radius(r),
@@ -264,7 +264,7 @@ pub fn radius(w: &What, r: smooth_core::Rect) -> f32 {
 }
 
 /// How deep the shadow is, 1 being that of a player 493 high. What is small lies closer to what is behind it.
-pub fn depth(w: &What, r: smooth_core::Rect) -> f32 {
+pub fn depth(w: &What, r: vitral_core::Rect) -> f32 {
     let k = match w {
         What::Music => r.h / 493.0,
         What::Island(_) | What::Tip(_) | What::Nook(_) | What::Carried(_) | What::Bead(..) | What::Cap(..) => 0.4,
@@ -334,7 +334,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        let look = vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
         st.tab = Tab::Todo;
@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);
-        st.sort = smooth_core::stash::Sort::Pictures;
+        st.sort = vitral_core::stash::Sort::Pictures;
         assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
         assert_eq!(change(&key(&st, &What::Bead(Bead::Net, false)), &key(&st, &What::Bead(Bead::Net, true))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);

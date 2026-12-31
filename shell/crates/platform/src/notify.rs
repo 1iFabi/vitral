@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::util::{reg_bytes, reg_delete, reg_keys, reg_set_text, reg_set_u32, reg_text, reg_u32};
 use crate::Post;
-use smooth_core::toast::{face, lines, link, Face};
+use vitral_core::toast::{face, lines, link, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::path::Path;

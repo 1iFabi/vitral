@@ -1,5 +1,5 @@
 [package]
-name = "smooth-platform"
+name = "vitral-platform"
 description = "Everything the shell asks of Windows, one module per feature"
 version.workspace = true
 edition.workspace = true
@@ -8,7 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-smooth-core.workspace = true
+vitral-core.workspace = true
 serde_json.workspace = true
 windows.workspace = true
 windows-core.workspace = true

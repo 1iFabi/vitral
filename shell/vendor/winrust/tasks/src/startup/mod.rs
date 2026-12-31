@@ -6,7 +6,7 @@ use winapi::um::{
     winnt::{KEY_READ, REG_DWORD},
     winreg::*,
 };
-use winrust_common::{reg, startup::{self, Scope}};
+use vitral_common::{reg, startup::{self, Scope}};
 
 mod apps;
 mod boot_log;

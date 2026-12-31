@@ -1,15 +1,15 @@
 //! Choosing a wallpaper: a fan of panes over the whole screen, every one of them a window onto a picture as it would
 //! lie on the desktop. It is a process of its own, so that the pictures and the graphics card's memory go with it.
-use smooth_compose::fan::{Loader, Pane, Pic, Scene, Side, Sight, Sign, Stage};
-use smooth_compose::Gfx;
-use smooth_core::color::{self, Color};
-use smooth_core::config::{Config, Lang};
-use smooth_core::fan::{Fan, Phase, HUB};
-use smooth_core::i18n::tr;
-use smooth_core::walls::{self, Live, Wall};
-use smooth_platform::image::{self, Pixels};
-use smooth_platform::util::{self, thread, Monitor};
-use smooth_platform::{scene, wallpaper, web};
+use vitral_compose::fan::{Loader, Pane, Pic, Scene, Side, Sight, Sign, Stage};
+use vitral_compose::Gfx;
+use vitral_core::color::{self, Color};
+use vitral_core::config::{Config, Lang};
+use vitral_core::fan::{Fan, Phase, HUB};
+use vitral_core::i18n::tr;
+use vitral_core::walls::{self, Live, Wall};
+use vitral_platform::image::{self, Pixels};
+use vitral_platform::util::{self, thread, Monitor};
+use vitral_platform::{scene, wallpaper, web};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -602,7 +602,7 @@ impl Chooser {
         self.ordered = state;
         let n = self.items.len();
         let mid = self.fan.middle();
-        let far = |i: usize| { let d = i.abs_diff(mid); if n >= smooth_core::fan::ROUND { d.min(n - d) } else { d } };
+        let far = |i: usize| { let d = i.abs_diff(mid); if n >= vitral_core::fan::ROUND { d.min(n - d) } else { d } };
         let mut near: Vec<usize> = (0..n).collect();
         near.sort_by_key(|i| far(*i));
         let mut o = self.orders.0.lock().unwrap();
@@ -783,9 +783,9 @@ pub fn run(args: &[String]) -> Result<()> {
     let side = Side::near(((x - m.x) as f32, (y - m.y) as f32), (m.w as f32, m.h as f32));
     let cfg = Config::load(&crate::app::file("config.toml"));
     match cfg.general.language {
-        Lang::Es => smooth_core::i18n::set_spanish(true),
-        Lang::En => smooth_core::i18n::set_spanish(false),
-        Lang::Fr => smooth_core::i18n::set_french(),
+        Lang::Es => vitral_core::i18n::set_spanish(true),
+        Lang::En => vitral_core::i18n::set_spanish(false),
+        Lang::Fr => vitral_core::i18n::set_french(),
         _ => {}
     }
     let (tx, rx) = channel();

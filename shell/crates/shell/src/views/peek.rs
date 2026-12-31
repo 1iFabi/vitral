@@ -1,10 +1,10 @@
 //! A file that is picked on the desktop or in a folder, without opening it.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::{Align, TextStyle};
-use smooth_core::date::{countdown, Date};
-use smooth_core::i18n::{plural, tr};
-use smooth_core::{rect, Rect};
+use vitral_compose::{Align, TextStyle};
+use vitral_core::date::{countdown, Date};
+use vitral_core::i18n::{plural, tr};
+use vitral_core::{rect, Rect};
 
 const PAD: f32 = 10.0;
 const FOOT: f32 = 52.0;
@@ -75,7 +75,7 @@ pub fn draw(ui: &mut Ui) {
             } else {
                 match b {
                     Some(b) => ui.p.image(b, r, radius, 1.0),
-                    None => ui.p.fill(r, radius, smooth_core::color::Color::BLACK),
+                    None => ui.p.fill(r, radius, vitral_core::color::Color::BLACK),
                 }
                 ui.out.film = Some((r, radius));
             }
@@ -103,7 +103,7 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
-fn plays(ui: &mut Ui, p: &Peek, f: &smooth_platform::viewer::Viewer, mut r: Rect) {
+fn plays(ui: &mut Ui, p: &Peek, f: &vitral_platform::viewer::Viewer, mut r: Rect) {
     if f.failed() {
         return;
     }
@@ -178,8 +178,8 @@ fn about(p: &Peek) -> String {
     }
     if p.changed > 0 {
         let d = Date::of(p.changed);
-        let m = smooth_core::i18n::month(d.m);
-        v.push(if smooth_core::i18n::french() { format!("{} {} {}", d.d, m.to_lowercase(), d.y) } else if smooth_core::i18n::spanish() { format!("{} de {} de {}", d.d, m.to_lowercase(), d.y) } else { format!("{m} {}, {}", d.d, d.y) });
+        let m = vitral_core::i18n::month(d.m);
+        v.push(if vitral_core::i18n::french() { format!("{} {} {}", d.d, m.to_lowercase(), d.y) } else if vitral_core::i18n::spanish() { format!("{} de {} de {}", d.d, m.to_lowercase(), d.y) } else { format!("{m} {}, {}", d.d, d.y) });
     }
     if p.away {
         v.push(tr("Only in the cloud").into());
@@ -198,7 +198,7 @@ pub fn body(ui: &mut Ui) {
     }
 }
 /// Where each paragraph is, from the top, and how tall.
-pub fn measure(sh: &smooth_compose::painter::Shared, lines: &[String], w: f32) -> Vec<(f32, f32)> {
+pub fn measure(sh: &vitral_compose::painter::Shared, lines: &[String], w: f32) -> Vec<(f32, f32)> {
     let mut y = 0.0;
     let all = lines.iter().map(|t| {
         let h = if t.trim().is_empty() { 17.0 } else { sh.measure(t, LETTERS, 400, Some(w)).1 };

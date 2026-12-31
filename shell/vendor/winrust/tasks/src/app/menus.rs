@@ -194,7 +194,7 @@ fn build_menu(items: &[MI], acts: &mut Vec<Act>) -> HMENU {
 
 /// Тёмные/светлые системные меню (недокументированные функции uxtheme: 135 — AllowDarkModeForApp / SetPreferredAppMode, 136 — FlushMenuThemes).
 pub fn set_menu_theme(dark: bool) {
-    winrust_common::style::set_menu_theme(!dark);
+    vitral_common::style::set_menu_theme(!dark);
 }
 
 

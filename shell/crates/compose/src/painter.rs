@@ -1,8 +1,8 @@
 //! A small vocabulary for drawing interface: rounded boxes, text, icons, rings, charts.
 //! All coordinates are device-independent pixels.
 use crate::gfx::Gfx;
-use smooth_shapes::color::Color;
-use smooth_shapes::{rect, Rect};
+use vitral_shapes::color::Color;
+use vitral_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -403,7 +403,7 @@ impl<'a> Painter<'a> {
     }
     /// The rose window the panes of the fan come from: colour, angle and light of every petal. `u`: how large.
     pub fn rose(&self, (x, y): (f32, f32), u: f32, side: crate::fan::Side, there: f32, petals: &[(Color, f32, f32)]) {
-        let (dark, [ax, ay, ix, iy]) = (smooth_shapes::color::rgb(0x0d0f17), side.axes());
+        let (dark, [ax, ay, ix, iy]) = (vitral_shapes::color::rgb(0x0d0f17), side.axes());
         for (r, a) in [(63.0, 0.10), (60.0, 0.22)] {
             self.circle(x, y, r * u, Color::BLACK.alpha(a * there));
         }
