@@ -1,33 +1,15 @@
 <!-- Send it to the dev branch, not to main.
      Title: start with Feature:, Style:, Fix:, Performance:, Translation: or Docs:
-     Rules: https://github.com/1iFabi/vitral/blob/main/CONTRIBUTING.md -->
+     Guide: https://github.com/1iFabi/vitral/blob/main/CONTRIBUTING.md -->
 
-## What it does
+## What changes and why
 
-<!-- What was there, what changes and why. -->
+<!-- What was there, what is there now and why. If there is an issue, name it: #12 -->
 
-## Issue
+## Tested, and not tested
 
-<!-- "Closes #12", or "None". -->
-
-## Tested
-
-<!-- What you ran or looked at, and on which Windows. -->
-
-## Not tested
-
-<!-- What is left to check, or "Nothing". -->
+<!-- What you ran or looked at, on which Windows, and what is left to check. -->
 
 ## Pictures
 
-<!-- Before and after, if it can be seen. If not, "Nothing to see". -->
-
-## AI help
-
-<!-- Which one and for what, or "None". -->
-
-## Checklist
-
-- [ ] It is one kind of change, with nothing else on the way
-- [ ] I read the whole change myself
-- [ ] New texts are in `es.txt` and `fr.txt`, or there are none
+<!-- Before and after, if it can be seen. If not, delete this part. -->
