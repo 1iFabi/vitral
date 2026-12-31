@@ -5,33 +5,83 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
 
-/// Pages of Windows settings people look for, with words they might type.
-const PAGES: &[(&str, &str, char)] = &[
-    ("Display", "ms-settings:display", g::SCREEN),
-    ("Sound", "ms-settings:sound", g::SPEAKER),
-    ("Bluetooth and devices", "ms-settings:bluetooth", g::BLUETOOTH),
-    ("Wi-Fi", "ms-settings:network-wifi", g::WIFI[4]),
-    ("Network and internet", "ms-settings:network", g::NETWORK),
-    ("Wallpaper", "ms-settings:personalization-background", g::PICTURE),
-    ("Colours", "ms-settings:personalization-colors", g::BRUSH),
-    ("Installed apps", "ms-settings:appsfeatures", g::APPS),
-    ("Default apps", "ms-settings:defaultapps", g::APPS),
-    ("Startup apps", "ms-settings:startupapps", g::APPS),
-    ("Windows Update", "ms-settings:windowsupdate", g::RESTART),
-    ("Power and sleep", "ms-settings:powersleep", g::POWER),
-    ("Storage", "ms-settings:storagesense", g::DISK),
-    ("Mouse", "ms-settings:mousetouchpad", g::SETTINGS),
-    ("Keyboard", "ms-settings:easeofaccess-keyboard", g::KEYBOARD),
-    ("Language and region", "ms-settings:regionlanguage", g::GLOBE),
-    ("Date and time", "ms-settings:dateandtime", g::CLOCK),
-    ("Printers and scanners", "ms-settings:printers", g::FILE),
-    ("Accounts", "ms-settings:yourinfo", g::PERSON),
-    ("Privacy and security", "ms-settings:privacy", g::SHIELD),
-    ("Windows Security", "windowsdefender:", g::SHIELD),
-    ("Night light", "ms-settings:nightlight", g::NIGHT),
-    ("Taskbar", "ms-settings:taskbar", g::APPS),
-    ("About this PC", "ms-settings:about", g::INFO),
+/// Pages of Windows settings people look for, with words they might type in any of our languages.
+const PAGES: &[(&str, &str, char, &str)] = &[
+    ("Display", "ms-settings:display", g::SCREEN, "monitor resolucion brillo escala hz frecuencia resolution brightness scale luminosite"),
+    ("Graphics", "ms-settings:display-advancedgraphics", g::SCREEN, "gpu tarjeta video rendimiento performance carte"),
+    ("Night light", "ms-settings:nightlight", g::NIGHT, "luz azul calida blue bleue"),
+    ("Sound", "ms-settings:sound", g::SPEAKER, "audio altavoces parlantes audifonos microfono volumen salida entrada speakers headphones microphone volume output input casque"),
+    ("Volume mixer", "ms-settings:apps-volume", g::SPEAKER, "audio sonido aplicaciones sound apps son"),
+    ("Notifications", "ms-settings:notifications", g::BELL, "avisos alertas molestar alerts disturb deranger"),
+    ("Power and sleep", "ms-settings:powersleep", g::POWER, "energia suspender apagar pantalla battery bateria screen energie batterie"),
+    ("Storage", "ms-settings:storagesense", g::DISK, "disco espacio liberar limpiar temporales almacenamiento disk space free clean temporary disque espace nettoyer"),
+    ("Multitasking", "ms-settings:multitasking", g::WINDOW, "ventanas acoplar escritorios windows snap desktops fenetres"),
+    ("Clipboard history", "ms-settings:clipboard", g::STASH, "copiar pegar portapapeles copy paste copier coller"),
+    ("Remote desktop", "ms-settings:remotedesktop", g::SCREEN, "rdp conectar connect connexion"),
+    ("Recovery", "ms-settings:recovery", g::RESTART, "restablecer formatear fabrica reset format factory reinitialiser usine"),
+    ("Activation", "ms-settings:activation", g::KEY, "licencia clave producto license key product licence cle"),
+    ("Troubleshoot", "ms-settings:troubleshoot", g::TOOLS, "solucionar problemas reparar arreglar fix problems repair reparer problemes"),
+    ("About this PC", "ms-settings:about", g::INFO, "nombre equipo especificaciones procesador ram version sistema name specs processor system nom processeur"),
+    ("Bluetooth and devices", "ms-settings:bluetooth", g::BLUETOOTH, "dispositivos emparejar audifonos conectar devices pair headphones connect appareils"),
+    ("Printers and scanners", "ms-settings:printers", g::FILE, "imprimir impresora print printer imprimer imprimante"),
+    ("Mouse", "ms-settings:mousetouchpad", g::SETTINGS, "raton puntero cursor velocidad sensibilidad pointer speed sensitivity pointeur vitesse"),
+    ("Touchpad", "ms-settings:devices-touchpad", g::SETTINGS, "panel tactil gestos trackpad gestures gestes"),
+    ("Typing", "ms-settings:typing", g::KEYBOARD, "autocorrector ortografia sugerencias escribir spelling autocorrect suggestions orthographe"),
+    ("AutoPlay", "ms-settings:autoplay", g::PLAY, "usb pendrive reproduccion automatica memory"),
+    ("Network and internet", "ms-settings:network", g::NETWORK, "conexion ip datos connection data connexion donnees"),
+    ("Wi-Fi", "ms-settings:network-wifi", g::WIFI[4], "wifi inalambrica red contraseña wireless network password reseau"),
+    ("Ethernet", "ms-settings:network-ethernet", g::ETHERNET, "cable red ip dns network reseau"),
+    ("VPN", "ms-settings:network-vpn", g::NETWORK, "red privada virtual private network reseau prive"),
+    ("Proxy", "ms-settings:network-proxy", g::NETWORK, "servidor red server network serveur"),
+    ("Mobile hotspot", "ms-settings:network-mobilehotspot", g::NETWORK, "compartir internet zona cobertura share partager"),
+    ("Airplane mode", "ms-settings:network-airplanemode", g::OFFLINE, "vuelo flight"),
+    ("Wallpaper", "ms-settings:personalization-background", g::PICTURE, "fondo pantalla escritorio imagen background desktop picture fond ecran bureau"),
+    ("Colours", "ms-settings:personalization-colors", g::BRUSH, "tema oscuro claro modo colors dark light mode theme sombre clair"),
+    ("Themes", "ms-settings:themes", g::BRUSH, "personalizar iconos escritorio personalize desktop icons personnaliser"),
+    ("Lock screen", "ms-settings:lockscreen", g::LOCK, "bloqueo protector screensaver verrouillage"),
+    ("Fonts", "ms-settings:fonts", g::TEXT, "letras tipografia instalar fuente typeface install font police"),
+    ("Start menu", "ms-settings:personalization-start", g::APPS, "inicio recomendaciones recommendations demarrer"),
+    ("Taskbar", "ms-settings:taskbar", g::APPS, "widgets iconos bandeja icons tray"),
+    ("Installed apps", "ms-settings:appsfeatures", g::APPS, "desinstalar uninstall agregar quitar eliminar borrar programas aplicaciones caracteristicas add remove delete programs apps features desinstaller supprimer programmes"),
+    ("Default apps", "ms-settings:defaultapps", g::APPS, "navegador predeterminado abrir programas browser open programs navigateur defaut"),
+    ("Startup apps", "ms-settings:startupapps", g::APPS, "arranque autoarranque iniciar encender programas autostart boot programs demarrage"),
+    ("Optional features", "ms-settings:optionalfeatures", g::APPS, "caracteristicas componentes agregar components add composants"),
+    ("Accounts", "ms-settings:yourinfo", g::PERSON, "usuario perfil foto user profile picture utilisateur compte"),
+    ("Sign-in options", "ms-settings:signinoptions", g::KEY, "contraseña clave pin huella hello cara password fingerprint face mot passe empreinte"),
+    ("Other users", "ms-settings:otherusers", g::PERSON, "agregar cuenta usuario familia add account user family ajouter compte famille"),
+    ("Backup", "ms-settings:backup", g::STASH, "respaldo copia seguridad onedrive sauvegarde"),
+    ("Date and time", "ms-settings:dateandtime", g::CLOCK, "reloj zona horaria clock timezone zone horloge"),
+    ("Language and region", "ms-settings:regionlanguage", g::GLOBE, "idioma pais formato teclado country format keyboard langue pays clavier"),
+    ("Game mode", "ms-settings:gaming-gamemode", g::BOLT, "juegos rendimiento games performance jeux"),
+    ("Game Bar", "ms-settings:gaming-gamebar", g::BOLT, "xbox juegos grabar games record jeux"),
+    ("Accessibility", "ms-settings:easeofaccess", g::ACCESS, "discapacidad ayuda accesibilidad disability disabilities handicap"),
+    ("Text size", "ms-settings:easeofaccess-display", g::TEXT, "letra grande agrandar tamaño bigger larger font agrandir taille"),
+    ("Magnifier", "ms-settings:easeofaccess-magnifier", g::SEARCH, "lupa zoom ampliar enlarge agrandir"),
+    ("Contrast themes", "ms-settings:easeofaccess-highcontrast", g::ACCESS, "alto contraste high eleve"),
+    ("Keyboard", "ms-settings:easeofaccess-keyboard", g::KEYBOARD, "teclas especiales sticky keys touches"),
+    ("Privacy and security", "ms-settings:privacy", g::SHIELD, "permisos permissions autorisations"),
+    ("Camera", "ms-settings:privacy-webcam", g::SHIELD, "webcam permisos permissions autorisations"),
+    ("Microphone access", "ms-settings:privacy-microphone", g::MIC, "microfono permisos permissions autorisations"),
+    ("Location", "ms-settings:privacy-location", g::SHIELD, "gps permisos permissions autorisations"),
+    ("Windows Security", "windowsdefender:", g::SHIELD, "antivirus defender virus firewall cortafuegos amenazas threats pare-feu"),
+    ("Windows Update", "ms-settings:windowsupdate", g::RESTART, "actualizar actualizaciones update updates mise jour"),
+    ("For developers", "ms-settings:developers", g::CODE, "programador desarrollador modo developer mode developpeur"),
 ];
+
+/// How well a page answers to words that are not its name. Below an app whose name starts like that.
+fn meant(query: &str, words: &str) -> Option<i32> {
+    let fold = |s: &str| s.chars().map(search::fold).collect::<String>();
+    let words = fold(words);
+    // "un", "de" and "to" say nothing.
+    let asked: Vec<String> = query.split_whitespace().map(fold).filter(|w| w.chars().count() >= 3).collect();
+    let all = asked.iter().all(|a| words.split_whitespace().any(|w| w.starts_with(a.as_str())));
+    (all && !asked.is_empty()).then(|| asked.iter().map(|a| 700 + a.chars().count() as i32 * 4).sum())
+}
+/// What only removes some other program: whoever types just "uninstall" wants the list of Windows first.
+fn uninstaller(name: &str) -> bool {
+    let name: String = name.chars().map(search::fold).collect();
+    ["uninstall", "desinstal"].iter().any(|w| name.starts_with(w))
+}
 
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
     Hit { title: title.trim().into(), sub: sub.into(), icon, act, kind, more: vec![], score }
@@ -140,7 +190,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if let Some(s) = search::score(q, &a.name) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, &a.id, s + known));
+            v.push(app_hit(st, &a.id, s + known - uninstaller(&a.name) as i32 * 150));
         }
     }
     let commands: [(&'static str, char, Act); 15] = [
@@ -171,9 +221,18 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
-    for (name, url, glyph) in PAGES {
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), "Windows", Act::Url(url.to_string()), s - 45));
+    for (name, url, glyph, words) in PAGES {
+        let named = search::score(q, tr(name)).max(search::score(q, name)).map(|s| s - 45);
+        if let Some(s) = named.max(meant(q, &format!("{words} {} {name}", tr(name)))) {
+            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), "Windows", Act::Url(url.to_string()), s));
+        }
+    }
+    if q.chars().count() >= 3 {
+        for (id, name) in &st.controls {
+            // They are whole sentences: only the start of a word counts.
+            if let Some(s) = search::score(q, name).filter(|s| *s > 400) {
+                v.push(hit(name, tr("Windows settings"), IconRef::Glyph(g::TOOLS), "Windows", Act::Control(id.clone()), s - 140));
+            }
         }
     }
     for w in &st.wins {
@@ -309,6 +368,24 @@ mod tests {
             st.weather = None;
             assert!(results(&st, q).iter().any(|h| matches!(h.act, Act::Open(What::Settings(Page::Home)))), "{q}");
         }
+    }
+    #[test]
+    fn windows_answers_to_what_people_call_it() {
+        let mut st = state();
+        let app = |n: &str| smooth_platform::apps::App { id: n.to_lowercase(), name: n.into(), ..Default::default() };
+        st.apps.extend(["Desinstalar Foo", "Uninstall Bar", "Discord"].map(app));
+        st.controls = vec![("{1}".into(), "Desinstalar un programa".into())];
+        let first = |q: &str| results(&st, q)[0].title.clone();
+        for q in ["desinst", "desinstalar", "Desinstalar programas", "desinstalar un programa", "uninstall", "désinstaller", "quitar programas"] {
+            assert!(results(&st, q).iter().take(2).any(|h| h.title == "Installed apps"), "{q}");
+        }
+        assert_eq!(first("desinstalar"), "Installed apps");
+        assert_eq!(first("desinstalar foo"), "Desinstalar Foo");
+        assert_eq!(first("disc"), "Discord");
+        assert_eq!(first("resolucion"), "Display");
+        assert_eq!(first("contraseña pin"), "Sign-in options");
+        assert!(results(&st, "desinstalar").iter().any(|h| matches!(&h.act, Act::Control(id) if id == "{1}")));
+        assert_eq!((meant("de un", "de un"), meant("xyz", "red")), (None, None));
     }
     #[test]
     fn the_web_is_always_an_option() {

@@ -1218,6 +1218,13 @@ impl App {
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
+            Msg::Controls(v) => {
+                if st.controls != v {
+                    st.controls = v;
+                    self.refresh_search();
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }

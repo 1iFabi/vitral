@@ -53,6 +53,7 @@ pub enum Msg {
     /// Something that was started elsewhere went wrong: what the notice says.
     Failed(String, String),
     Apps(Vec<os::apps::App>),
+    Controls(Vec<(String, String)>),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// What is pinned to the Windows taskbar.
@@ -242,6 +243,7 @@ pub fn apps(link: &Link) {
         // A newer scan has started in the meantime.
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
+            link.send(Msg::Controls(os::apps::controls()));
         }
     });
 }

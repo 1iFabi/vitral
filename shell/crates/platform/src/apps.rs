@@ -15,7 +15,7 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_FILTER};
 use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, SW_SHOWNORMAL};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
@@ -318,6 +318,52 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+/// "All tasks" of the Control Panel: what Windows itself offers to set, in its own language.
+const CONTROLS: PCWSTR = w!("shell:::{ED7BA470-8E54-465E-825C-99712043E01C}");
+/// Goes through them as `id, name` until `f` has had enough. They have no path that opens them.
+fn each_control(mut f: impl FnMut(String, String, &IShellItem) -> bool) -> Result<()> {
+    unsafe {
+        let folder: IShellItem = SHCreateItemFromParsingName(CONTROLS, None)?;
+        let list: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+        loop {
+            let mut one = [None];
+            if list.Next(&mut one, None).is_err() {
+                return Ok(());
+            }
+            let Some(i) = one[0].take() else { return Ok(()) };
+            let (Ok(id), Ok(name)) = (i.GetDisplayName(SIGDN_PARENTRELATIVEPARSING), i.GetDisplayName(SIGDN_NORMALDISPLAY)) else { continue };
+            if !f(take(id), take(name), &i) {
+                return Ok(());
+            }
+        }
+    }
+}
+pub fn controls() -> Vec<(String, String)> {
+    let mut v = vec![];
+    let _ = each_control(|id, name, _| {
+        v.push((id, name));
+        true
+    });
+    v
+}
+pub fn open_control(id: &str) -> bool {
+    let mut done = false;
+    let _ = each_control(|i, _, item| {
+        if i != id {
+            return true;
+        }
+        unsafe {
+            if let Ok(list) = SHGetIDListFromObject(item) {
+                let mut e = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_IDLIST, lpIDList: list as _, nShow: SW_SHOWNORMAL.0, ..Default::default() };
+                done = ShellExecuteExW(&mut e).is_ok();
+                CoTaskMemFree(Some(list as _));
+            }
+        }
+        false
+    });
+    done
+}
+
 pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
@@ -611,6 +657,19 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_tells_its_controls() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let v = controls();
+        assert!(v.len() > 50 && v.iter().all(|c| c.0.starts_with('{') && !c.1.is_empty()), "{v:?}");
+    }
+    #[test]
+    #[ignore = "opens the list of programs to remove"]
+    fn opens_a_control() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        assert!(open_control("{040873CB-404A-49FE-A254-A9BB9CEFAEA5}") && !open_control("{none}"));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
     #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };

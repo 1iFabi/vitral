@@ -396,6 +396,8 @@ pub enum Act {
     App(String),
     Windows(String),
     Launch(String),
+    /// Something the Control Panel offers, by its id there.
+    Control(String),
     Admin(String),
     NewWindow(String),
     Pin(String),
@@ -656,6 +658,8 @@ pub struct State {
     pub carried: Option<(Island, bool)>,
 
     pub apps: Vec<os::apps::App>,
+    /// What the Control Panel offers to do: its id there, and its name.
+    pub controls: Vec<(String, String)>,
     pub wins: Vec<os::wins::Win>,
     /// The settings, when they are open: how many windows are in front of them, and what they are as one.
     pub sheet: Option<(usize, os::wins::Win)>,
@@ -840,6 +844,7 @@ impl State {
             wheel_small: Default::default(),
             carried: None,
             apps: vec![],
+            controls: vec![],
             wins: vec![],
             sheet: None,
             sheet_covered: false,

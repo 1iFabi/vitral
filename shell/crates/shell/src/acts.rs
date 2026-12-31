@@ -192,6 +192,13 @@ impl App {
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
             Act::Url(u) => self.open_url(u),
+            Act::Control(id) => {
+                self.expect();
+                self.close(false);
+                util::thread("open", move || {
+                    smooth_platform::apps::open_control(&id);
+                });
+            }
             Act::Tasks => self.open_tasks(),
             Act::Arke(q) => self.search_arke(q),
             Act::Reveal(p) => self.reveal_file(p),
