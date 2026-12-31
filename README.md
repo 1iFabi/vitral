@@ -4,10 +4,10 @@
 
 # Vitral
 
-### A liquid glass desktop for Windows 11, written in Rust.
+### Your wallpapers, in a fan across the whole screen.
 
-Floating islands instead of the taskbar, a dock that grows under the pointer,<br>
-and panels that open out of the glass. Fast, light, native: no Electron, no browser engine, no account.
+Press <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd>, turn the mouse wheel and press <kbd>Enter</kbd>.<br>
+The one you choose fills the screen, and the rest of the desktop takes its colours.
 
 <p>
   <a href="#why-rust"><img alt="Written in Rust" src="https://img.shields.io/badge/WRITTEN%20IN-RUST-8AB4FF?style=for-the-badge&logo=rust&logoColor=white&labelColor=0B1B3A"></a>
@@ -16,8 +16,8 @@ and panels that open out of the glass. Fast, light, native: no Electron, no brow
   <a href="LICENSE"><img alt="Licence GPL 3.0" src="https://img.shields.io/badge/LICENCE-GPL%203.0-8AB4FF?style=for-the-badge&labelColor=0B1B3A"></a>
 </p>
 
-**[Why Rust](#why-rust)** &nbsp;·&nbsp;
 **[Tour](#tour)** &nbsp;·&nbsp;
+**[Why Rust](#why-rust)** &nbsp;·&nbsp;
 **[Everything it does](#everything-it-does)** &nbsp;·&nbsp;
 **[Install](#install)** &nbsp;·&nbsp;
 **[Keys](#keys)** &nbsp;·&nbsp;
@@ -26,22 +26,17 @@ and panels that open out of the glass. Fast, light, native: no Electron, no brow
 **[Lock screen](#lock-screen)** &nbsp;·&nbsp;
 **[Credits](#credits)**
 
-<img src="docs/hero.webp" width="100%" alt="The music island opens with its lyrics, a message arrives, Alt+Tab turns the windows into stained glass, the search finds an app and the dock grows under the pointer">
+<img src="docs/fan.webp" width="100%" alt="The fan of wallpapers opens from the bottom, the top, the left and the right of the screen; a search for japan night brings new ones, and the bar takes the colour of each">
+
+It opens from the edge nearest to your pointer. Type to search <a href="https://wallhaven.cc">Wallhaven</a>, or go through your Wallpaper Engine.
 
 </div>
 
-## Why Rust
+## The desktop that goes with it
 
-A bar is open all day, so what it costs matters as much as how it looks. The whole shell is Rust: the bar, the dock, every panel, the search and the installer.
+Floating islands instead of the Windows taskbar, a dock, a search and panels. One native program for Windows 11, written in Rust: no Electron, no browser engine, no account.
 
-| | |
-|---|---|
-| **One file** | About 11.5 MB, installer included. No runtime to download, nothing else to install. |
-| **Light** | [25 MB in use at rest](#memory), against 140 MB for Windows' own taskbar, Start and search. |
-| **Fast** | A search through 167,000 files answers in 5 to 20 ms. |
-| **Nothing in between** | Rust talks straight to Windows and the graphics card. Many desktop tools carry a whole browser to draw a bar. |
-
-Rust compiles to native code, has no garbage collector to stop for, and catches whole families of memory errors before the program ever runs. That is why [the Linux kernel](https://www.kernel.org/doc/html/latest/rust/index.html) takes it in and [Microsoft](https://msrc.microsoft.com/blog/2019/07/why-rust-for-safe-systems-programming/) argues for it in systems code. A desktop deserves the same.
+<img src="docs/hero.webp" width="100%" alt="The music island opens with its lyrics, a message arrives, Alt+Tab turns the windows into stained glass, the search finds an app and the dock grows under the pointer">
 
 ## Tour
 
@@ -53,7 +48,7 @@ Side by side, the real window in its place, in groups you can rename and rearran
 <table>
 <tr>
 <td width="50%" valign="top"><img src="docs/player.webp" width="100%" alt="The words of the song fill with light as they are sung, the volume opens and the song changes"><br><b>A new player on the desktop <sup>new</sup></b><br>The title fills as the song goes on, and each line of the lyrics fills as it is sung. The classic player is still there.</td>
-<td width="50%" valign="top"><img src="docs/glass.webp" width="100%" alt="A capsule of liquid glass over the edge between a window and the wallpaper"><br><b>New liquid glass <sup>new</sup></b><br>Made again from scratch: clearer, and it bends what is behind it at the edges. The earlier one, two blurred ones and a plain colour are there too.</td>
+<td width="50%" valign="top"><img src="docs/walls.webp" width="100%" alt="The fan with the wallpapers of Wallpaper Engine, turned from one to the next until one is chosen"><br><b>Your Wallpaper Engine too</b><br><kbd>Tab</kbd> in the fan goes to the ones you have downloaded, the moving ones as well. Turn, press <kbd>Enter</kbd>, and it is on your desktop.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The music island and the clock are carried from the top of the screen to the bottom, beside the dock"><br><b>Islands above or below <sup>new</sup></b><br>Drag each one to the top or the bottom of the screen. Guides show the free space and the symmetric spot.</td>
@@ -61,7 +56,7 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/music.webp" width="100%" alt="Next song, lyrics, mixer and heard songs in the music panel"><br><b>Music</b><br>The queue, the lyrics, a volume for every app and what you have heard, all in one island. Click a heard song and Spotify plays it again.</td>
-<td width="50%" valign="top"><img src="docs/walls.webp" width="100%" alt="A fan of wallpapers opens from the left edge, turns from one to the next, and the chosen one fills the screen"><br><b>A fan of wallpapers</b><br><kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> opens it from the nearest edge of the screen. Search <a href="https://wallhaven.cc">Wallhaven</a> or go through your Wallpaper Engine, turn the fan and press Enter. Vitral takes its colours from the one you choose.</td>
+<td width="50%" valign="top"><img src="docs/glass.webp" width="100%" alt="A capsule of liquid glass over the edge between a window and the wallpaper"><br><b>Four kinds of glass</b><br>Liquid, which bends what is behind it at the edges, blurred, your wallpaper or one plain colour. Take the one you like.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/search.webp" width="100%" alt="Typing three letters finds an app, then another, then another"><br><b>Search</b><br>Press <kbd>Win</kbd> and type: apps, settings, the web. <a href="#file-search">Your files</a> appear as you type, by any part of their name.</td>
@@ -90,6 +85,19 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </table>
 
 <sub>The clips show the real program, some of them sped up. The songs, messages and names in them are examples, and the wallpapers with characters or drawn scenes are not our work: that goes for the ones in the fan and for the one on the cover of the installer and in the logo.</sub>
+
+## Why Rust
+
+A bar is open all day, so what it costs matters as much as how it looks. The whole shell is Rust: the bar, the dock, every panel, the search and the installer.
+
+| | |
+|---|---|
+| **One file** | About 11.5 MB, installer included. No runtime to download, nothing else to install. |
+| **Light** | [25 MB in use at rest](#memory), against 140 MB for Windows' own taskbar, Start and search. |
+| **Fast** | A search through 167,000 files answers in 5 to 20 ms. |
+| **Nothing in between** | Rust talks straight to Windows and the graphics card. Many desktop tools carry a whole browser to draw a bar. |
+
+Rust compiles to native code, has no garbage collector to stop for, and catches whole families of memory errors before the program ever runs. That is why [the Linux kernel](https://www.kernel.org/doc/html/latest/rust/index.html) takes it in and [Microsoft](https://msrc.microsoft.com/blog/2019/07/why-rust-for-safe-systems-programming/) argues for it in systems code. A desktop deserves the same.
 
 ## Everything it does
 
