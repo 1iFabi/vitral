@@ -1144,6 +1144,14 @@ fn links_rows(l: &mut List) {
     }
     l.pic = Some("app-codex");
     l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+    l.pic = Some("app-gemini");
+    let gemini_sub = match (cfg.ai.gemini, st.found.gemini) {
+        (false, _) => tr("Uses agy usage to check your account limits"),
+        (true, Some(false)) => tr("agy (Gemini CLI) is not installed on this PC"),
+        (true, Some(true)) => tr("Reads your limits from agy usage"),
+        (true, None) => tr("Checking agy usage…"),
+    };
+    l.toggle("Gemini", gemini_sub, cfg.ai.gemini, |c| c.ai.gemini ^= true);
     let programs: [(&str, &str, Option<usize>, bool, fn(&mut Config)); 2] =
         [("app-orca", "Orca", st.found.orca, cfg.ai.orca, |c| c.ai.orca ^= true), ("app-t3", "T3 Code", st.found.t3, cfg.ai.t3, |c| c.ai.t3 ^= true)];
     for (pic, name, found, on, change) in programs {
