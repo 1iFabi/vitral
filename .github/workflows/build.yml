@@ -1,0 +1,33 @@
+name: Build
+
+on:
+  pull_request:
+    paths: ["shell/**", ".github/workflows/build.yml"]
+
+permissions:
+  contents: read
+
+# A new push to the same pull request stops the build of the one before.
+concurrency:
+  group: build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Build and test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: shell
+    env:
+      VITRAL_TEST: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: shell
+      - run: cargo test --locked --workspace --profile fast
+      - run: cargo build --locked --profile fast
