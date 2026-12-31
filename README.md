@@ -33,6 +33,15 @@ It opens from the edge nearest to your pointer. Type to search <a href="https://
 
 </div>
 
+https://github.com/user-attachments/assets/8df60b62-e02e-469c-b862-caf2ab09d0fa
+
+<details>
+<summary>Whose wallpapers are in the video</summary>
+
+None of them is our work. From the Steam Workshop: [nier automata](https://steamcommunity.com/sharedfiles/filedetails/?id=1738325332) by LOYCE, [Nier Automata - Lunar Tears](https://steamcommunity.com/sharedfiles/filedetails/?id=1449171022) by Reese, [hollow knights tealish](https://steamcommunity.com/sharedfiles/filedetails/?id=3731515418) by s, [Hollow Knight Silksong](https://steamcommunity.com/sharedfiles/filedetails/?id=1659751657) by Jowdarkangel, [Clair Obscur Expedition 33 Verso Manor](https://steamcommunity.com/sharedfiles/filedetails/?id=3648019182) by \[Ed\] Franco and [Farewell](https://steamcommunity.com/sharedfiles/filedetails/?id=2933705772) by Blvk-Knxght. The other pictures of Clair Obscur: Expedition 33 are by Sandfall Interactive, found on Wallhaven ([1](https://wallhaven.cc/w/lyq1j2), [2](https://wallhaven.cc/w/6lqr1x), [3](https://wallhaven.cc/w/og9jv9), [4](https://wallhaven.cc/w/zpxmpo)). The games and characters belong to their owners, who have nothing to do with Vitral.
+
+</details>
+
 ## The desktop that goes with it
 
 Floating islands instead of the Windows taskbar, a dock, a search and panels. One native program for Windows 11, written in Rust: no Electron, no browser engine, no account.
