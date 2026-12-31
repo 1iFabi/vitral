@@ -52,6 +52,7 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("files-none-en", include_bytes!("../res/show/files-none-en.jpg")),
     ("files-none-es", include_bytes!("../res/show/files-none-es.jpg")),
     ("github", include_bytes!("../res/show/github.jpg")),
+    ("glass-frosted", include_bytes!("../res/show/glass-frosted.jpg")),
     ("glass-liquid", include_bytes!("../res/show/glass-liquid.jpg")),
     ("glass-live", include_bytes!("../res/show/glass-live.jpg")),
     ("glass-solid", include_bytes!("../res/show/glass-solid.jpg")),

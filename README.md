@@ -69,7 +69,7 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/music.webp" width="100%" alt="Next song, lyrics, mixer and heard songs in the music panel"><br><b>Music</b><br>The queue, the lyrics, a volume for every app and what you have heard, all in one island. Click a heard song and Spotify plays it again.</td>
-<td width="50%" valign="top"><img src="docs/glass.webp" width="100%" alt="A capsule of liquid glass over the edge between a window and the wallpaper"><br><b>Four kinds of glass</b><br>Liquid, which bends what is behind it at the edges, blurred, your wallpaper or one plain colour. Take the one you like.</td>
+<td width="50%" valign="top"><img src="docs/glass.webp" width="100%" alt="A capsule of liquid glass over the edge between a window and the wallpaper"><br><b>Five kinds of glass</b><br>Liquid, which bends what is behind it at the edges, frosted, blurred, your wallpaper or one plain colour. Take the one you like.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/search.webp" width="100%" alt="Typing three letters finds an app, then another, then another"><br><b>Search</b><br>Press <kbd>Win</kbd> and type: apps, the web, or <i>uninstall</i> and <i>resolution</i> for the right page of Windows' settings. <a href="#file-search">Your files</a> appear as you type, by any part of their name.</td>
@@ -124,7 +124,7 @@ Take all of it or only a few pieces: each one has its own switch.
 | **Search** | Apps, files, settings and the web with Google, Bing, Brave or DuckDuckGo. `timer 10` starts a timer; `yt`, `gh`, `wiki` or `maps` and some words search there. |
 | **Clipboard** | What you copied, texts, files and pictures, under <kbd>Win</kbd> + <kbd>V</kbd>. Pin what you use often. Off until you allow it. |
 | **Windows** | Its own <kbd>Alt</kbd> + <kbd>Tab</kbd> in four kinds, where you type to filter, and it steps aside for full-screen games. |
-| **Look** | Four kinds of glass, from thick liquid to one plain colour. Dark, light or automatic, colours from your wallpaper, from a wheel or by their code, four sizes of letters. The islands go at the top, at the bottom or some in each place. |
+| **Look** | Five kinds of glass, from thick liquid to one plain colour. Dark, light or automatic, colours from your wallpaper, from a wheel or by their code, four sizes of letters. The islands go at the top, at the bottom or some in each place. |
 | **Several screens** | A bar on each one, with all your apps or only those open there. |
 | **For developers** | Folders open in Orca or T3 Code, a new Orca workspace from the right click, and a word when an agent needs you. |
 | **Languages** | English, Spanish and French, the last one thanks to [Redmask1974](https://github.com/Redmask1974). |

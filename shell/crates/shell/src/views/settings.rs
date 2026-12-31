@@ -655,7 +655,8 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
                 self.ui.text(title, r.inset(4.0, 0.0), 13.5, 400, self.ui.c.text);
             }
         }
-        let most = if self.a.w > 640.0 { 4 } else if all.len() == 3 { 3 } else { 2 };
+        // Five in rows of four would leave one alone.
+        let most = if self.a.w > 640.0 { if all.len() == 5 { 3 } else { 4 } } else if all.len() == 3 { 3 } else { 2 };
         for row in all.chunks(most) {
             // Two of them would be giants.
             let w = (self.a.w - GAP * (most.min(all.len()) - 1) as f32) / most.min(all.len()) as f32;
@@ -952,20 +953,18 @@ fn look_rows(l: &mut List) {
     let theme = |pic, name, t: Theme| Tile { pic: Pic::Shown(pic), name, sub: "", on: cfg.look.theme == t, act: Act::Set(Rc::new(move |c| c.look.theme = t)) };
     l.tiles(tr("Theme"), true, vec![theme("dark", tr("Dark"), Theme::Dark), theme("light", tr("Light"), Theme::Light), theme("auto", tr("Like Windows"), Theme::Auto)]);
     accent(l);
-    let glass = |pic, name, sub, t: Glass| Tile { pic: Pic::Shown(pic), name, sub, on: cfg.look.glass == t, act: Act::Set(Rc::new(move |c| c.look.glass = t)) };
+    let glass = |pic, name, sub, t: Glass, frosted: bool| Tile { pic: Pic::Shown(pic), name, sub, on: (cfg.look.glass, cfg.look.frosted()) == (t, frosted), act: Act::Set(Rc::new(move |c| c.look.set_glass(t, frosted))) };
     l.tiles(
         tr("Background"),
         true,
         vec![
-            glass("glass-liquid", tr("Liquid"), tr("Bends what is behind, like real glass"), Glass::Liquid),
-            glass("glass-live", tr("Live"), tr("Blurs what is behind"), Glass::Live),
-            glass("glass-wallpaper", tr("Wallpaper"), tr("Always shows the wallpaper; costs less"), Glass::Wallpaper),
-            glass("glass-solid", tr("Solid"), tr("One colour, nothing shows through"), Glass::Solid),
+            glass("glass-liquid", tr("Liquid"), tr("Bends what is behind, like real glass"), Glass::Liquid, false),
+            glass("glass-frosted", tr("Frosted"), tr("Blurs what is behind, and bends it at the edges"), Glass::Liquid, true),
+            glass("glass-live", tr("Live"), tr("Blurs what is behind"), Glass::Live, false),
+            glass("glass-wallpaper", tr("Wallpaper"), tr("Always shows the wallpaper; costs less"), Glass::Wallpaper, false),
+            glass("glass-solid", tr("Solid"), tr("One colour, nothing shows through"), Glass::Solid, false),
         ],
     );
-    if cfg.look.glass == Glass::Liquid {
-        l.pick(tr("Kind of liquid glass"), tr("The one of now is clearer and shines; the one of before is more tinted"), picks!(cfg.look.liquid, look.liquid; tr("The one of now") => LiquidStyle::Clear, tr("The one of before") => LiquidStyle::Early));
-    }
     if cfg.look.light(st.pal.dark).is_some() {
         l.pick(tr("Colour of light glass"), tr("How much of your colour it shows in the light theme"), picks!(cfg.look.light, look.light; tr("White") => LightGlass::White, tr("Soft") => LightGlass::Soft, tr("Intense") => LightGlass::Strong));
     }

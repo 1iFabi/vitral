@@ -243,14 +243,15 @@ fn page(ui: &mut Ui, step: u8) {
             say(ui, &mut a, tr("It is what the bar and every window of Vitral are made of. This very window changes as you choose."), c.text);
             say(ui, &mut a, tr("Live and Wallpaper look the same while there is only the wallpaper behind. The difference shows when Vitral is over a window, as in the pictures."), c.dim);
             say(ui, &mut a, tr("If your PC is old or runs on battery, Wallpaper or Solid suit it best."), c.dim);
-            let now = st.cfg.look.glass;
+            let now = (st.cfg.look.glass, st.cfg.look.frosted());
             let all = [
-                ("glass-liquid", tr("Liquid"), tr("Thick glass: things bend at the edges. The prettiest, and the most work for the PC."), Glass::Liquid),
-                ("glass-live", tr("Live"), tr("Steamed-up glass: what is behind shows blurred, even while it moves."), Glass::Live),
-                ("glass-wallpaper", tr("Wallpaper"), tr("Always your wallpaper, blurred, even over a window. Less work for the PC."), Glass::Wallpaper),
-                ("glass-solid", tr("Solid"), tr("One plain colour. The easiest to read and the least work."), Glass::Solid),
+                ("glass-liquid", tr("Liquid"), tr("Thick glass: things bend at the edges. The prettiest, and the most work for the PC."), Glass::Liquid, false),
+                ("glass-frosted", tr("Frosted"), tr("Between Liquid and Live: blurred in the middle, and things bend at the edges."), Glass::Liquid, true),
+                ("glass-live", tr("Live"), tr("Steamed-up glass: what is behind shows blurred, even while it moves."), Glass::Live, false),
+                ("glass-wallpaper", tr("Wallpaper"), tr("Always your wallpaper, blurred, even over a window. Less work for the PC."), Glass::Wallpaper, false),
+                ("glass-solid", tr("Solid"), tr("One plain colour. The easiest to read and the least work."), Glass::Solid, false),
             ];
-            rows(ui, right, 1.62, true, all.into_iter().map(|(pic, name, what, g)| Tile(pic, name, what, now == g, set(move |c| c.look.glass = g))).collect());
+            rows(ui, right, 1.62, true, all.into_iter().map(|(pic, name, what, g, frosted)| Tile(pic, name, what, now == (g, frosted), set(move |c| c.look.set_glass(g, frosted)))).collect());
         }
         4 => {
             title(ui, &mut a, tr("What is comfortable for you?"));
@@ -360,6 +361,7 @@ fn page(ui: &mut Ui, step: u8) {
             };
             let yes = |on: bool| if on { tr("Yes") } else { tr("No") };
             let glass = match st.cfg.look.glass {
+                Glass::Liquid if st.cfg.look.frosted() => tr("Frosted"),
                 Glass::Liquid => tr("Liquid"),
                 Glass::Live => tr("Live"),
                 Glass::Wallpaper => tr("Wallpaper"),

@@ -94,7 +94,8 @@ choice!(
 );
 choice!(Glass { Liquid, Live, Wallpaper, Solid });
 choice!(
-    /// Liquid glass. `Clear`: nearly clear, with its colour and light in the edge. `Early`: the one before it, more tinted.
+    /// Liquid glass. `Clear`: nearly clear, with its colour and light in the edge. `Early`: the one before it, blurred and more tinted; people see it as
+    /// a glass of its own, the frosted one.
     LiquidStyle { Clear, Early }
 );
 choice!(
@@ -116,6 +117,13 @@ choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
 impl Look {
+    /// Liquid glass of the early kind.
+    pub fn frosted(&self) -> bool {
+        self.glass == Glass::Liquid && self.liquid == LiquidStyle::Early
+    }
+    pub fn set_glass(&mut self, glass: Glass, frosted: bool) {
+        (self.glass, self.liquid) = (glass, if frosted { LiquidStyle::Early } else { LiquidStyle::Clear });
+    }
     /// How much colour light glass has; `None`: this one is not made of it.
     pub fn light(&self, dark: bool) -> Option<LightGlass> {
         (!dark && self.glass == Glass::Liquid && self.liquid == LiquidStyle::Clear).then_some(self.light)
@@ -713,6 +721,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frosted_glass_is_the_early_liquid_one() {
+        // Whoever had chosen the glass of before keeps it.
+        let mut look = Config::parse("[look]\nglass = \"liquid\"\nliquid = \"early\"\n").look;
+        assert!(look.frosted());
+        look.set_glass(Glass::Live, false);
+        assert!(!look.frosted());
+        look.set_glass(Glass::Liquid, false);
+        assert_eq!((look.frosted(), look.liquid), (false, LiquidStyle::Clear));
+        look.set_glass(Glass::Liquid, true);
+        assert!(look.frosted());
+    }
     #[test]
     fn only_the_tools_and_back() {
         let new = Config::default();
