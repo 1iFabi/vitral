@@ -22,6 +22,7 @@ The one you choose fills the screen, and the rest of the desktop takes its colou
 **[Install](#install)** &nbsp;·&nbsp;
 **[Keys](#keys)** &nbsp;·&nbsp;
 **[Memory](#memory)** &nbsp;·&nbsp;
+**[Discord and Spotify](#discord-and-spotify)** &nbsp;·&nbsp;
 **[Privacy](#privacy)** &nbsp;·&nbsp;
 **[Lock screen](#lock-screen)** &nbsp;·&nbsp;
 **[Credits](#credits)**
@@ -42,24 +43,28 @@ Floating islands instead of the Windows taskbar, a dock, a search and panels. On
 
 <img src="docs/alttab.webp" width="100%" alt="The four kinds of Alt+Tab one after the other: side by side, the real window, in groups and as stained glass">
 
-**Four kinds of Alt+Tab <sup>new</sup>**<br>
+**Four kinds of Alt+Tab**<br>
 Side by side, the real window in its place, in groups you can rename and rearrange, or the whole screen broken into panes of stained glass. Pick yours under *Settings > Tools*, and type to filter.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/player.webp" width="100%" alt="The words of the song fill with light as they are sung, the volume opens and the song changes"><br><b>A new player on the desktop <sup>new</sup></b><br>The title fills as the song goes on, and each line of the lyrics fills as it is sung. The classic player is still there.</td>
+<td width="50%" valign="top"><img src="docs/call.webp" width="100%" alt="The Discord island opens, one person is turned down and the microphone is muted and opened again"><br><b>Your Discord call in an island <sup>new</sup></b><br>Who is in it, who is speaking and who is muted. Mute yourself, leave, or turn one person down, without going to Discord. <a href="#discord-and-spotify">Connect it once</a>.</td>
+<td width="50%" valign="top"><img src="docs/keys.webp" width="100%" alt="The Windows key, Shift and S light up above the dock as they are pressed"><br><b>Your keys light up <sup>new</sup></b><br>What you press together with <kbd>Win</kbd> appears above the dock, on the desktop or everywhere. Good for recording or teaching. Off until you turn it on under <i>Settings > Tools</i>.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/player.webp" width="100%" alt="The words of the song fill with light as they are sung, the volume opens and the song changes"><br><b>A new player on the desktop</b><br>The title fills as the song goes on, and each line of the lyrics fills as it is sung. The classic player is still there.</td>
 <td width="50%" valign="top"><img src="docs/walls.webp" width="100%" alt="The fan with the wallpapers of Wallpaper Engine, turned from one to the next until one is chosen"><br><b>Your Wallpaper Engine too</b><br><kbd>Tab</kbd> in the fan goes to the ones you have downloaded, the moving ones as well. Turn, press <kbd>Enter</kbd>, and it is on your desktop.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The music island and the clock are carried from the top of the screen to the bottom, beside the dock"><br><b>Islands above or below <sup>new</sup></b><br>Drag each one to the top or the bottom of the screen. Guides show the free space and the symmetric spot.</td>
-<td width="50%" valign="top"><img src="docs/quick.webp" width="100%" alt="Quick settings open as separate pieces of glass; sound, light and connection unfold"><br><b>Quick settings in pieces <sup>new</sup></b><br>Sound, light, connection, power and quiet, each in its own piece of glass that unfolds. Every app has its own volume.</td>
+<td width="50%" valign="top"><img src="docs/islands.webp" width="100%" alt="The music island and the clock are carried from the top of the screen to the bottom, beside the dock"><br><b>Islands above or below</b><br>Drag each one to the top or the bottom of the screen. Guides show the free space and the symmetric spot.</td>
+<td width="50%" valign="top"><img src="docs/quick.webp" width="100%" alt="Quick settings open as separate pieces of glass; sound, light and connection unfold"><br><b>Quick settings in pieces</b><br>Sound, light, connection, power and quiet, each in its own piece of glass that unfolds. Every app has its own volume.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/music.webp" width="100%" alt="Next song, lyrics, mixer and heard songs in the music panel"><br><b>Music</b><br>The queue, the lyrics, a volume for every app and what you have heard, all in one island. Click a heard song and Spotify plays it again.</td>
 <td width="50%" valign="top"><img src="docs/glass.webp" width="100%" alt="A capsule of liquid glass over the edge between a window and the wallpaper"><br><b>Four kinds of glass</b><br>Liquid, which bends what is behind it at the edges, blurred, your wallpaper or one plain colour. Take the one you like.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/search.webp" width="100%" alt="Typing three letters finds an app, then another, then another"><br><b>Search</b><br>Press <kbd>Win</kbd> and type: apps, settings, the web. <a href="#file-search">Your files</a> appear as you type, by any part of their name.</td>
+<td width="50%" valign="top"><img src="docs/search.webp" width="100%" alt="Typing three letters finds an app, then another, then another"><br><b>Search</b><br>Press <kbd>Win</kbd> and type: apps, the web, or <i>uninstall</i> and <i>resolution</i> for the right page of Windows' settings. <a href="#file-search">Your files</a> appear as you type, by any part of their name.</td>
 <td width="50%" valign="top"><img src="docs/pin.webp" width="100%" alt="Paint is found in the search, dragged to the dock and stays there"><br><b>From the search to the dock</b><br>Found something you use every day? Drag it out of the search and drop it on the dock. It stays there.</td>
 </tr>
 <tr>
@@ -76,7 +81,7 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/wide.webp" width="100%" alt="A window is maximised and the islands move next to the dock"><br><b>Room for your windows</b><br>Maximise one and it gets the whole screen. Music, clock and system icons shrink and settle beside the dock.</td>
-<td width="50%" valign="top"><img src="docs/settings.webp" width="100%" alt="Several pages of the settings, then a search in them"><br><b>Settings</b><br>A picture of your own desktop on top: click the part you want to change. Every change shows at once, and there is a search.</td>
+<td width="50%" valign="top"><img src="docs/settings.webp" width="100%" alt="Several pages of the settings, then a search in them"><br><b>Settings</b><br>A picture of your own desktop on top: click the part you want to change. Each island has its own gear, every change shows at once, and there is a search.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/tray.webp" width="100%" alt="An icon is dragged from the panel to the bar"><br><b>Background apps</b><br>They wait behind the arrow. Drag one out to keep it on the bar, right click to take it off.</td>
@@ -105,7 +110,7 @@ Take all of it or only a few pieces: each one has its own switch.
 
 | | |
 |---|---|
-| **On the bar** | Clock, music, processor and graphics card, memory, disks, network speed, [AI limits](#ai-limits), GitHub activity, screen time, battery, background apps. |
+| **On the bar** | Clock, music, processor and graphics card, memory, disks, network speed, [AI limits](#ai-limits), GitHub activity, [your Discord call](#discord-and-spotify), screen time, battery, background apps. |
 | **In the middle island** | Music, notifications, volume, a timer, a login code that just arrived, a screenshot ready to drag. |
 | **In its panel** | Timer and focus time, to-do list, calendar, notifications, and a stash where what you copied waits for you. |
 | **Music** | Spotify and any player Windows knows. Lyrics with the line being sung, also on the bar, a cover on the desktop, and the volume of each app. |
@@ -190,9 +195,18 @@ It looks at names, not at what is written inside. It leaves out Windows, install
 
 If you use [Arke](https://github.com/Koimsurai/Arke) for your folders, Vitral keeps no list of its own and asks Arke instead, whose filters work too: `report ext:pdf`. *Show in folder* opens there as well.
 
+## Discord and Spotify
+
+*Settings > Connections* takes you there step by step, and closes the steps once it works. Each one is optional and can be disconnected at any time.
+
+<img src="docs/connections.webp" width="100%" alt="The page Connections with the first steps for Discord, each with a sketch of what to press">
+
+- **Discord** shows your call in an island. You register a free app of your own on Discord's page, once, and say yes in Discord. Vitral then talks to the Discord that is open on your PC. The Client Secret is never needed: do not share it with anybody.
+- **Spotify** shows the songs that come next. It also asks for an app of your own, and needs Premium.
+
 ## AI limits
 
-An island shows how much is left of your Claude, Codex and other plans, and when it comes back. Choose where the numbers come from under *Settings > AI limits*: **Orca**, **T3 Code**, Claude Code, Codex, or a file of your own. They are read from what those programs keep on your PC; Vitral never asks for your account.
+An island shows how much is left of your Claude, Codex and other plans, and when it comes back. Choose where the numbers come from under *Settings > Connections*: **Orca**, **T3 Code**, Claude Code, Codex, or a file of your own. They are read from what those programs keep on your PC; Vitral never asks for your account.
 
 ## Memory
 
@@ -219,7 +233,7 @@ This compares what each one needs, not what you save: Windows keeps its own part
 
 ## Privacy
 
-**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. The fan of wallpapers asks [wallhaven.cc](https://wallhaven.cc) only when you open it. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue and the check for new versions connect only if you turn them on. The optional lock screen asks for lyrics and weather by itself.
+**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. The fan of wallpapers asks [wallhaven.cc](https://wallhaven.cc) only when you open it. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue, Discord and the check for new versions connect only if you turn them on. With Discord, your permission is confirmed with discord.com and the pictures of who is in your call are downloaded; your voice and your messages never pass through Vitral. The optional lock screen asks for lyrics and weather by itself.
 
 ## Lock screen
 
