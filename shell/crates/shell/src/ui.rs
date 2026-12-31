@@ -53,6 +53,7 @@ pub mod g {
     pub const MIC_OFF: char = '\u{EC54}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const HANG_UP: char = '\u{E778}';
+    pub const SWAP: char = '\u{E8AB}';
     pub const SUN: char = '\u{E706}';
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';
@@ -333,7 +334,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
-                let w = self.p.measure(label, 13.0, 600) + 22.0;
+                // Two more than the icon and its gap, or the last letters may be cut.
+                let w = self.p.measure(label, 13.0, 600) + 24.0;
                 let mut row = r.center(w.min(r.w - 12.0), r.h);
                 self.p.icon(gl, row.cut_left(16.0), 14.0, fg);
                 row.cut_left(6.0);

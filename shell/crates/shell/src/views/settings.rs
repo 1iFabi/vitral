@@ -468,7 +468,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         if let Some(needs) = self.options(i) {
             let w = rect(q.right() - room - 36.0, q.y + tall + 5.0, 28.0, 30.0);
             room += 32.0;
-            let (name, act) = if i == Island::Discord { (tr("Connections"), Act::Steps(Field::Discord)) } else { (tr("Options"), Act::Open(What::Menu(Menu::Island(i)))) };
+            let (name, act) = if i == Island::Discord && needs { (tr("Connections"), Act::Steps(Field::Discord)) } else { (tr("Options"), Act::Open(What::Menu(Menu::Island(i)))) };
             // It wants to be looked at while the island has nothing to show without it.
             self.ui.p.icon(g::SETTINGS, w, 14.0, if needs { self.ui.c.accent } else { self.ui.c.dim });
             let s = self.ui.spot(w, name, 9.0, act);
@@ -813,7 +813,7 @@ pub fn trouble(t: vitral_platform::spotify::Trouble) -> &'static str {
         Premium => tr("Spotify asks for Premium for this"),
     }
 }
-fn part_name(p: Part) -> &'static str {
+pub fn part_name(p: Part) -> &'static str {
     match p {
         Part::Music => tr("Music"),
         // No choice any more.
@@ -830,10 +830,14 @@ fn part_name(p: Part) -> &'static str {
         Part::Quick => tr("Quick settings"),
         Part::Desktop => tr("Show desktop"),
         Part::Bin => tr("Recycle Bin"),
+        Part::Mute => tr("Mute mic"),
+        Part::Deafen => tr("Deafen"),
+        Part::Share => tr("Share screen"),
+        Part::Leave => tr("Leave the call"),
     }
 }
 /// As it looks on the bar.
-fn part_glyph(st: &State, p: Part) -> char {
+pub fn part_glyph(st: &State, p: Part) -> char {
     match p {
         Part::Music | Part::Previous | Part::Next => g::MUSIC_NOTE,
         Part::Cpu => g::SPEED,
@@ -848,6 +852,10 @@ fn part_glyph(st: &State, p: Part) -> char {
         Part::Battery => g::BATTERY[8],
         Part::Quick => g::TUNE,
         Part::Bin => g::DELETE,
+        Part::Mute => g::MIC,
+        Part::Deafen => g::HEADPHONES,
+        Part::Share => g::SCREEN,
+        Part::Leave => g::HANG_UP,
     }
 }
 /// What a click on it opens, where its name does not say it.

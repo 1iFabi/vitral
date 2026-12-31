@@ -15,6 +15,7 @@ use vitral_core::tasks::Task;
 use vitral_core::usage::Plan;
 use vitral_platform as os;
 use vitral_platform::image::Pixels;
+pub use vitral_platform::share::Source;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -52,6 +53,8 @@ pub enum What {
     /// One piece of that, and whether it is open.
     Bead(Bead, bool),
     Widget(Island),
+    /// What to share in the call; whether that was asked in its panel, and one can go back there.
+    Share(bool),
     Weather,
     /// The folders of the user, from their picture.
     User,
@@ -233,6 +236,37 @@ pub struct Discord {
     pub waiting: bool,
     pub trouble: Option<os::discord::Trouble>,
     pub call: Option<vitral_core::discord::Call>,
+    pub share: Sharing,
+}
+
+/// Something that can be shown to the others in the call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Goal {
+    pub source: Source,
+    pub name: String,
+    /// Of the desktop on that screen, or the id of the app.
+    pub picture: String,
+}
+/// What the others in the call are shown.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sharing {
+    pub on: bool,
+    /// Not known if it was begun in Discord itself.
+    pub what: Option<Goal>,
+    /// What is on its way.
+    pub next: Option<Goal>,
+    pub ends: bool,
+}
+impl Sharing {
+    pub fn busy(&self) -> bool {
+        self.next.is_some() || self.ends
+    }
+    pub fn seen(&self) -> bool {
+        self.on || self.next.is_some()
+    }
+    pub fn goal(&self) -> Option<&Goal> {
+        self.next.as_ref().or(self.what.as_ref())
+    }
 }
 
 /// Whether this can be the number of an app at Discord or at Spotify.
@@ -482,6 +516,9 @@ pub enum Act {
     CallMute(bool),
     CallDeafen(bool),
     CallLeave,
+    /// Show this to the others in the call, or nothing any more.
+    Share(Source),
+    ShareStop,
     /// To the window of this app, or start it.
     Show(String),
     /// Show what is new in one of the user's folders, or in none.
@@ -739,6 +776,10 @@ pub struct State {
     pub song_tab: SongTab,
     pub spotify: Spotify,
     pub discord: Discord,
+    /// Where the screens are, in the order in which Discord counts them.
+    pub views: Vec<(i32, i32, i32, i32)>,
+    /// The island that was held down until it came loose, on that screen.
+    pub loose: Option<(isize, Island)>,
     /// Whose steps are open among the connections.
     pub steps: Option<Field>,
     /// The folder that is open in the panel of the user, and what is new in it once it has been read.
@@ -923,6 +964,8 @@ impl State {
             song_tab: SongTab::Next,
             spotify: Spotify::default(),
             discord: Discord::default(),
+            loose: None,
+            views: vec![],
             steps: None,
             folder: None,
             files: None,
@@ -1089,6 +1132,22 @@ impl State {
     fn own_only(&self, monitor: isize) -> bool {
         let b = &self.cfg.bar;
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
+    }
+    pub fn screen_goal(&self, n: usize) -> Option<Goal> {
+        let (x, y, w, h) = self.views.get(n.checked_sub(1)?)?;
+        Some(Goal { source: Source::Screen(n), name: tr("Screen {}").replace("{}", &n.to_string()), picture: format!("{}{x},{y},{w},{h}", crate::icons::SCREEN) })
+    }
+    /// The windows that can be shared: Discord itself is not among them, nor what is put away, which it does not offer.
+    pub fn window_goals(&self) -> Vec<Goal> {
+        let v: Vec<_> = self.wins.iter().filter(|w| !w.minimized && !os::util::file_stem(&w.exe).to_lowercase().starts_with("discord")).filter_map(|w| Some((w, self.owner.get(&w.hwnd)?))).collect();
+        let alone = |id: &String| v.iter().filter(|x| x.1 == id).count() == 1;
+        v.iter().map(|(w, id)| Goal { source: Source::Window(w.hwnd), name: if alone(id) { self.app_name(id) } else { w.title.clone() }, picture: id.to_string() }).collect()
+    }
+    pub fn goal(&self, s: Source) -> Option<Goal> {
+        match s {
+            Source::Screen(n) => self.screen_goal(n),
+            Source::Window(_) => self.window_goals().into_iter().find(|g| g.source == s),
+        }
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {

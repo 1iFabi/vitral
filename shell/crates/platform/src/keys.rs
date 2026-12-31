@@ -643,7 +643,7 @@ pub fn stop() {
 mod tests {
     use super::*;
     /// Those of `Cut`, in its order.
-    const CUTS: [u32; 6] = [Combo::WIN | Combo::SHIFT | 0x46, Combo::WIN | 0x41, Combo::WIN | 0x42, Combo::WIN | 0x4E, Combo::WIN | 0x56, Combo::CTRL | Combo::SHIFT | 0x1B];
+    const CUTS: [u32; 6] = [Combo::WIN | Combo::SHIFT | 0x57, Combo::WIN | 0x41, Combo::WIN | 0x42, Combo::WIN | 0x4E, Combo::WIN | 0x56, Combo::CTRL | Combo::SHIFT | 0x1B];
     const fn without(c: Cut) -> [u32; 6] {
         let mut v = CUTS;
         v[c as usize] = 0;
@@ -787,14 +787,14 @@ mod tests {
     }
     #[test]
     fn another_wallpaper() {
-        const F: u16 = 0x46;
-        let press = [(LWIN, true), (VK_LSHIFT.0, true), (F, true), (F, true), (F, false), (VK_LSHIFT.0, false), (LWIN, false)];
+        const W: u16 = 0x57;
+        let press = [(LWIN, true), (VK_LSHIFT.0, true), (W, true), (W, true), (W, false), (VK_LSHIFT.0, false), (LWIN, false)];
         let v = run(&mut Machine::default(), &ALL, &press);
         assert_eq!(v[2], Verdict { swallow: true, mask: false, key: Some(Key::Walls) });
         assert_eq!((v[3].key, v[3].swallow, v[4].swallow), (None, true, true), "holding it opens one");
         assert_eq!(v[6], Verdict { swallow: false, mask: true, key: None }, "start must not open afterwards");
-        // Win+F belongs to Windows.
-        for (on, keys) in [(ALL, &[(LWIN, true), (F, true), (F, false)][..]), (On { cuts: without(Cut::Walls), ..ALL }, &press)] {
+        // Win+W belongs to Windows.
+        for (on, keys) in [(ALL, &[(LWIN, true), (W, true), (W, false)][..]), (On { cuts: without(Cut::Walls), ..ALL }, &press)] {
             assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
         }
     }
@@ -810,7 +810,7 @@ mod tests {
         assert_eq!((v[2].key, v[2].swallow, v[3].key, v[4].swallow), (Some(Key::Walls), true, None, true));
         assert!(v[5].mask, "Alt alone would go to the menu of the program");
         // AltGr+Q is an @, and Windows sends a Ctrl with it. The keys of before are free.
-        for keys in [&[(CTRL, true), (VK_RMENU.0, true), (Q, true), (Q, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x46, true), (0x46, false)]] {
+        for keys in [&[(CTRL, true), (VK_RMENU.0, true), (Q, true), (Q, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x57, true), (0x57, false)]] {
             assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
         }
         // Told a new one: nothing opens, not even with the Windows key alone.

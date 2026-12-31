@@ -21,6 +21,7 @@ pub mod power;
 pub mod privacy;
 pub mod scene;
 mod shot;
+pub mod share;
 pub mod spotify;
 pub mod sqlite;
 pub mod stats;

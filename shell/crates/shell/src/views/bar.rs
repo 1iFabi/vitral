@@ -148,6 +148,13 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = (i == Island::Ai && st.cfg.ai.detail == Detail::Rings).then(|| s.detail.clone());
     }
+    if st.loose == Some((ctx.monitor, i)) {
+        // It can be moved now, and nobody has to guess.
+        let (a, ink) = (ui.p.area(), c.accent.mix(Color::WHITE, if c.dark { 0.45 } else { 0.0 }));
+        let r = super::radius(&What::Island(i), a);
+        ui.p.fill(a, r, ink.alpha(0.2));
+        ui.p.stroke(a, r, 2.5, ink);
+    }
     let h = if i == Island::Apps { DOCK } else { h };
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, bar: &st.cfg.bar }, st, ctx, i);
 }
@@ -413,24 +420,56 @@ fn call(f: &mut Flow, st: &State) {
         f.add(24.0, |ui, r| person(ui, &me, r.center(24.0, 24.0)));
         f.gap(4.0);
     }
-    f.add(28.0, |ui, r| {
-        let r = r.center(28.0, 28.0);
-        let ink = off(ui, r, muted);
-        ui.p.icon(if muted { g::MIC_OFF } else { g::MIC }, r, 15.0, ink);
-        let name = if muted { tr("Be heard again") } else { tr("Mute mic") };
-        let s = ui.spot(r, name, 14.0, Act::CallMute(!muted));
-        (s.role, s.tip) = (Role::Toggle(muted), Some(name.into()));
-    });
-    f.gap(4.0);
-    f.add(28.0, |ui, r| {
-        let r = r.center(28.0, 28.0);
-        let ink = off(ui, r, deaf);
-        headphones(ui, r, 15.0, deaf, ink);
-        let name = if deaf { tr("Hear again") } else { tr("Deafen") };
-        let s = ui.spot(r, name, 14.0, Act::CallDeafen(!deaf));
-        (s.role, s.tip) = (Role::Toggle(deaf), Some(name.into()));
-    });
-    f.gap(4.0);
+    if f.bar.has(Part::Mute) {
+        f.add(28.0, |ui, r| {
+            let r = r.center(28.0, 28.0);
+            let ink = off(ui, r, muted);
+            ui.p.icon(if muted { g::MIC_OFF } else { g::MIC }, r, 15.0, ink);
+            let name = if muted { tr("Be heard again") } else { tr("Mute mic") };
+            let s = ui.spot(r, name, 14.0, Act::CallMute(!muted));
+            (s.role, s.tip) = (Role::Toggle(muted), Some(name.into()));
+        });
+        f.gap(4.0);
+    }
+    if f.bar.has(Part::Deafen) {
+        f.add(28.0, |ui, r| {
+            let r = r.center(28.0, 28.0);
+            let ink = off(ui, r, deaf);
+            headphones(ui, r, 15.0, deaf, ink);
+            let name = if deaf { tr("Hear again") } else { tr("Deafen") };
+            let s = ui.spot(r, name, 14.0, Act::CallDeafen(!deaf));
+            (s.role, s.tip) = (Role::Toggle(deaf), Some(name.into()));
+        });
+        f.gap(4.0);
+    }
+    let share = &st.discord.share;
+    let mut round = |glyph, ground: Option<Color>, ink: Color, name: String, act: Act| {
+        f.add(28.0, |ui, r| {
+            let r = r.center(28.0, 28.0);
+            if let Some(g) = ground {
+                ui.p.fill(r, 14.0, g);
+            }
+            ui.p.icon(glyph, r, 15.0, ink);
+            ui.spot(r, &name, 14.0, act).tip = Some(name.clone());
+        });
+        f.gap(4.0);
+    };
+    // Whoever is seen by others can tell, whatever else is on the island.
+    if share.seen() {
+        let (name, pale) = if share.busy() { (super::widgets::doing(share), 0.55) } else { (tr("Change or stop sharing"), 1.0) };
+        round(g::SCREEN, Some(c.good.alpha(pale)), if c.dark { c.solid } else { Color::WHITE }, name.into(), Act::Toggle(What::Share(false)));
+    } else if st.cfg.bar.has(Part::Share) {
+        round(g::SCREEN, None, c.text, tr("Share screen").into(), Act::Toggle(What::Share(false)));
+    }
+    if f.bar.has(Part::Leave) {
+        f.add(9.0, |ui, r| ui.p.fill(rect(r.x + 2.0, r.cy() - 8.0, 1.0, 16.0), 0.5, c.line));
+        f.add(28.0, |ui, r| {
+            let r = r.center(28.0, 28.0);
+            ui.p.icon(g::HANG_UP, r, 15.0, c.bad);
+            ui.spot(r, tr("Leave the call"), 14.0, Act::CallLeave).tip = Some(tr("Leave the call").into());
+        });
+        f.gap(4.0);
+    }
 }
 /// The ground of a button of the call that is switched off, and the colour of what is on it.
 pub fn off(ui: &Ui, r: Rect, off: bool) -> Color {

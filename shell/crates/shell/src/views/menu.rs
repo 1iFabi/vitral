@@ -128,7 +128,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
             // Where what it shows is chosen.
             let page = match &what {
                 Off::Island(Island::Ai) => Page::Ai,
-                Off::Island(Island::Discord) => Page::Links,
+                Off::Island(Island::Discord) if !st.discord.linked => Page::Links,
                 Off::Part(Part::Music) => Page::Music,
                 Off::Part(Part::Weather) => Page::Home,
                 Off::Part(Part::Notifications) => Page::Alerts,
@@ -421,6 +421,10 @@ fn colour(ui: &mut Ui) {
     }
 }
 
+/// The buttons of the call, in their order on the island.
+const BUTTONS: [Part; 4] = [Part::Mute, Part::Deafen, Part::Share, Part::Leave];
+const BUTTON: f32 = 38.0;
+
 /// What an island shows, behind the gear of its tile in the settings.
 fn island(ui: &mut Ui, i: Island) {
     let (st, c) = (ui.st, ui.c);
@@ -434,12 +438,21 @@ fn island(ui: &mut Ui, i: Island) {
         let from = ui.out.spots.len();
         ui.segments(a.cut_top(34.0), &v.into_iter().map(|(l, on, f)| (l.to_string(), on, Act::Set(f))).collect::<Vec<_>>());
         ui.out.spots[from..].iter_mut().for_each(|s| s.detail = format!("{name}, {what}"));
+    } else if i == Island::Discord {
+        ui.right(tr("Buttons on the island"), title, 12.0, 400, c.faint);
+        for p in BUTTONS {
+            let (r, on, label) = (a.cut_top(BUTTON), st.cfg.bar.has(p), super::settings::part_name(p));
+            ui.p.icon(super::settings::part_glyph(st, p), rect(r.x, r.y, 20.0, r.h), 15.0, c.dim);
+            ui.text(label, rect(r.x + 32.0, r.y, r.w - 80.0, r.h), 13.0, 400, c.text);
+            ui.toggle(r, 0.0, 10.0, on, label, Act::Set(std::rc::Rc::new(move |c| c.bar.show(p, !on))));
+        }
     } else {
         ui.field(a.cut_top(34.0), Field::Github, tr("GitHub user name"), None, 13.0);
     }
     a.cut_top(10.0);
     match i {
         Island::Github => drop(ui.para(tr("Shows public contributions of this user"), a, 12.0, c.faint)),
+        Island::Discord => drop(ui.button(a.cut_top(32.0), None, tr("Connections"), Kind::Normal, Act::Open(What::Settings(Page::Links)))),
         Island::Ai => drop(ui.button(a.cut_top(32.0), None, tr("Accounts and numbers"), Kind::Normal, Act::Open(What::Settings(Page::Ai)))),
         _ => {}
     }
@@ -449,6 +462,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         let more = match i {
             Island::Github => 10.0 + sh.measure(tr("Shows public contributions of this user"), 12.0, 400, Some(300.0 - 2.0 * PAD)).1,
             Island::Ai => 42.0,
+            Island::Discord => BUTTONS.len() as f32 * BUTTON - 34.0 + 42.0,
             _ => 0.0,
         };
         return (300.0, 64.0 + 2.0 * PAD + more);

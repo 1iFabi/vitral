@@ -166,6 +166,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Widget(Island::Discord)
         }
+        // What can be shared, and while it is.
+        "share" | "share-back" | "share-on" | "shared" | "shared-bar" | "share-starts" => {
+            st.views = vec![(0, 0, 1920, 1080), (1920, 0, 1920, 1080)];
+            st.cfg.bar.order = vec![Island::Status, Island::Discord, Island::Clock];
+            match name {
+                "share" | "share-back" => return Some(vec![What::Share(name == "share-back")]),
+                "share-on" => {
+                    (st.discord.share.on, st.discord.share.what) = (true, st.window_goals().into_iter().nth(1));
+                    return Some(vec![What::Share(false)]);
+                }
+                "share-starts" => st.discord.share.next = st.screen_goal(2),
+                _ => (st.discord.share.on, st.discord.share.what) = (true, st.screen_goal(1)),
+            }
+            if name == "shared-bar" {
+                return Some(vec![]);
+            }
+            What::Widget(Island::Discord)
+        }
+        // Kept where they are, one was held down until it came loose.
+        "loose" | "loose-said" => {
+            st.cfg.bar.locked = true;
+            st.loose = Some((st.main, Island::Clock));
+            return Some(if name == "loose" { vec![] } else { vec![What::Tip(tr("Now you can move it").into())] });
+        }
         // The connections with the steps of one of them open, and once both are there.
         "links-discord" | "links-spotify" | "links-done" => {
             let done = name == "links-done";
@@ -421,6 +445,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-cpu" => What::Menu(Menu::Island(Island::Cpu)),
         "menu-ai" => What::Menu(Menu::Island(Island::Ai)),
+        "menu-discord" => What::Menu(Menu::Island(Island::Discord)),
         "menu-github" => What::Menu(Menu::Island(Island::Github)),
         "menu-colour" => What::Menu(Menu::Colour),
         "menu-power" => What::Menu(Menu::Power),
@@ -434,11 +459,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Welcome(name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().ok()?)
         }
         // One shortcut changed, another about to be.
-        "keys-asked" => {
+        "keys-asked" | "keys-new" => {
             use vitral_core::config::{Combo, Cut, Refused};
-            st.cfg.general.rekey(Cut::Walls, Combo(Combo::CTRL | Combo::ALT | 0x57));
+            st.cfg.general.rekey(Cut::Tray, Combo(Combo::CTRL | Combo::ALT | 0x42));
             st.field = Some(Field::Cut(Cut::Home));
-            st.refused = Some((Combo(Combo::WIN | 0x41), Refused::Cut(Cut::Quick)));
+            st.refused = (name == "keys-asked").then_some((Combo(Combo::WIN | 0x41), Refused::Cut(Cut::Quick)));
             What::Settings(Page::Keys)
         }
         _ => match name.split_once('-') {

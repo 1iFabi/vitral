@@ -140,7 +140,10 @@ impl App {
         if let Grab::Press { x: px, y: py, .. } | Grab::Bare { x: px, y: py, .. } = &self.grab {
             if (x - px).hypot(y - py) > ISLAND_DRAG {
                 // Already on its way somewhere, so it is not being held down.
-                self.cancel(Tick::Loose);
+                if self.waiting(Tick::Loose) {
+                    self.cancel(Tick::Loose);
+                    self.hint(n, tr("Hold it down for a moment to move it"));
+                }
             }
         }
         match &self.grab {
@@ -482,8 +485,9 @@ impl App {
             self.after(Tick::Tip, rest);
         }
     }
-    fn hide_tip(&mut self) {
+    pub fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
+        self.cancel(Tick::Hint);
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;
         }
@@ -629,26 +633,46 @@ impl App {
     }
     /// Islands that are kept where they are give way to whoever holds one down for a moment.
     fn hold(&mut self, n: usize, slot: Slot) {
-        self.loose = false;
-        self.cancel(Tick::Loose);
+        self.fasten();
         if self.st.cfg.bar.locked && slot != Slot::Bar(Island::Apps) && self.is_island(n, slot) {
             self.after(Tick::Loose, HOLD);
         }
     }
     fn may_drag(&self) -> bool {
-        !self.st.cfg.bar.locked || self.loose
+        !self.st.cfg.bar.locked || self.st.loose.is_some()
     }
-    /// It was held long enough, and swells to say so. Let go without moving it, the press still counts.
+    /// It is kept where it is again.
+    fn fasten(&mut self) {
+        self.cancel(Tick::Loose);
+        if let Some((_, i)) = self.st.loose.take() {
+            self.dirty |= crate::views::topics(&What::Island(i));
+            self.hide_tip();
+        }
+    }
+    /// A word beside the island under the pointer, for as long as it takes to read.
+    fn hint(&mut self, n: usize, words: &str) {
+        let (x, y) = (self.last.0 - self.screens[n].m.x, self.last.1 - self.screens[n].m.y);
+        let (x, y) = self.screens[n].point(x, y);
+        let Some(from) = self.screens[n].bar.iter().map(|b| b.1.rect).find(|r| r.inset(-12.0, -12.0).contains(x, y)) else { return };
+        self.shown.tip = Some(Panel { what: What::Tip(words.into()), monitor: self.screens[n].m.id, from });
+        self.dirty |= topic::VIEW;
+        self.later(Tick::Hint, 2200);
+    }
+    /// It was held long enough, and lights up and swells to say so. Let go without moving it, the press still counts.
     pub fn loosen(&mut self) {
         let slot = match &self.grab {
             Grab::Press { slot: slot @ Slot::Bar(_), button: Button::Left, .. } => *slot,
             Grab::Bare { island, .. } => Slot::Bar(*island),
             _ => return,
         };
-        self.loose = true;
-        self.hide_tip();
-        let (on, still) = (self.motion.bounce(), self.motion.reduced);
-        let Some(n) = self.under().filter(|_| !still) else { return };
+        let (Slot::Bar(island), Some(n)) = (slot, self.under()) else { return };
+        self.st.loose = Some((self.screens[n].m.id, island));
+        self.dirty |= crate::views::topics(&What::Island(island));
+        self.hint(n, tr("Now you can move it"));
+        let on = self.motion.bounce();
+        if self.motion.reduced {
+            return;
+        }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             s.glass.press(false, 0.0, None)?;
             s.glass.press(true, 3.0 * crate::surface::SWELL * cx.scale, on)
@@ -697,7 +721,7 @@ impl App {
         let monitor = self.screens[n].m.id;
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
-        self.cancel(Tick::Loose);
+        self.fasten();
         match grab {
             Grab::Bare { island, .. } => self.squeeze(n, Slot::Bar(island), false),
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
@@ -792,7 +816,7 @@ impl App {
     }
     /// The button was released where we could not see it.
     pub fn let_go(&mut self) {
-        self.cancel(Tick::Loose);
+        self.fasten();
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::None => {}
             Grab::Bare { island, .. } => {
@@ -1062,6 +1086,7 @@ impl App {
     }
     /// Escape: as if nobody had touched it.
     fn put_back(&mut self, was: Bar) {
+        self.fasten();
         (self.shown.held, self.st.carried) = (None, None);
         self.dirty |= topic::VIEW;
         self.set(|c| (c.bar.places, c.bar.balance, c.bar.below) = (was.places, was.balance, was.below));

@@ -279,7 +279,8 @@ choice!(
 );
 choice!(
     /// The single things on the bar that can be taken off it. `Previous` and `Next` are only there to read older files.
-    Part { Music, Previous, Next, Cpu, Gpu, Hidden, Weather, Notifications, Network, Bluetooth, Sound, Battery, Quick, Desktop, Bin }
+    /// The last four are the buttons of the call.
+    Part { Music, Previous, Next, Cpu, Gpu, Hidden, Weather, Notifications, Network, Bluetooth, Sound, Battery, Quick, Desktop, Bin, Mute, Deafen, Share, Leave }
 );
 choice!(
     /// How the islands along the top share the room: as they were put, or in one of these ways.
@@ -491,7 +492,7 @@ impl Cut {
     pub const ALL: [Cut; 6] = [Cut::Quick, Cut::Tray, Cut::Home, Cut::Clips, Cut::Walls, Cut::Tasks];
     pub fn usual(self) -> Combo {
         Combo(match self {
-            Cut::Walls => Combo::WIN | Combo::SHIFT | 0x46,
+            Cut::Walls => Combo::WIN | Combo::SHIFT | 0x57,
             Cut::Quick => Combo::WIN | 0x41,
             Cut::Tray => Combo::WIN | 0x42,
             Cut::Home => Combo::WIN | 0x4E,

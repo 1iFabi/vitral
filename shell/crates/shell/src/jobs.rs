@@ -81,6 +81,7 @@ pub enum Msg {
     Folder(os::apps::Folder, Vec<(String, String)>),
     Spotify(os::spotify::Event),
     Discord(os::discord::Event),
+    Share(os::share::Event),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),

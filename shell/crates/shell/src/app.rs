@@ -50,6 +50,8 @@ pub enum Tick {
     Tip,
     /// An island has been held down long enough to be moved.
     Loose,
+    /// What was said about moving an island has been read.
+    Hint,
     /// The keys of a shortcut have been seen long enough.
     Chord,
     /// The pointer left a preview.
@@ -72,6 +74,10 @@ pub enum Tick {
     Peek,
     /// The pointer has rested on a line of a menu.
     Sub,
+    /// Is the screen still shared in the call?
+    Share,
+    /// Did the keyboard come back from Discord?
+    Lent,
     Apps,
     Files,
     Towns,
@@ -120,6 +126,8 @@ struct TrayMenu {
 
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
+/// How often to see whether the screen is still shared: that can be ended in Discord too, or with the window.
+const SHARED: u64 = 5000;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// Longer than it takes to build the bar anew and for it to come in, in milliseconds.
@@ -158,6 +166,7 @@ pub struct Services {
     pub net: Sender<net::Cmd>,
     pub spotify: Sender<os::spotify::Cmd>,
     pub discord: os::discord::To,
+    pub share: Sender<os::share::Cmd>,
     pub notes: Sender<notify::Cmd>,
     pub light: Sender<power::Cmd>,
     pub stats: Sender<Option<os::stats::By>>,
@@ -220,8 +229,8 @@ pub struct App {
     pub focus_name: String,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
-    /// The island under the button may be moved although they are kept where they are.
-    pub loose: bool,
+    /// What to share is being chosen, or may be ended, and Discord kept ready for it.
+    choosing: bool,
     /// What the pointer rests on leads to this, from that line.
     pub further: Option<(What, Rect)>,
     /// The page the settings were left at.
@@ -342,6 +351,7 @@ impl App {
             net: net::start(link.post(Msg::Net)),
             spotify: os::spotify::start(file("spotify.bin"), link.post(Msg::Spotify)),
             discord: os::discord::start(file("discord.bin"), link.post(Msg::Discord))?,
+            share: os::share::start(link.post(Msg::Share)),
             notes: notify::start(link.post(Msg::Notes)),
             light: power::brightness(link.post(Msg::Screens)),
             stats: jobs::stats(&link),
@@ -377,7 +387,6 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
-            loose: false,
             further: None,
             page: Page::General,
             own_front: false,
@@ -403,6 +412,7 @@ impl App {
             sung: None,
             strayed: None,
             hearing: None,
+            choosing: false,
             starting: vec![],
             switch_all: vec![],
             kept: None,
@@ -540,6 +550,11 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
+            let shares = self.st.discord.share.on;
+            let choosing = self.panel().is_some_and(|w| matches!(w, What::Share(_)) || *w == What::Widget(Island::Discord) && shares);
+            if std::mem::replace(&mut self.choosing, choosing) != choosing {
+                let _ = self.to.share.send(os::share::Cmd::Ready(choosing));
+            }
         }
         self.see_through();
         let now = Instant::now();
@@ -754,6 +769,7 @@ impl App {
             Tick::Desk => self.on_the_desktop(),
             Tick::Tip => self.show_tip(),
             Tick::Loose => self.loosen(),
+            Tick::Hint => self.hide_tip(),
             Tick::Chord => {
                 let c = &mut self.st.chord;
                 if !c.held() {
@@ -783,6 +799,19 @@ impl App {
                 Some((what, line)) => self.open_sub(what, line),
                 None => self.close_sub(),
             },
+            Tick::Lent => {
+                let front = wins::foreground();
+                let theirs = matches!(self.panel(), Some(What::Share(_) | What::Widget(Island::Discord)));
+                if theirs && !self.soft && !self.screens.iter().any(|s| s.input == front) {
+                    self.close(false);
+                }
+            }
+            Tick::Share => {
+                if self.st.discord.share.on {
+                    let _ = self.to.share.send(os::share::Cmd::Look);
+                    self.after(Tick::Share, SHARED);
+                }
+            }
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -907,6 +936,12 @@ impl App {
                 self.active = on;
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
+                    return;
+                }
+                // Discord takes the keyboard for a moment when it is made ready.
+                if !on && matches!(self.panel(), Some(What::Share(_) | What::Widget(Island::Discord))) {
+                    self.close_menu();
+                    self.later(Tick::Lent, 150);
                     return;
                 }
                 // Clicking anywhere else closes what is open.
@@ -1358,6 +1393,7 @@ impl App {
                 }
             }
             Msg::Wallpaper(small, accent, blurred) => {
+                st.icons.borrow_mut().retain(|k, _| !k.starts_with(crate::icons::SCREEN));
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
                                 let glass = !self.walls.is_empty();
@@ -1422,6 +1458,8 @@ impl App {
                         if st.discord.call.is_some() == over {
                             // It comes, or goes, and the others make room.
                             self.dirty |= topic::VIEW;
+                            let _ = self.to.share.send(os::share::Cmd::Call(!over));
+                            st.views = os::share::screens();
                         }
                         // While a slider is being dragged it knows better.
                         let held = if let crate::input::Grab::Slide(Slide::Person(id), ..) = &self.grab { Some(id.clone()) } else { None };
@@ -1431,11 +1469,42 @@ impl App {
                             c.people.iter_mut().filter(|p| Some(&p.id) == held.as_ref()).for_each(|p| p.volume = v);
                         }
                         self.dirty |= topic::CALL;
-                        if over && self.panel() == Some(&What::Widget(Island::Discord)) {
+                        if over {
+                            self.st.discord.share = Sharing::default();
+                        }
+                        if over && matches!(self.panel(), Some(What::Widget(Island::Discord) | What::Share(_))) {
                             self.close(false);
                         }
                     }
                 }
+            }
+            Msg::Share(e) => {
+                use os::share::Event::*;
+                let s = &mut st.discord.share;
+                match e {
+                    Put(true) => (s.on, s.what) = (true, s.next.take()),
+                    Stopped(true) => *s = Sharing::default(),
+                    // While something is on its way it is not what was seen before.
+                    Live(..) if s.busy() => {}
+                    Live(true, None) => s.on = true,
+                    Live(true, Some(what)) => {
+                        s.on = true;
+                        if s.what.as_ref().map(|g| g.source) != Some(what) {
+                            let goal = st.goal(what);
+                            st.discord.share.what = goal;
+                        }
+                    }
+                    Live(false, _) => *s = Sharing::default(),
+                    Put(false) | Stopped(false) => {
+                        (s.next, s.ends) = (None, false);
+                        self.show(crate::views::widgets::DISCORD);
+                        self.say(tr("Vitral could not do it in Discord"), tr("Discord is open now, so you can do it there"));
+                    }
+                }
+                if self.st.discord.share.on && !self.waiting(Tick::Share) {
+                    self.after(Tick::Share, SHARED);
+                }
+                self.dirty |= topic::CALL;
             }
             Msg::Wallpapers(v) => {
                 st.wallpapers = v;
@@ -1531,6 +1600,7 @@ impl App {
         self.screens.clear();
         let all = self.monitors();
         self.st.main = all.first().map_or(0, |m| m.id);
+        self.st.views = os::share::screens();
         self.st.displays = all.iter().map(|m| (m.name.clone(), m.id)).collect();
         for m in all {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
@@ -2192,6 +2262,7 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Graphics => Island::Cpu,
+            What::Share(_) => Island::Discord,
             What::Weather | What::Quick(_) | What::Notes => Island::Status,
             What::User => Island::User,
             What::Start | What::Windows(_) => Island::Apps,
@@ -2264,6 +2335,10 @@ impl App {
                 (self.sung, self.strayed) = (None, None);
                 self.sing();
                 self.ask_queue();
+            }
+            What::Share(_) | What::Widget(Island::Discord) => {
+                self.st.views = os::share::screens();
+                let _ = self.to.share.send(os::share::Cmd::Look);
             }
             What::User => self.act_folder(os::apps::Folder::Recent),
             What::Clips => self.open_clips(),
@@ -3101,7 +3176,7 @@ mod tests {
             let (x, y) = px(there.x + 8.0, there.cy());
             a.input(Ev::Press(h, Button::Left, x, y));
             run(&mut a, 700);
-            assert!(a.loose);
+            assert_eq!(a.st.loose, Some((a.st.main, Island::Clock)), "and it shows");
             a.input(Ev::Move(h, x + (40.0 * k) as i32, y));
             assert!(a.shown.held.is_some());
             let esc = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_ESCAPE, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };

@@ -501,6 +501,14 @@ pub fn seen(x: i32, y: i32, w: i32, h: i32, clean: bool) -> Result<Pixels> {
         None => Ok(pixels(&current(x + w / 2, y + h / 2), w as u32, h as u32)),
     }
 }
+/// The same, small: `w` by `h`.
+pub fn small(at: (i32, i32, i32, i32), w: u32, h: u32) -> Result<Pixels> {
+    let (x, y, sw, sh) = at;
+    Ok(match engine() {
+        Some(_) => seen(x, y, sw, sh, false)?.shrink(w, h),
+        None => pixels(&current(x + sw / 2, y + sh / 2), w, h),
+    })
+}
 /// What is to be seen of it on the main screen, in this size.
 pub fn main_view(w: u32, h: u32) -> Result<Pixels> {
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};

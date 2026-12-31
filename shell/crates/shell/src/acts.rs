@@ -5,6 +5,7 @@ use crate::overlay::Slot;
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use vitral_core::config::Island;
 use vitral_core::edit::TextBox;
 use vitral_core::feeds::Town;
 use vitral_core::i18n::tr;
@@ -228,6 +229,15 @@ impl App {
             Act::CallMute(on) => self.to.discord.send(vitral_platform::discord::Cmd::Mute(on)),
             Act::CallDeafen(on) => self.to.discord.send(vitral_platform::discord::Cmd::Deafen(on)),
             Act::CallLeave => self.to.discord.send(vitral_platform::discord::Cmd::Leave),
+            Act::Share(s) => self.share(s),
+            Act::ShareStop => {
+                if !self.st.discord.share.busy() {
+                    self.st.discord.share.ends = true;
+                    let _ = self.to.share.send(vitral_platform::share::Cmd::Stop);
+                    self.dirty |= topic::CALL;
+                    self.chosen();
+                }
+            }
             Act::Folder(f) => self.show_folder(f),
             Act::Sleep(when) => self.sleep_music(when),
             Act::HeardClear => self.clear_heard(),
@@ -285,10 +295,29 @@ impl App {
         let from = match (&w, &self.shown.panel) {
             (What::Windows(_), _) => Some(at.from),
             // Further into the panel it already is.
+            (What::Share(_) | What::Widget(Island::Discord), Some(p)) if at.slot == Slot::Pop && matches!(p.what, What::Share(_) | What::Widget(Island::Discord)) => Some(p.from),
             (What::Quick(_), Some(p)) if matches!(at.slot, Slot::Pop | Slot::Bead(_)) && matches!(p.what, What::Quick(_)) => Some(p.from),
             _ => None,
         };
         self.open(w, Some(at.monitor), from)
+    }
+    fn share(&mut self, s: Source) {
+        let goal = self.st.goal(s);
+        if goal.is_none() || self.st.discord.share.busy() {
+            return;
+        }
+        self.st.discord.share.next = goal;
+        let _ = self.to.share.send(vitral_platform::share::Cmd::Put(s));
+        self.dirty |= topic::CALL;
+        self.chosen();
+    }
+    /// Back to where the choice was opened.
+    fn chosen(&mut self) {
+        match self.shown.panel.as_ref().map(|p| (&p.what, p.from)) {
+            Some((What::Share(false), _)) => self.close(true),
+            Some((What::Share(true), from)) => self.open(What::Widget(Island::Discord), None, Some(from)),
+            _ => {}
+        }
     }
     fn toggle(&mut self, w: What, at: At) {
         if self.is_open(&w, &at) && !self.soft {
@@ -741,7 +770,7 @@ impl App {
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
+    pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = vitral_core::tasks::to_show(&all, self.st.active) else {

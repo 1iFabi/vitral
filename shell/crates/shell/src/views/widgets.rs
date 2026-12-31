@@ -18,6 +18,23 @@ const TRANSPORT: f32 = 44.0;
 const HUNGRY: (f32, f32) = (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0);
 /// Somebody in the call.
 const CALLER: f32 = 42.0;
+pub const DISCORD: &str = "com.squirrel.Discord.Discord";
+/// The line that shares the screen, and what stands there while it is shared.
+const SHARE: f32 = 38.0;
+const SHARED: f32 = 111.0;
+/// A screen or a window to choose, with its name, and what is around them.
+const TILE: (f32, f32) = (124.0, 96.0);
+const TITLE: f32 = 42.0;
+const LABEL: f32 = 24.0;
+const FOOT: f32 = 50.0;
+/// Side by side: more of them if there are so many windows that they would not fit below each other.
+fn choice(st: &State, max: f32) -> (usize, f32, f32) {
+    let (screens, windows) = (st.views.len(), st.window_goals().len());
+    let foot = if st.discord.share.seen() { FOOT } else { 0.0 };
+    let high = |cols: usize| PAD * 2.0 + TITLE + (LABEL * 2.0 + 6.0) + (screens.div_ceil(cols) + windows.div_ceil(cols).max(1)) as f32 * TILE.1 + foot;
+    let cols = (3..8).find(|c| high(*c) <= max).unwrap_or(8);
+    (cols, PAD * 2.0 + cols as f32 * (TILE.0 + 8.0) - 8.0, high(cols).min(max))
+}
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -25,6 +42,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
+        What::Share(_) => {
+            let (_, w, h) = choice(st, max);
+            (w, h)
+        }
         What::Graphics => HUNGRY,
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
@@ -39,7 +60,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
-            Island::Discord => (350.0, (PAD * 2.0 + 46.0 + 48.0 + st.discord.call.as_ref().map_or(1, |c| c.people.len()) as f32 * CALLER).min(max).min(560.0)),
+            Island::Discord => {
+                let people = st.discord.call.as_ref().map_or(1, |c| c.people.len()) as f32 * CALLER;
+                let share = if st.discord.share.seen() { SHARED } else { SHARE };
+                (350.0, ((PAD * 2.0 + 46.0 + 48.0 + people).min(560.0) + share + 8.0).min(max))
+            }
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -64,6 +89,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
         What::Weather => return weather(ui, a),
+        What::Share(back) => return choose(ui, a, *back),
         What::Graphics => return work(ui, a, tr("Graphics (GPU)"), st.stats.gpu, &st.gpu, By::Gpu),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
@@ -165,11 +191,13 @@ fn call(ui: &mut Ui, mut a: Rect) {
     let Some(call) = &st.discord.call else { return };
     let mut head = a.cut_top(46.0);
     let foot = a.cut_bottom(38.0);
+    a.cut_bottom(8.0);
+    let share = a.cut_bottom(if st.discord.share.seen() { SHARED } else { SHARE });
     a.cut_bottom(10.0);
-    const APP: &str = "com.squirrel.Discord.Discord";
+    shared(ui, share);
     let logo = rect(head.x, head.y + 1.0, 32.0, 32.0);
-    ui.picture(&IconRef::App(APP.into()), logo);
-    ui.spot(logo, tr("Open Discord"), 16.0, Act::Show(APP.into())).tip = Some(tr("Open Discord").into());
+    ui.picture(&IconRef::App(DISCORD.into()), logo);
+    ui.spot(logo, tr("Open Discord"), 16.0, Act::Show(DISCORD.into())).tip = Some(tr("Open Discord").into());
     head.cut_left(42.0);
     let name = if call.channel.is_empty() { tr("Call") } else { &call.channel };
     if call.server.is_empty() {
@@ -200,6 +228,121 @@ fn call(ui: &mut Ui, mut a: Rect) {
     ui.p.fill(out, out.h / 2.0, c.track);
     ui.p.icon(g::HANG_UP, out, 15.0, c.bad);
     ui.spot(out, tr("Leave the call"), out.h / 2.0, Act::CallLeave).tip = Some(tr("Leave the call").into());
+}
+/// What is going on with it.
+pub fn doing(s: &Sharing) -> &'static str {
+    match s {
+        Sharing { ends: true, .. } => tr("Stopping…"),
+        Sharing { next: Some(_), on: true, .. } => tr("Changing…"),
+        Sharing { next: Some(_), .. } => tr("Starting…"),
+        _ => tr("Your friends can see it"),
+    }
+}
+/// The button to share the screen, or what is shared.
+fn shared(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let s = &st.discord.share;
+    if !s.seen() {
+        ui.button(r, Some(g::SCREEN), tr("Share screen"), Kind::Normal, Act::Open(What::Share(true)));
+        return;
+    }
+    ui.p.fill(r, 16.0, c.good.alpha(0.12));
+    ui.p.stroke(r, 16.0, 1.0, c.good.alpha(0.35));
+    let mut q = r.inset(10.0, 10.0);
+    let mut top = q.cut_top(47.0);
+    let pic = top.cut_left(84.0);
+    top.cut_left(12.0);
+    let act = |a: Act| if s.busy() { Act::None } else { a };
+    thumb(ui, s.goal(), pic, 8.0);
+    ui.spot(pic, tr("Choose something else"), 8.0, act(Act::Open(What::Share(true)))).tip = Some(tr("Choose something else").into());
+    ui.text(s.goal().map_or(tr("Your screen"), |g| &g.name), rect(top.x, top.y + 5.0, top.w, 19.0), 13.5, 600, c.text);
+    ui.text(doing(s), rect(top.x, top.y + 24.0, top.w, 16.0), 12.0, 400, c.dim);
+    q.cut_top(10.0);
+    let cells = q.columns(2, 8.0);
+    ui.button(cells[0], Some(g::SWAP), tr("Change"), Kind::Normal, act(Act::Open(What::Share(true))));
+    end(ui, cells[1]);
+}
+/// The button that ends it.
+fn end(ui: &mut Ui, r: Rect) {
+    let busy = ui.st.discord.share.busy();
+    ui.p.fill(r, 14.0, ui.c.track);
+    ui.center(tr("Stop sharing"), r, 13.0, 600, ui.c.bad.alpha(if busy { 0.5 } else { 1.0 }));
+    ui.spot(r, tr("Stop sharing"), 14.0, if busy { Act::None } else { Act::ShareStop });
+}
+/// The desktop of a screen, or the icon of a program.
+fn thumb(ui: &Ui, g: Option<&Goal>, r: Rect, q: f32) {
+    let c = ui.c;
+    let desktop = g.filter(|g| matches!(g.source, Source::Screen(_))).and_then(|g| ui.st.icon(&g.picture));
+    match (desktop, g) {
+        (Some(b), _) => ui.p.image(&b, r, q, 1.0),
+        (_, Some(g)) if matches!(g.source, Source::Window(_)) => {
+            ui.p.fill(r, q, c.track);
+            ui.picture(&IconRef::App(g.picture.clone()), r.center(28.0, 28.0));
+        }
+        _ => {
+            ui.p.fill(r, q, c.track);
+            ui.p.icon(g::SCREEN, r, 20.0, c.dim);
+        }
+    }
+    ui.p.stroke(r, q, 1.0, c.line);
+}
+/// The screens and the open programs, to choose what the others see.
+fn choose(ui: &mut Ui, mut a: Rect, back: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let mut head = a.cut_top(TITLE);
+    head = rect(head.x, head.y, head.w, 32.0);
+    if back {
+        ui.icon_button(head.cut_left(32.0), g::BACK, tr("Back"), Act::Open(What::Widget(Island::Discord)));
+        head.cut_left(8.0);
+    }
+    let s = &st.discord.share;
+    ui.text(if s.seen() { tr("Choose something else") } else { tr("What do you want to share?") }, head, 15.0, 600, c.text);
+    if s.seen() {
+        end(ui, a.cut_bottom(FOOT - 12.0));
+        a.cut_bottom(12.0);
+    }
+    let cols = choice(st, ui.ctx.h - 90.0).0;
+    let screens: Vec<_> = (1..=st.views.len()).filter_map(|n| st.screen_goal(n)).collect();
+    let windows = st.window_goals();
+    for (name, goals) in [(tr("Screens"), screens), (tr("Open programs"), windows)] {
+        ui.text(name, a.cut_top(LABEL), 12.5, 600, c.dim);
+        if goals.is_empty() {
+            ui.text(tr("No program has a window open"), a.cut_top(TILE.1).cut_top(24.0), 13.0, 400, c.faint);
+        }
+        for row in goals.chunks(cols) {
+            // shortcut: from some forty windows on a small screen the last are left out; let it scroll if anybody has them.
+            if a.h < TILE.1 - 1.0 {
+                break;
+            }
+            for (g, r) in row.iter().zip(a.cut_top(TILE.1).columns(cols, 8.0)) {
+                tile(ui, g, rect(r.x, r.y, r.w, r.h - 8.0));
+            }
+        }
+        a.cut_top(6.0);
+    }
+}
+/// What it looks like now, with its name.
+fn tile(ui: &mut Ui, g: &Goal, r: Rect) {
+    let c = ui.c;
+    let s = &ui.st.discord.share;
+    let on = s.goal().is_some_and(|o| o.source == g.source);
+    let shot = rect(r.x, r.y, r.w, r.h - 20.0);
+    thumb(ui, Some(g), shot, 9.0);
+    if on {
+        ui.p.stroke(shot, 9.0, 2.0, c.good);
+    }
+    if let Source::Window(h) = g.source {
+        ui.out.thumbs.push((h, shot.inset(4.0, 4.0)));
+    }
+    let mut name = rect(r.x + 2.0, shot.bottom() + 3.0, r.w - 4.0, 17.0);
+    if let Source::Window(_) = g.source {
+        ui.picture(&IconRef::App(g.picture.clone()), name.cut_left(14.0).center(14.0, 14.0));
+        name.cut_left(5.0);
+    }
+    ui.text(&g.name, name, 12.0, if on { 600 } else { 400 }, c.text);
+    let act = if on || s.busy() { Act::None } else { Act::Share(g.source) };
+    let s = ui.spot(r, &g.name, 10.0, act);
+    (s.role, s.detail) = (Role::Radio(on), if on { tr("Your friends can see it").into() } else { String::new() });
 }
 /// Those in the call, as many as there are.
 fn callers(ui: &mut Ui, a: Rect) {
@@ -650,6 +793,25 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_can_be_shared() {
+        let mut st = example();
+        // Discord and what is put away are not offered.
+        let more = |hwnd, exe: &str, minimized| Win { hwnd, exe: exe.into(), minimized, ..st.wins[0].clone() };
+        let more = [more(2, r"C:\Discord\app\Discord.exe", false), more(3, r"C:\Apps\Notes.exe", true)];
+        st.wins.extend(more);
+        st.owner.extend([(2, "Discord".into()), (3, "Notes".into())]);
+        assert_eq!(st.window_goals().iter().map(|g| g.source).collect::<Vec<_>>(), [Source::Window(1)]);
+        // However many there are, they fit: side by side if they have to.
+        st.views = vec![(0, 0, 10, 10); 2];
+        for n in 10..45 {
+            st.wins.push(Win { hwnd: n, ..st.wins[0].clone() });
+            st.owner.insert(n, "Player".into());
+            let (cols, _, h) = choice(&st, 774.0);
+            assert!(h < 774.0 && cols <= 8, "{n}: {cols} {h}");
+        }
+    }
 
     fn example() -> State {
         let mut st = State::new(Default::default(), vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None });

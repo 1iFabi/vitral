@@ -89,6 +89,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Cap(k, _) => caps::label(*k),
+        What::Share(_) => tr("What do you want to share?").into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -112,6 +113,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Island(I::Discord) | What::Widget(I::Discord) => CALL | ICONS | VIEW,
+        What::Share(_) => CALL | ICONS | VIEW | APPS | WALL,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Notes => NOTES | ICONS | CLOCK | VIEW,
@@ -224,7 +226,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Peek => peek::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Bead(b, open) => quick::bead_size(st, ctx, *b, *open),
-        What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Widget(_) | What::Share(_) | What::Graphics | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, TIP, 600, None).0.min(252.0).ceil() + 26.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 26.0),
@@ -258,7 +260,7 @@ pub fn radius(w: &What, r: vitral_core::Rect) -> f32 {
         What::Carried(_) => 15.0,
         What::Tip(_) | What::Nook(_) => h / 2.0,
         What::Bead(..) => (h / 2.0).min(quick::HEAD / 2.0),
-        What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) => 24.0,
+        What::Widget(_) | What::Share(_) | What::Graphics | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
 }
@@ -293,7 +295,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Peek => peek::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Bead(b, open) => quick::bead(ui, *b, *open),
-        What::Widget(_) | What::Graphics | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
+        What::Widget(_) | What::Share(_) | What::Graphics | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
             let mut a = ui.p.area();
@@ -324,7 +326,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Peek => peek::body(ui),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
+        What::Widget(_) | What::Share(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }
 }
