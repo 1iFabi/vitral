@@ -1,7 +1,7 @@
 name: Idea
 description: Something new, a new style, or something that could be better
 title: "Idea: "
-labels: [enhancement]
+labels: [feature]
 body:
   - type: dropdown
     id: kind
