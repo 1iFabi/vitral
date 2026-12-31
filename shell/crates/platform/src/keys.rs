@@ -1,11 +1,14 @@
 //! The keys the shell answers instead of Windows. The hook has a thread to itself: whatever the
 //! rest of the program does, typing stays immediate.
+use crate::util::hwnd;
 use crate::Post;
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
+use windows::core::w;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -122,11 +125,21 @@ struct Held {
 }
 
 impl Machine {
+    /// The Windows key went down where the hook could not see it.
+    fn win_unseen(&mut self, vk: u16) {
+        *self = Self { win: true, ..Self::default() };
+        self.down[vk as usize & 255] = true;
+    }
+    /// So did Alt and then Tab.
+    fn tab_unseen(&mut self, shift: bool) {
+        *self = Self { alt: true, alt_kept: true, shift, ..Self::default() };
+        self.down[VK_TAB.0 as usize] = true;
+    }
     /// Some releases never arrive: after Win+L they go to the lock screen, and a program
     /// running as administrator keeps its keys to itself. Without this the letters typed next
     /// would be taken for shortcuts.
     fn agree(&mut self, vk: u16, h: Held) {
-        if matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN | VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL) {
+        if modifier(vk) {
             // These change with this very event.
             return;
         }
@@ -328,7 +341,6 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let (peek, peeking) = peek(k.vkCode as u16, down);
                 let on = On { peek, peeking, win: WIN.load(Relaxed), bar: BAR.load(Relaxed), search: SEARCH.load(Relaxed), fan: FAN.load(Relaxed), tasks: TASKS.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed), switching: SWITCHING.load(Relaxed) };
                 let v = STATE.with_borrow_mut(|(m, post)| {
-                    let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
@@ -360,9 +372,166 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if v.swallow {
                     return LRESULT(1);
                 }
+                if down && !on.switching && GetForegroundWindow() == catcher() && !modifier(k.vkCode as u16) {
+                    // A shortcut of Windows, like Win+Left, is about the window that was in front.
+                    give_back();
+                }
             }
         }
         CallNextHookEx(None, code, w, l)
+    }
+}
+
+// While a program that runs as administrator is in front, Windows shows its keys to nobody else. It still tells that
+// the Windows key went down, if asked for it as a shortcut, and that its own switcher came up. At that moment a window
+// of ours takes the keyboard, and from there on the hook sees everything.
+
+/// Our window for that, and the window it took the keyboard from.
+static CATCHER: AtomicIsize = AtomicIsize::new(0);
+static BEHIND: AtomicIsize = AtomicIsize::new(0);
+const TICK: u32 = 25;
+
+thread_local! {
+    /// The program in front that runs as administrator, or 0.
+    static DEAF: Cell<isize> = const { Cell::new(0) };
+    /// Ticks without a key held, and how many of them until the keyboard goes back.
+    static IDLE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+}
+
+fn modifier(vk: u16) -> bool {
+    matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN | VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL)
+}
+fn held(v: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(v.0 as i32) < 0 }
+}
+fn catcher() -> HWND {
+    hwnd(CATCHER.load(Relaxed))
+}
+/// Who has the keyboard as far as the user knows.
+pub(crate) fn behind(front: isize) -> isize {
+    if front != 0 && front == CATCHER.load(Relaxed) { BEHIND.load(Relaxed) } else { front }
+}
+/// Whether the hook gets nothing while this is in front.
+fn deaf(h: HWND) -> bool {
+    #[cfg(test)]
+    if tests::DEAF_ONE.load(Relaxed) == h.0 as isize {
+        return true;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid != 0 && pid != unsafe { GetCurrentProcessId() } && crate::wins::elevated(pid)
+}
+fn catch(from: isize, ticks: u32) {
+    BEHIND.store(from, Relaxed);
+    IDLE.set((0, ticks));
+    unsafe {
+        let _ = SetForegroundWindow(catcher());
+        SetTimer(Some(catcher()), 1, TICK, None);
+    }
+}
+/// From the switcher of Windows, which may be asked for the front like any other program.
+fn catch_switch(from: isize) {
+    crate::util::earn_foreground();
+    catch(from, 8);
+}
+fn give_back() {
+    STATE.with_borrow_mut(|s| s.0 = Machine::default());
+    unsafe {
+        let _ = KillTimer(Some(catcher()), 1);
+        let _ = SetForegroundWindow(hwnd(BEHIND.load(Relaxed)));
+    }
+}
+fn post(k: Key) {
+    let p = STATE.with_borrow(|s| s.1.clone());
+    if let Some(p) = p {
+        p(k);
+    }
+}
+fn win_down(vk: u16) {
+    let from = DEAF.get();
+    // Asked whether the key is held, Windows would say no until the front is ours.
+    if from != 0 {
+        STATE.with_borrow_mut(|s| s.0.win_unseen(vk));
+        // What the key opens may be another process, which needs a moment to come to the front.
+        catch(from, 60);
+    }
+}
+fn listen(on: bool) {
+    for v in [VK_LWIN, VK_RWIN] {
+        unsafe {
+            if on {
+                let _ = RegisterHotKey(None, v.0 as i32, MOD_WIN | MOD_NOREPEAT, v.0 as u32);
+            } else {
+                let _ = UnregisterHotKey(None, v.0 as i32);
+            }
+        }
+    }
+}
+/// Windows' own switcher, or on its way.
+fn switcher(h: HWND) -> bool {
+    matches!(crate::wins::class(h).as_str(), "ForegroundStaging" | "XamlExplorerHostIslandWindow")
+}
+fn came(h: HWND) {
+    if h.is_invalid() || h == catcher() {
+        return;
+    }
+    if switcher(h) {
+        // It leaves when it loses the keyboard.
+        let from = DEAF.get();
+        if from != 0 && ALT_TAB.load(Relaxed) && held(VK_MENU) {
+            if SWITCHING.load(Relaxed) {
+                catch_switch(from);
+            } else if held(VK_TAB) {
+                let back = held(VK_SHIFT);
+                STATE.with_borrow_mut(|s| s.0.tab_unseen(back));
+                SWITCHING.store(true, Relaxed);
+                catch_switch(from);
+                post(Key::Switch(back));
+            }
+        }
+        return;
+    }
+    let (was, now) = (DEAF.get(), if deaf(h) { h.0 as isize } else { 0 });
+    DEAF.set(now);
+    if (was != 0) != (now != 0) {
+        listen(now != 0 && [&WIN, &BAR, &SEARCH, &FAN].iter().any(|k| k.load(Relaxed)));
+    }
+}
+unsafe extern "system" fn fronted(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, _: i32, _: u32, _: u32) {
+    if obj == OBJID_WINDOW.0 {
+        came(h);
+    }
+}
+unsafe extern "system" fn catching(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if m != WM_TIMER {
+            return DefWindowProcW(h, m, w, l);
+        }
+        let front = GetForegroundWindow();
+        if front != h {
+            if SWITCHING.load(Relaxed) && held(VK_MENU) && switcher(front) {
+                // On a busy computer Windows may refuse the first time.
+                catch_switch(BEHIND.load(Relaxed));
+            } else if !front.is_invalid() {
+                let _ = KillTimer(Some(h), 1);
+            }
+        } else if SWITCHING.load(Relaxed) {
+            // Alt was released before the hook could see it.
+            if !held(VK_MENU) && STATE.with_borrow_mut(|s| std::mem::take(&mut s.0.alt)) {
+                SWITCHING.store(false, Relaxed);
+                post(Key::SwitchDone);
+            }
+        } else if [VK_LWIN, VK_RWIN, VK_MENU].into_iter().any(held) {
+            IDLE.set((0, IDLE.get().1));
+        } else {
+            let (n, most) = IDLE.get();
+            IDLE.set((n + 1, most));
+            if n >= most {
+                // Nothing was opened, so whoever had the keyboard has it again.
+                give_back();
+            }
+        }
+        LRESULT(0)
     }
 }
 
@@ -376,13 +545,32 @@ pub fn start(post: Post<Key>) {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
+        let class = w!("VitralKeys");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(catching), lpszClassName: class, ..Default::default() });
+        let own = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, None, WS_POPUP, 0, 0, 1, 1, None, None, None, None).unwrap_or_default();
+        // Layered and never painted: it is there for Windows and nobody can see it.
+        let _ = ShowWindow(own, SW_SHOWNOACTIVATE);
+        CATCHER.store(own.0 as isize, Relaxed);
+        let e = EVENT_SYSTEM_FOREGROUND;
+        let events = SetWinEventHook(e, e, None, Some(fronted), 0, 0, WINEVENT_OUTOFCONTEXT);
+        came(GetForegroundWindow());
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.message == WM_HOTKEY && m.hwnd.is_invalid() {
+                win_down(m.wParam.0 as u16);
+            } else {
+                DispatchMessageW(&m);
+            }
+        }
         if let Ok(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }
+        let _ = UnhookWinEvent(events);
+        listen(false);
+        CATCHER.store(0, Relaxed);
+        let _ = DestroyWindow(own);
         THREAD.store(0, Relaxed);
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
@@ -415,6 +603,103 @@ mod tests {
     const LWIN: u16 = VK_LWIN.0;
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
+    /// A window the live test treats as if it ran as administrator.
+    pub static DEAF_ONE: AtomicIsize = AtomicIsize::new(0);
+
+    #[test]
+    fn keys_that_began_out_of_sight() {
+        let mut m = Machine::default();
+        m.win_unseen(LWIN);
+        assert_eq!(run(&mut m, &ALL, &[(LWIN, false)])[0], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
+        m.win_unseen(LWIN);
+        let v = run(&mut m, &ALL, &[(VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()), "a screenshot stays with Windows");
+        m.win_unseen(LWIN);
+        assert_eq!(run(&mut m, &ALL, &[(0x41, true)])[0].key, Some(Key::Quick));
+        m.tab_unseen(false);
+        let v = run(&mut m, &On { switching: true, ..ALL }, &[(TAB, false), (TAB, true), (TAB, false), (ALT, false)]);
+        assert!(!v[0].swallow, "Windows saw that Tab go down");
+        assert_eq!((v[1].key, v[1].swallow, v[2].swallow), (Some(Key::Switch(false)), true, true));
+        assert_eq!(v[3], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+    }
+    /// cargo test ... over_admin -- --ignored --nocapture
+    /// Windows' real switcher and start, over a window that stands in for a program run as administrator.
+    #[test]
+    #[ignore = "takes the keyboard for some seconds"]
+    fn over_admin() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let say = move |s: String| println!("{:7.1} {s}", t0.elapsed().as_secs_f64() * 1000.0);
+        let front = || crate::wins::class(unsafe { GetForegroundWindow() });
+        // What the hook would not see over such a program is marked as ours: it lets that pass.
+        let send = |v: VIRTUAL_KEY, up: bool, seen: bool| unsafe {
+            let mut i = press(v, up);
+            i.Anonymous.ki.dwExtraInfo = if seen { 0 } else { OURS };
+            SendInput(&[i], size_of::<INPUT>() as i32);
+        };
+        let watch = |ms: u64| {
+            let (end, mut last) = (Instant::now() + Duration::from_millis(ms), String::new());
+            while Instant::now() < end {
+                let host = unsafe { FindWindowW(w!("XamlExplorerHostIslandWindow"), None) }.is_ok_and(|h| unsafe { IsWindowVisible(h).as_bool() } && !crate::wins::cloaked(h));
+                let now = format!("front {} raw, switcher of Windows {}", front(), if host { "SHOWN" } else { "no" });
+                if now != last {
+                    say(now.clone());
+                    last = now;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let old = unsafe { GetForegroundWindow() };
+        DEAF_ONE.store(old.0 as isize, Relaxed);
+        for k in [&WIN, &BAR, &ALT_TAB, &SEARCH] {
+            k.store(true, Relaxed);
+        }
+        let got = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let g = got.clone();
+        start(std::sync::Arc::new(move |k| {
+            say(format!("KEY {k:?}"));
+            if k == Key::SwitchDone {
+                SWITCHING.store(false, Relaxed);
+            }
+            g.lock().unwrap().push(k);
+        }));
+        for n in 0..8 {
+            say(format!("--- Alt+Tab {n}"));
+            got.lock().unwrap().clear();
+            send(VK_MENU, false, false);
+            send(VK_TAB, false, false);
+            watch(120);
+            send(VK_TAB, true, true);
+            send(VK_TAB, false, true);
+            send(VK_TAB, true, true);
+            watch(250);
+            send(VK_MENU, true, true);
+            watch(450);
+            assert_eq!(*got.lock().unwrap(), [Key::Switch(false), Key::Switch(false), Key::SwitchDone]);
+            assert_eq!(unsafe { GetForegroundWindow() }, old, "nothing was chosen, so it is back");
+        }
+        say("--- Win and a letter Windows has nothing for".into());
+        got.lock().unwrap().clear();
+        send(VK_LWIN, false, false);
+        watch(60);
+        send(VK_F7, false, true);
+        send(VK_F7, true, true);
+        watch(60);
+        assert_eq!(unsafe { GetForegroundWindow() }, old, "back at once");
+        send(VK_LWIN, true, false);
+        watch(600);
+        assert!(got.lock().unwrap().is_empty());
+        say("--- Win".into());
+        got.lock().unwrap().clear();
+        send(VK_LWIN, false, false);
+        watch(80);
+        send(VK_LWIN, true, true);
+        watch(500);
+        assert_eq!(*got.lock().unwrap(), [Key::Win]);
+        // The Vitral that is running hears the release too and opens its own.
+        assert_ne!(front(), "Windows.UI.Core.CoreWindow", "start of Windows");
+        stop();
+    }
 
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {
