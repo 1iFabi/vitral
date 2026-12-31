@@ -20,6 +20,8 @@ pub const SHOW: &str = "show:";
 
 /// The wallpaper as it is now, for the settings. What follows only tells one from the next.
 pub const NOW: &str = "now:";
+/// What is on the desktop of one screen: `x,y,w,h`.
+pub const SCREEN: &str = "screen:";
 /// The same, as it looks through glass.
 pub const SOFT: &str = "now:soft:";
 
@@ -68,11 +70,13 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("network", include_bytes!("../res/show/network.jpg")),
     ("news-discord-en", include_bytes!("../res/show/news-discord-en.jpg")),
     ("news-discord-es", include_bytes!("../res/show/news-discord-es.jpg")),
-    ("news-gears-en", include_bytes!("../res/show/news-gears-en.jpg")),
-    ("news-gears-es", include_bytes!("../res/show/news-gears-es.jpg")),
+    ("news-share-en", include_bytes!("../res/show/news-share-en.jpg")),
+    ("news-share-es", include_bytes!("../res/show/news-share-es.jpg")),
+    ("news-loose-en", include_bytes!("../res/show/news-loose-en.jpg")),
+    ("news-loose-es", include_bytes!("../res/show/news-loose-es.jpg")),
+    ("news-cuts-en", include_bytes!("../res/show/news-cuts-en.jpg")),
+    ("news-cuts-es", include_bytes!("../res/show/news-cuts-es.jpg")),
     ("news-keys", include_bytes!("../res/show/news-keys.jpg")),
-    ("news-links-en", include_bytes!("../res/show/news-links-en.jpg")),
-    ("news-links-es", include_bytes!("../res/show/news-links-es.jpg")),
     ("peek-en", include_bytes!("../res/show/peek-en.jpg")),
     ("peek-es", include_bytes!("../res/show/peek-es.jpg")),
     ("peek-none", include_bytes!("../res/show/peek-none.jpg")),
@@ -135,6 +139,11 @@ pub fn load(key: &str) -> Option<Pixels> {
     // Covers of the songs to come, and who is in the call; nowhere else is anything asked for a picture.
     if ["https://i.scdn.co/", "https://cdn.discordapp.com/avatars/"].iter().any(|a| key.starts_with(a)) {
         return image::decode(&vitral_platform::web::fetch(key, 1 << 20, |_| {}).ok()?, 96).ok();
+    }
+    if let Some(p) = key.strip_prefix(SCREEN) {
+        let v: Vec<i32> = p.split(',').filter_map(|n| n.parse().ok()).collect();
+        let &[x, y, w, h] = &v[..] else { return None };
+        return vitral_platform::wallpaper::small((x, y, w, h), 320, 180).ok();
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();

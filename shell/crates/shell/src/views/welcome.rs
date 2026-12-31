@@ -32,7 +32,7 @@ const PLAYER: u8 = STYLE + 1;
 /// What is new since the last version, one thing a page. These come after an update, not in the installer.
 pub const NEWS: u8 = PLAYER + 1;
 /// How many of them have a picture. One more lists what works better.
-const PICTURED: u8 = 4;
+const PICTURED: u8 = 5;
 const LAST_NEWS: u8 = NEWS + PICTURED;
 
 pub fn size(step: u8) -> (f32, f32) {
@@ -480,9 +480,10 @@ fn new(st: &State, i: u8) -> New {
     let g = &st.cfg.general;
     let n = |pic, title, what, keys| New { pic, title, what, keys, on: None, flip: |_| () };
     match i {
-        0 => n("news-discord", tr("Your Discord call, in an island"), tr("Who is in it and who speaks. Mute yourself, or turn somebody down, without leaving what you are doing."), tr("Settings > Connections")),
-        1 => n("news-links", tr("Connections, step by step"), tr("Discord, Spotify and your AI plans on one page. It tells you what to press, one step after the other."), tr("Settings > Connections")),
-        2 => n("news-gears", tr("Every island with its own gear"), tr("What it shows is chosen right there. Press the gear and see the change behind it."), tr("Settings > Islands")),
+        0 => n("news-share", tr("Share your screen from the island"), tr("In a Discord call, press the button with the screen and choose a screen or a program. Change it or stop there, without opening Discord."), tr("Settings > Connections")),
+        1 => n("news-discord", tr("Your Discord call, in an island"), tr("Who is in it and who speaks. Mute yourself, or turn somebody down, without leaving what you are doing."), tr("Settings > Connections")),
+        2 => n("news-loose", tr("Fixed islands can be moved too"), tr("Hold one down for half a second. When its edge lights up, drag it. Then it stays put again."), tr("Settings > Islands")),
+        3 => n("news-cuts", tr("Shortcuts of your own"), tr("The wallpapers now open with Win+Shift+W, easier with one hand. You can change that one and others: click the keys and press new ones."), tr("Settings > Shortcuts")),
         _ => New {
             on: Some(g.show_keys != ShowKeys::Off),
             flip: |c| c.general.show_keys = if c.general.show_keys == ShowKeys::Off { ShowKeys::Desktop } else { ShowKeys::Off },
@@ -520,11 +521,11 @@ fn news(ui: &mut Ui, step: u8) {
     }
     if step == LAST_NEWS {
         let all = [
+            (tr("Connections, step by step"), tr("Discord, Spotify and your AI plans, in Settings > Connections.")),
+            (tr("Every island with its own gear"), tr("What it shows is chosen there: Settings > Islands.")),
+            (tr("Frosted glass"), tr("It is a glass of its own now, beside Liquid: Settings > Appearance.")),
+            (tr("Quitting"), tr("It tells you how to open Vitral again before you go.")),
             (tr("Springy bounces for real"), tr("Panels and menus now overshoot and come back: Settings > Appearance.")),
-            (tr("Windows key and Alt+Tab"), tr("They open Vitral's own over programs run as administrator too.")),
-            (tr("Search"), tr("It finds the settings of Windows by everyday words, like uninstall.")),
-            (tr("Light glass"), tr("It shows your colour in the light theme too: Settings > Appearance.")),
-            (tr("Time of notifications"), tr("It is clearer which apps follow the general time, and which have their own.")),
         ];
         let mut q = a.inset(26.0, 0.0);
         q.cut_top(8.0);
@@ -758,9 +759,9 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
             was: "song-none",
             title: tr("Do you want the wallpaper picker?"),
             is: tr("It opens like a fan over the screen, with your wallpapers and many from the internet, and you see each one as it would look."),
-            does: if g.only { tr("Hold the Windows key and Shift and press F. Turn the wheel of the mouse, or type what you are looking for, and press Enter.") } else { tr("Hold the Windows key and Shift and press F, or right-click the wallpaper. Turn the wheel of the mouse, or type what you are looking for, and press Enter.") },
+            does: if g.only { tr("Hold the Windows key and Shift and press W. Turn the wheel of the mouse, or type what you are looking for, and press Enter.") } else { tr("Hold the Windows key and Shift and press W, or right-click the wallpaper. Turn the wheel of the mouse, or type what you are looking for, and press Enter.") },
             good: tr("It is for you if you like to change the wallpaper. The new ones come from wallhaven.cc, only when you open it."),
-            yes: if g.only { tr("Win+Shift+F opens it.") } else { tr("The keys and the menu open it.") },
+            yes: if g.only { tr("Win+Shift+W opens it.") } else { tr("The keys and the menu open it.") },
             no: tr("It is left out; the wallpaper is changed in Windows."),
             replaces: false,
             on: g.fan,
@@ -786,7 +787,7 @@ struct Tool {
 fn tools() -> [Tool; 7] {
     let t = |step, icon, name, keys| Tool { step, icon, name, keys };
     [
-        t(FAN, g::PICTURE, tr("Choose wallpapers"), "Win+Shift+F"),
+        t(FAN, g::PICTURE, tr("Choose wallpapers"), "Win+Shift+W"),
         t(TASKS, g::SPEED, tr("Task Manager"), "Ctrl+Shift+Esc"),
         t(SEARCH, g::SEARCH, tr("Search"), tr("Windows key")),
         t(PEEK, g::FILE, tr("A look at files"), tr("Space")),
