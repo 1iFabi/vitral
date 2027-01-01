@@ -1147,7 +1147,7 @@ fn links_rows(l: &mut List) {
     l.pic = Some("app-gemini");
     let gemini_sub = match (cfg.ai.gemini, st.found.gemini) {
         (false, _) => tr("Uses agy usage to check your account limits"),
-        (true, Some(false)) => tr("agy (Gemini CLI) is not installed on this PC"),
+        (true, Some(false)) => tr("agy (Antigravity CLI) is not installed on this PC"),
         (true, Some(true)) => tr("Reads your limits from agy usage"),
         (true, None) => tr("Checking agy usage…"),
     };

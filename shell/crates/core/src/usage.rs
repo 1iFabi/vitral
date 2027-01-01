@@ -259,7 +259,7 @@ pub fn orca(json: &str, now: i64) -> Option<Vec<Plan>> {
     Some(all)
 }
 
-/// What `agy usage --json` (Gemini CLI) prints on stdout.
+/// What `agy usage --json` (Antigravity CLI) prints on stdout.
 pub fn gemini(json: &str, seen: i64) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
     if v.get("status").and_then(Value::as_str).is_some_and(|s| s != "SUCCESS") {

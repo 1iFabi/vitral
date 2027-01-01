@@ -459,7 +459,7 @@ pub struct Ai {
     /// Read what Orca knows.
     pub orca: bool,
     pub codex: bool,
-    /// Run `agy usage` (Gemini CLI) to check account limits.
+    /// Run `agy usage` (Antigravity CLI) to check account limits.
     pub gemini: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
