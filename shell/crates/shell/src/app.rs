@@ -305,6 +305,8 @@ pub struct App {
     /// What another program has brought over the bar and could be pinned.
     pub brought: Vec<String>,
     quit: bool,
+    /// Start again once this copy has ended.
+    pub again: bool,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -434,6 +436,7 @@ impl App {
             pins_known: false,
             rested: false,
             quit: false,
+            again: false,
             wall_told: None,
         };
         a.tidy();
@@ -501,6 +504,10 @@ impl App {
             self.turn();
         }
         self.leave();
+        if self.again {
+            // Only now: a new copy does not wait long for this one to end.
+            util::run(&std::env::current_exe().unwrap_or_default().to_string_lossy(), if self.run.trial { "--try" } else { "" }, false);
+        }
     }
     /// Paint, wait until something happens, and deal with it.
     fn turn(&mut self) {
@@ -766,7 +773,7 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover(),
-            Tick::Desk => self.on_the_desktop(),
+            Tick::Desk => self.look_around(),
             Tick::Tip => self.show_tip(),
             Tick::Loose => self.loosen(),
             Tick::Hint => self.hide_tip(),
@@ -1227,7 +1234,10 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
-            Msg::Windows(wins::Change::Foreground) => self.tray_foreground(false),
+            Msg::Windows(wins::Change::Foreground) => {
+                self.tray_foreground(false);
+                self.after(Tick::Look, 60);
+            }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
@@ -1921,7 +1931,8 @@ impl App {
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            // "Show desktop" leaves a game that cannot be minimised where it is, under the desktop.
+            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::under_desktop(h)) {
                 covered.push(s.m.id);
             }
         }
@@ -1960,6 +1971,7 @@ impl App {
         }
         self.covered = covered;
         self.aside();
+        self.on_the_desktop();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {

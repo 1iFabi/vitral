@@ -751,7 +751,8 @@ impl Overlay {
     /// The keys of the shortcut that is being pressed, on the main screen only.
     pub fn caps(&mut self, st: &State, motion: Motion) -> Result<()> {
         let mode = st.cfg.general.show_keys;
-        if mode == ShowKeys::Off {
+        // Without fading: a screenshot would still find them there.
+        if mode == ShowKeys::Off || st.chord.snaps() {
             self.caps = None;
             return Ok(());
         }
@@ -928,14 +929,14 @@ impl Overlay {
         self.pour(st);
     }
     /// "Show desktop" puts the desktop in front of what lies on it; there it comes along, until
-    /// something else is in front again.
+    /// something else is in front again, or a game lies over it, which may not have the keyboard yet.
     pub fn stay_on_the_desktop(&mut self, desktop_in_front: bool) {
         let mut lifted = false;
         for d in self.desk.iter_mut().chain(&mut self.nook) {
             if d.carried {
                 continue;
             }
-            let lift = if d.lifted { desktop_in_front } else { vitral_platform::wins::under_desktop(d.show) };
+            let lift = !self.kept_off && if d.lifted { desktop_in_front } else { vitral_platform::wins::under_desktop(d.show) };
             if lift == d.lifted {
                 continue;
             }

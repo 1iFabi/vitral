@@ -28,6 +28,11 @@ impl Chord {
     pub fn held(&self) -> bool {
         self.down.contains(&true)
     }
+    /// Does it take a picture of the screen? Win+Print Screen and Win+Shift+S.
+    pub fn snaps(&self) -> bool {
+        let has = |v: VIRTUAL_KEY| self.keys.contains(&v.0);
+        has(VK_SNAPSHOT) || has(VK_SHIFT) && has(VK_S) && !has(VK_CONTROL) && !has(VK_MENU)
+    }
     pub fn let_go(&mut self) {
         self.down = Default::default();
     }
@@ -162,6 +167,19 @@ mod tests {
         assert_eq!(show(&mut e, &[(S, false)]), [(WIN, true), (VK_SHIFT.0, true), (S, false)]);
         let last = e.step(WIN, 0, false, ALL).unwrap();
         assert!(!last.held() && last.keys().count() == 3, "all of it stays to be read");
+    }
+    #[test]
+    fn a_screenshot_is_told_from_other_shortcuts() {
+        let snaps = |keys: &[(u16, bool)]| {
+            let mut e = Ear::default();
+            show(&mut e, keys);
+            Chord::new(&e.keys).snaps()
+        };
+        assert!(snaps(&[(WIN, true), (SHIFT, true), (S, true)]));
+        assert!(snaps(&[(WIN, true), (SHIFT, true), (S, true), (S, false), (SHIFT, false), (WIN, false)]), "also while it goes away");
+        assert!(snaps(&[(WIN, true), (VK_SNAPSHOT.0, true)]));
+        assert!(!snaps(&[(WIN, true), (S, true)]), "the search");
+        assert!(!snaps(&[(WIN, true), (SHIFT, true)]));
     }
     #[test]
     fn only_with_the_windows_key() {

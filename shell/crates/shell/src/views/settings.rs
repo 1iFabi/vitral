@@ -940,6 +940,7 @@ fn general_rows(l: &mut List) {
     } else {
         tr("The Windows taskbar comes back at once. This copy is not installed: to open Vitral again, open the file you downloaded.")
     };
+    l.button(tr("Restart Vitral"), tr("If something looks wrong. Your programs stay open."), tr("Restart"), Act::Again);
     l.button(tr("Quit"), back, tr("Quit"), Act::Quit);
     l.section(tr("Privacy"));
     l.note(tr("There is no account and no tracking. Notes, codes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));

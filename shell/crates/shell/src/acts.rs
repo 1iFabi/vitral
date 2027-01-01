@@ -257,6 +257,10 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::Again => {
+                self.again = true;
+                self.quit();
+            }
             Act::Setup => self.open_setup(),
             Act::Install => self.install(),
             Act::Desktop => {

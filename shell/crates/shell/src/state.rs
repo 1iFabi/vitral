@@ -589,6 +589,8 @@ pub enum Act {
     Update,
     ColorPicker,
     Quit,
+    /// End this copy and start it again.
+    Again,
     /// End this copy and install it with what was chosen.
     Install,
     /// Open the installer, to choose again.
