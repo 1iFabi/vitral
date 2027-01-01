@@ -9,15 +9,17 @@
 Press <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>W</kbd>, turn the mouse wheel and press <kbd>Enter</kbd>.<br>
 The one you choose fills the screen, and the rest of the desktop takes its colours.
 
+**Built entirely in Rust.** One native program for Windows 11, in a single 12 MB file.
+
 <p>
-  <a href="#why-rust"><img alt="Written in Rust" src="https://img.shields.io/badge/WRITTEN%20IN-RUST-8AB4FF?style=for-the-badge&logo=rust&logoColor=white&labelColor=0B1B3A"></a>
+  <a href="#built-entirely-in-rust"><img alt="Written in Rust" src="https://img.shields.io/badge/WRITTEN%20IN-RUST-8AB4FF?style=for-the-badge&logo=rust&logoColor=white&labelColor=0B1B3A"></a>
   <img alt="Windows 11" src="https://img.shields.io/badge/WINDOWS-11-8AB4FF?style=for-the-badge&labelColor=0B1B3A">
   <a href="#memory"><img alt="25 MB in use at rest" src="https://img.shields.io/badge/AT%20REST-25%20MB-8AB4FF?style=for-the-badge&labelColor=0B1B3A"></a>
   <a href="LICENSE"><img alt="Licence GPL 3.0" src="https://img.shields.io/badge/LICENCE-GPL%203.0-8AB4FF?style=for-the-badge&labelColor=0B1B3A"></a>
 </p>
 
+**[Built in Rust](#built-entirely-in-rust)** &nbsp;·&nbsp;
 **[Tour](#tour)** &nbsp;·&nbsp;
-**[Why Rust](#why-rust)** &nbsp;·&nbsp;
 **[Everything it does](#everything-it-does)** &nbsp;·&nbsp;
 **[Install](#install)** &nbsp;·&nbsp;
 **[Keys](#keys)** &nbsp;·&nbsp;
@@ -43,9 +45,22 @@ None of them is our work. From the Steam Workshop: [nier automata](https://steam
 
 **Only want one piece?** Take just the fan of wallpapers, the search, the <kbd>Alt</kbd> + <kbd>Tab</kbd>, the Task Manager or any other tool. In the [installer](#install) choose *Only the tools* and pick the ones you want: your Windows taskbar stays as it is, and each tool stays out of sight until you open it.
 
+## Built entirely in Rust
+
+A bar is open all day, so what it costs matters as much as how it looks. The whole shell is Rust: the bar, the dock, every panel, the search and the installer.
+
+| | |
+|---|---|
+| **One file** | About 12 MB, installer included. No runtime to download, nothing else to install. |
+| **Light** | [25 MB in use at rest](#memory), against 140 MB for Windows' own taskbar, Start and search. |
+| **Fast** | A search through 167,000 files answers in 5 to 20 ms. |
+| **Nothing in between** | Rust talks straight to Windows and the graphics card. Many desktop tools carry a whole browser to draw a bar. |
+
+Rust compiles to native code, has no garbage collector to stop for, and catches whole families of memory errors before the program ever runs.
+
 ## The desktop that goes with it
 
-Floating islands instead of the Windows taskbar, a dock, a search and panels. One native program for Windows 11, written in Rust: no Electron, no browser engine, no account.
+Floating islands instead of the Windows taskbar, a dock, a search and panels. No account needed.
 
 <img src="docs/hero.webp" width="100%" alt="The music island opens with its lyrics, a message arrives, Alt+Tab turns the windows into stained glass, the search finds an app and the dock grows under the pointer">
 
@@ -103,19 +118,6 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </table>
 
 <sub>The clips show the real program, some of them sped up. The songs, messages and names in them are examples, and the wallpapers with characters or drawn scenes are not our work: that goes for the ones in the fan and for the one on the cover of the installer and in the logo.</sub>
-
-## Why Rust
-
-A bar is open all day, so what it costs matters as much as how it looks. The whole shell is Rust: the bar, the dock, every panel, the search and the installer.
-
-| | |
-|---|---|
-| **One file** | About 12 MB, installer included. No runtime to download, nothing else to install. |
-| **Light** | [25 MB in use at rest](#memory), against 140 MB for Windows' own taskbar, Start and search. |
-| **Fast** | A search through 167,000 files answers in 5 to 20 ms. |
-| **Nothing in between** | Rust talks straight to Windows and the graphics card. Many desktop tools carry a whole browser to draw a bar. |
-
-Rust compiles to native code, has no garbage collector to stop for, and catches whole families of memory errors before the program ever runs. That is why [the Linux kernel](https://www.kernel.org/doc/html/latest/rust/index.html) takes it in and [Microsoft](https://msrc.microsoft.com/blog/2019/07/why-rust-for-safe-systems-programming/) argues for it in systems code. A desktop deserves the same.
 
 ## Everything it does
 
