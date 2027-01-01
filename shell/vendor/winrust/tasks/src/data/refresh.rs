@@ -95,7 +95,7 @@ impl Data {
             let parent = p.parent().and_then(|pp| src.sys.process(pp)).map(|x| x.name().to_string_lossy());
             let exists = !slow.gone.contains(&pid);
             let sig = match exe.as_deref() {
-                Some(e) if !(e.len() >= windir.len() && e.as_bytes()[..windir.len()].eq_ignore_ascii_case(windir.as_bytes())) => self.sig.get(e),
+                Some(e) if !(e.len() >= windir.len() && e.as_bytes()[..windir.len()].eq_ignore_ascii_case(windir.as_bytes())) && suspect::worth_checking(e) => self.sig.get(e),
                 _ => suspect::Sig::Unknown,
             };
             let name = p.name().to_string_lossy().into_owned();

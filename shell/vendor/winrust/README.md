@@ -13,6 +13,8 @@ Changed for Vitral:
   pages with names in groups, tables and figures on cards, no title bar of Windows (`app/frame.rs`), soft edges with GDI+
   (`ui/canvas.rs`). No theme setting of its own: it follows Vitral's.
 - Columns fill the table; those that do not fit are left out from the right (`fit_columns`).
+- In its own list it has a name and a row apart from the rest of Vitral (`model/rows.rs`).
+- It checks the signature only of programs in odd places (`suspect::worth_checking`): for that Windows reads the whole file.
 - `common` has only the modules this needs.
 
 The rules it keeps: `tasks/RULES.md`.

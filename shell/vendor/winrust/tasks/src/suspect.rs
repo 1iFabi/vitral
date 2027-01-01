@@ -134,6 +134,13 @@ fn is_trusted_microsoft_signer(signer: &str) -> bool {
     TRUSTED_MS_SIGNERS.iter().any(|ms| s.eq_ignore_ascii_case(ms))
 }
 
+/// Whether the signature of this file is worth checking: Windows reads the whole file for it, and those of all that runs
+/// are hundreds of MB each time the window opens. So only what runs from where programs do not usually live.
+pub fn worth_checking(exe: &str) -> bool {
+    let e = exe.to_lowercase().replace('/', "\\");
+    RISKY_DIRS.iter().any(|(d, _)| e.contains(d))
+}
+
 pub fn assess(f: &Facts) -> Vec<Reason> {
     let mut out = vec![];
     let mut add = |sev: u8, text: String| out.push(Reason { sev, text });
@@ -336,6 +343,16 @@ mod tests {
         assert_eq!(sev(&assess(&facts("tool.exe", r"C:\Tools\tool.exe", None, true, Sig::Invalid))), 2);
         // системные файлы из Windows подпись не проверяем (каталожные подписи) — не флагуем
         assert!(assess(&facts("notepad.exe", r"C:\Windows\notepad.exe", None, true, Sig::Unsigned)).is_empty());
+    }
+
+    #[test]
+    fn only_files_in_odd_places_are_read_for_their_signature() {
+        for exe in [r"C:\Users\me\Downloads\x.exe", r"C:\Users\me\AppData\Local\TEMP\x.exe", "C:/Users/Public/x.exe", r"D:\$Recycle.Bin\S-1\x.exe"] {
+            assert!(worth_checking(exe), "{exe}");
+        }
+        for exe in [r"C:\Program Files\X\x.exe", r"C:\Users\me\AppData\Local\Programs\X\x.exe", r"C:\Tools\temp.exe", ""] {
+            assert!(!worth_checking(exe), "{exe}");
+        }
     }
 
     #[test]

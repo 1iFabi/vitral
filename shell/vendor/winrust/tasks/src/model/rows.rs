@@ -2,8 +2,23 @@ use crate::{data::*, suspect};
 use std::collections::HashMap;
 use super::{Row, dec, fmt_cpu, fmt_disk_ru, fmt_mem_ru, fmt_net_ru};
 
+/// Is this the Task Manager itself? It is the same file as the rest of Vitral, started with `FLAG`.
+fn is_tasks(p: &Proc) -> bool {
+    p.name.to_lowercase().starts_with("vitral-shell") && p.cmd.split_whitespace().any(|a| a == crate::FLAG)
+}
+
+/// What the Processes page puts together: a program by its name, but the Task Manager apart from the rest of Vitral.
+pub(super) fn group_of(p: &Proc) -> String {
+    let key = group_key(&p.name);
+    if is_tasks(p) { format!("{key} {}", crate::FLAG) } else { key }
+}
+
 /// Описание/имя для отображения: описание файла, если известно, иначе имя без «.exe».
 pub(super) fn friendly(d: &Data, p: &Proc) -> String {
+    if is_tasks(p) {
+        // as its shortcut in the Start menu
+        return t!("Vitral Task Manager", "Vitral Task Manager", es: "Administrador de tareas Vitral", fr: "Gestionnaire des tâches Vitral").into();
+    }
     if let Some(r) = p.exe.as_deref().and_then(|e| d.res.get(e)) {
         if !r.desc.is_empty() {
             return r.desc;
@@ -226,6 +241,21 @@ mod tests {
         sort_pairs(&mut groups, (0, false));
         assert!(groups[0].0.cells.is_empty());
         assert_eq!(names(&groups[1].1), ["a", "B", "b"]);
+    }
+
+    #[test]
+    fn the_task_manager_is_apart_from_the_rest_of_vitral() {
+        let of = |name: &str, cmd: &str| {
+            group_of(&Proc {
+                pid: 1, ppid: 0, name: name.into(), exe: None, cmd: cmd.into(), start_time: 0, cpu: 0.0, avg: 0.0,
+                mem: 0, commit: 0, disk: 0.0, net: 0.0, gpu: 0.0,
+                reasons: vec![], title: None, user: String::new(),
+            })
+        };
+        let bar = of("vitral-shell.exe", r"C:\Vitral Shell\vitral-shell.exe");
+        assert_eq!(of("vitral-shell.exe", r"C:\Vitral Shell\vitral-shell.exe --watch 7"), bar);
+        assert_ne!(of("vitral-shell.exe", r"C:\Vitral Shell\vitral-shell.exe --tasks"), bar);
+        assert_eq!(of("other.exe", "other.exe --tasks"), "other.exe");
     }
 
     #[test]
