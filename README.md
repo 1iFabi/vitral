@@ -73,7 +73,7 @@ Side by side, the real window in its place, in groups you can rename and rearran
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/call.webp" width="100%" alt="The Discord island opens, one person is turned down and the microphone is muted and opened again"><br><b>Your Discord call in an island <sup>new</sup></b><br>Who is in it, who is speaking and who is muted. Mute yourself, leave, or turn one person down, without going to Discord. <a href="#discord-and-spotify">Connect it once</a>.</td>
+<td width="50%" valign="top"><img src="docs/call.webp" width="100%" alt="The Discord island opens, one person is turned down and a browser window is shared from it"><br><b>Your Discord call in an island <sup>new</sup></b><br>Who is in it, who is speaking and who is muted. Mute yourself, turn one person down, share your screen or leave, without going to Discord. <a href="#discord-and-spotify">Connect it once</a>.</td>
 <td width="50%" valign="top"><img src="docs/keys.webp" width="100%" alt="The Windows key, Shift and S light up above the dock as they are pressed"><br><b>Your keys light up <sup>new</sup></b><br>What you press together with <kbd>Win</kbd> appears above the dock, on the desktop or everywhere. Good for recording or teaching. Off until you turn it on under <i>Settings > Tools</i>.</td>
 </tr>
 <tr>
