@@ -465,6 +465,8 @@ pub struct Ai {
     /// Read what Orca knows.
     pub orca: bool,
     pub codex: bool,
+    /// Run `agy usage` (Antigravity CLI) to check account limits.
+    pub gemini: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -700,7 +702,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: false, orca: false, codex: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, warn_at: 90, accounts: BTreeMap::new() }
+        Self { t3: false, orca: false, codex: false, gemini: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, warn_at: 90, accounts: BTreeMap::new() }
     }
 }
 impl Ai {

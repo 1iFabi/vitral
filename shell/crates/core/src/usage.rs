@@ -259,6 +259,34 @@ pub fn orca(json: &str, now: i64) -> Option<Vec<Plan>> {
     Some(all)
 }
 
+/// What `agy usage --json` (Antigravity CLI) prints on stdout.
+pub fn gemini(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    if v.get("status").and_then(Value::as_str).is_some_and(|s| s != "SUCCESS") {
+        return None;
+    }
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let mut windows = vec![];
+    for group in groups {
+        let gname = group.get("name").and_then(Value::as_str).unwrap_or_default();
+        let label = if gname.to_ascii_lowercase().contains("gemini") { String::new() } else { gname.into() };
+        let Some(buckets) = group.get("buckets").and_then(Value::as_array) else { continue };
+        for b in buckets {
+            let Some(remaining) = num(b, &["remaining_fraction"]) else { continue };
+            let used = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0) as f32;
+            let length = match b.get("window").and_then(Value::as_str).unwrap_or_default() {
+                "5h" => 5 * 3600,
+                "weekly" => 7 * DAY,
+                "monthly" => 30 * DAY,
+                _ => 0,
+            };
+            let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
+            windows.push(Window { label: label.clone(), used, resets_at, length });
+        }
+    }
+    (!windows.is_empty()).then(|| Plan { id: "gemini".into(), name: "Gemini".into(), maker: "Gemini".into(), windows, seen, spare: 0 })
+}
+
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
@@ -342,6 +370,21 @@ mod tests {
         assert_eq!(t3(r#"{"driver":"claudeAgent","instanceId":"claudeAgent","usageLimits":{"windows":[{"label":"Weekly","usedPercent":3}]}}"#).unwrap().id, "claude");
         for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, &T3.replace("true", "false")] {
             assert_eq!(t3(bad), None, "{bad}");
+        }
+    }
+    #[test]
+    fn reads_gemini() {
+        let json = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.967,"reset_time":"1970-01-06T00:00:00Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"1970-01-01T05:00:00Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1}]}]}}}"#;
+        let p = gemini(json, 10).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("gemini", "Gemini", "Gemini", 10));
+        assert_eq!(p.windows.len(), 3);
+        assert_eq!((p.windows[0].label.as_str(), p.windows[0].length, p.windows[0].resets_at), ("", 7 * DAY, 5 * DAY));
+        assert!((p.windows[0].used - 3.3).abs() < 0.01);
+        assert_eq!((p.windows[1].label.as_str(), p.windows[1].used, p.windows[1].length, p.windows[1].resets_at), ("", 25.0, 5 * 3600, 5 * 3600));
+        assert_eq!((p.windows[2].label.as_str(), p.windows[2].used), ("Claude and GPT models", 0.0));
+        assert_eq!(p.main(Number::Fullest, 0).unwrap().used, 25.0);
+        for bad in ["", "[]", r#"{"status":"ERROR"}"#, r#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#] {
+            assert_eq!(gemini(bad, 0), None, "{bad}");
         }
     }
     #[test]

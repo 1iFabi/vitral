@@ -38,6 +38,7 @@ const SHOWN: &[(&str, &[u8])] = &[
     ("app-discord", include_bytes!("../res/show/app-discord.png")),
     ("app-en", include_bytes!("../res/show/app-en.jpg")),
     ("app-es", include_bytes!("../res/show/app-es.jpg")),
+    ("app-gemini", include_bytes!("../res/show/app-gemini.png")),
     ("app-orca", include_bytes!("../res/show/app-orca.png")),
     ("app-spotify", include_bytes!("../res/show/app-spotify.png")),
     ("auto", include_bytes!("../res/show/auto.jpg")),

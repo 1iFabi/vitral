@@ -453,6 +453,8 @@ pub struct Found {
     pub t3: Option<usize>,
     /// The same for Orca.
     pub orca: Option<usize>,
+    /// Whether `agy` (Antigravity CLI) was found when Gemini is turned on.
+    pub gemini: Option<bool>,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
 }
@@ -491,7 +493,12 @@ pub fn limits(link: &Link, cfg: &vitral_core::config::Ai) {
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
         let orca = orca();
-        let mut found = Found { t3: files.map(|_| t3.len()), orca: orca.as_ref().map(Vec::len), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), orca: orca.as_ref().map(Vec::len), gemini: None, own: vec![] };
+        if cfg.gemini {
+            let (installed, plan) = gemini();
+            found.gemini = Some(installed);
+            all.extend(plan);
+        }
         if cfg.t3 {
             all.extend(t3);
         }
@@ -512,7 +519,8 @@ pub fn limits(link: &Link, cfg: &vitral_core::config::Ai) {
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "gemini" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
     });
@@ -528,6 +536,65 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+/// Where `agy.exe` (Antigravity CLI) is installed, if anywhere on this PC.
+fn gemini_cli() -> Option<PathBuf> {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let p = dir.join("agy.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"agy\bin\agy.exe");
+    local.is_file().then_some(local)
+}
+/// Runs a command with a hard timeout, killing it if it does not finish in time.
+fn run_with_timeout(cli: &std::path::Path, args: &[&str], limit: Duration) -> Option<String> {
+    use std::io::Read;
+    let mut child = Command::new(cli)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        stdout.read_to_end(&mut buf).ok().map(|_| String::from_utf8_lossy(&buf).into_owned())
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    status.success().then(|| reader.join().ok().flatten()).flatten()
+}
+/// Checks whether `agy` is installed and reads its quota usage via `agy usage --json`,
+/// stopping it after 10 seconds and reusing the result for 5 minutes.
+fn gemini() -> (bool, Option<Plan>) {
+    let Some(cli) = gemini_cli() else { return (false, None) };
+    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    let kept = KEPT.lock().unwrap();
+    if let Some((at, plan)) = kept.as_ref() {
+        if at.elapsed().as_secs() < 300 {
+            return (true, plan.clone());
+        }
+    }
+    drop(kept);
+    let plan = run_with_timeout(&cli, &["usage", "--json"], Duration::from_secs(10)).and_then(|out| usage::gemini(&out, os::util::now()));
+    *KEPT.lock().unwrap() = Some((Instant::now(), plan.clone()));
+    (true, plan)
 }
 fn codex() -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
