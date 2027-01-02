@@ -127,7 +127,7 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/tray.webp" width="100%" alt="An icon is dragged from the panel to the bar"><br><b>Background apps</b><br>They wait behind the arrow. Drag one out to keep it on the bar, right click to take it off.</td>
-<td width="50%" valign="top"><img src="docs/clear.webp" width="100%" alt="The transparency of the glass is turned up in the settings and the islands clear"><br><b>Glass as clear as you like <sup>new</sup></b><br>Frosted, live and wallpaper glass have their own <i>Transparency</i>: from solid to nearly clear. Everything changes as you move it.</td>
+<td width="50%" valign="top"><img src="docs/clear.webp" width="100%" alt="The transparency of the glass is turned up in the settings and the islands clear"><br><b>Glass as clear as you like <sup>new</sup></b><br>Liquid, frosted, live and wallpaper glass each have their own <i>Transparency</i>, right where you choose the glass. Everything changes as you move it.</td>
 </tr>
 </table>
 
