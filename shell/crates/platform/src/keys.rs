@@ -442,6 +442,8 @@ pub fn busy() -> bool {
 }
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    #[cfg(test)]
+    tests::heard();
     unsafe {
         if code == HC_ACTION as i32 {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
@@ -523,6 +525,26 @@ thread_local! {
     static DEAF: Cell<isize> = const { Cell::new(0) };
     /// Ticks without a key held, and how many of them until the keyboard goes back.
     static IDLE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+    static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
+}
+/// How often the hook is installed anew, in milliseconds.
+const ANEW: u32 = 5000;
+/// Windows takes the hook away, and tells nobody, when it has answered too late a few times, as it may under a heavy game.
+/// Whether it is still there cannot be asked, so a new one takes its place.
+fn hear() {
+    #[cfg(test)]
+    if tests::TAKEN.load(Relaxed) {
+        // As Windows does it: gone, and the handle still looks good.
+        let _ = HOOK.get().map(|h| unsafe { UnhookWindowsHookEx(h) });
+        return;
+    }
+    unsafe {
+        if let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) {
+            if let Some(old) = HOOK.replace(Some(h)) {
+                let _ = UnhookWindowsHookEx(old);
+            }
+        }
+    }
 }
 
 fn modifier(vk: u16) -> bool {
@@ -626,6 +648,7 @@ fn came(h: HWND) {
 }
 unsafe extern "system" fn fronted(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, _: i32, _: u32, _: u32) {
     if obj == OBJID_WINDOW.0 {
+        hear();
         came(h);
     }
 }
@@ -671,7 +694,7 @@ pub fn start(post: Post<Key>) {
     crate::util::thread("keys", move || unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
-        let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
+        hear();
         let class = w!("VitralKeys");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(catching), lpszClassName: class, ..Default::default() });
         let own = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT, class, None, WS_POPUP, 0, 0, 1, 1, None, None, None, None).unwrap_or_default();
@@ -683,15 +706,19 @@ pub fn start(post: Post<Key>) {
         came(GetForegroundWindow());
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
+        let timer = SetTimer(None, 0, ANEW, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             if m.message == WM_HOTKEY && m.hwnd.is_invalid() {
                 win_down(m.wParam.0 as u16);
+            } else if m.message == WM_TIMER && m.hwnd.is_invalid() {
+                hear();
             } else {
                 DispatchMessageW(&m);
             }
         }
-        if let Ok(h) = h {
+        let _ = KillTimer(None, timer);
+        if let Some(h) = HOOK.take() {
             let _ = UnhookWindowsHookEx(h);
         }
         let _ = UnhookWinEvent(events);
@@ -733,6 +760,45 @@ mod tests {
     const ALL: On = On { win: true, bar: true, search: true, cuts: CUTS, tiles: false, tell: false, alt_tab: true, volume: true, switching: false, peek: false, peeking: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on)).collect()
+    }
+    /// How often the hook was called.
+    static HEARD: AtomicU32 = AtomicU32::new(0);
+    /// The hook is taken away instead of installed anew.
+    pub static TAKEN: AtomicBool = AtomicBool::new(false);
+    pub fn heard() {
+        HEARD.fetch_add(1, Relaxed);
+    }
+    /// The hook is gone without a word, and it hears again by itself.
+    #[test]
+    #[ignore = "sends a key that means nothing to the real desktop"]
+    fn it_hears_again_after_the_hook_was_taken_away() {
+        use std::time::{Duration, Instant};
+        let tap = || {
+            let n = HEARD.load(Relaxed);
+            let key = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } } };
+            unsafe { SendInput(&[key(false), key(true)], size_of::<INPUT>() as i32) };
+            std::thread::sleep(Duration::from_millis(100));
+            HEARD.load(Relaxed) > n
+        };
+        let until = |hears: bool| {
+            let since = Instant::now();
+            while tap() != hears && since.elapsed() < Duration::from_secs(12) {}
+            since.elapsed()
+        };
+        start(std::sync::Arc::new(|_| {}));
+        assert!(tap(), "it hears at first");
+        TAKEN.store(true, Relaxed);
+        until(false);
+        // Longer than one turn of the timer: without a new hook it stays deaf.
+        std::thread::sleep(Duration::from_millis(ANEW as u64 + 500));
+        let deaf = !tap() && !tap();
+        TAKEN.store(false, Relaxed);
+        let took = until(true);
+        let ok = tap();
+        stop();
+        eprintln!("deaf: {deaf}; hears again after {took:?}");
+        assert!(deaf && ok);
+        assert!(took < Duration::from_millis(ANEW as u64 + 500));
     }
     const LWIN: u16 = VK_LWIN.0;
     const ALT: u16 = VK_LMENU.0;
