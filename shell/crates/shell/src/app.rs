@@ -78,6 +78,8 @@ pub enum Tick {
     Share,
     /// Did the keyboard come back from Discord?
     Lent,
+    /// A game took the keyboard from start.
+    Taken,
     Apps,
     Files,
     Towns,
@@ -240,6 +242,8 @@ pub struct App {
     pub fronting: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
+    /// How often start has asked a game for the keyboard again.
+    asked: u8,
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
@@ -394,6 +398,7 @@ impl App {
             own_front: false,
             fronting: false,
             before: 0,
+            asked: 0,
             passing: None,
             active: false,
             tray_menu: None,
@@ -806,6 +811,15 @@ impl App {
                 Some((what, line)) => self.open_sub(what, line),
                 None => self.close_sub(),
             },
+            Tick::Taken => {
+                let front = wins::foreground();
+                if self.panel() == Some(&What::Start) && !self.screens.iter().any(|s| s.input == front) {
+                    match self.shown.panel.as_ref().and_then(|p| self.screen(p.monitor)).map(|s| s.input).filter(|_| front == self.before) {
+                        Some(h) => win::focus(h),
+                        None => self.close(false),
+                    }
+                }
+            }
             Tick::Lent => {
                 let front = wins::foreground();
                 let theirs = matches!(self.panel(), Some(What::Share(_) | What::Widget(Island::Discord)));
@@ -949,6 +963,13 @@ impl App {
                 if !on && matches!(self.panel(), Some(What::Share(_) | What::Widget(Island::Discord))) {
                     self.close_menu();
                     self.later(Tick::Lent, 150);
+                    return;
+                }
+                // Some games take the keyboard back by themselves. Nobody clicked there, so start asks for it again, but
+                // not for ever: a game that insists gets it.
+                if !on && self.panel() == Some(&What::Start) && self.asked < 3 && wins::fullscreen(self.before).is_some() && !keys::clicking() {
+                    self.asked += 1;
+                    self.later(Tick::Taken, 30);
                     return;
                 }
                 // Clicking anywhere else closes what is open.
@@ -2303,6 +2324,7 @@ impl App {
         }
         self.set_field(None);
         if fresh {
+            self.asked = 0;
             self.switch_cursor = matches!(what, What::Switcher | What::Start).then(|| self.pointer());
         }
         if fresh || was {

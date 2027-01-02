@@ -363,6 +363,10 @@ fn peek(vk: u16, down: bool) -> (bool, bool) {
     (there && !open && !typing, there && open && !typing)
 }
 
+/// Is a button of the mouse down, wherever the pointer is?
+pub fn clicking() -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(held)
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
