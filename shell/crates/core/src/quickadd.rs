@@ -84,7 +84,7 @@ fn parse_but(text: &str, today: Date, not_a_day: &str) -> Option<Entry> {
             let before = words.last().map(|w| w.to_lowercase()).unwrap_or_default();
             let hit = match low.as_str() {
                 "today" | "dzisiaj" | "dziś" | "dzis" | "hoy" | "aujourd'hui" | "aujourd’hui" => Some(today),
-                "mañana" if before == "pasado" => {
+                "mañana" | "demain" if before == "pasado" || before == "après" => {
                     words.pop();
                     Some(today.add(2))
                 }
@@ -197,6 +197,7 @@ mod tests {
             ("Dentiste demain à 15:30", "Dentiste", 1, Some(930)),
             ("Déjeuner aujourd’hui 13:00", "Déjeuner", 0, Some(780)),
             ("Acheter du pain après-demain", "Acheter du pain", 2, None),
+            ("Acheter du pain après demain", "Acheter du pain", 2, None),
             ("Appeler Zoé le mardi", "Appeler Zoé", 5, None),
         ] {
             assert_eq!(p(s), Some((title.into(), ahead, minutes)), "{s}");
