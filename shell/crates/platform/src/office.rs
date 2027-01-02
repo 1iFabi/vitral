@@ -1,6 +1,6 @@
 //! Microsoft Word and Excel, where they are installed, asked to write a file in another format. They run unseen, and
 //! never longer than they may.
-use crate::util::{process_path, thread};
+use crate::util::{process_path, reg_delete, reg_set_u32, reg_u32, thread};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Ole::DISPID_PROPERTYPUT;
 use windows::Win32::System::ProcessStatus::EnumProcesses;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Variant::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -209,10 +210,24 @@ fn word(a: &Thing, from: &str, to: &str) -> Result<()> {
         a.set("DisplayAlerts", 0)?;
         // No macros, whatever the file says.
         a.set("AutomationSecurity", 3)?;
+        // Word tells that a PDF becomes a document, whatever `DisplayAlerts` says, and waits where nobody sees it. This is
+        // its own "Don't show this message again", for as long as it opens.
+        const NOTICE: &str = "DisableConvertPdfWarning";
+        let key = format!(r"Software\Microsoft\Office\{}\Word\Options", BSTR::try_from(&a.get("Version")?)?);
+        let was = reg_u32(HKEY_CURRENT_USER, &key, NOTICE);
+        let tells = from.to_lowercase().ends_with(".pdf") && was != Some(1);
+        if tells {
+            let _ = reg_set_u32(HKEY_CURRENT_USER, &key, NOTICE, 1);
+        }
         // Without asking how to read it, to be read only, not among the latest. The password is wrong, so that it does
         // not ask for one.
-        let d = a.part("Documents")?.call("Open", &[from.into(), false.into(), true.into(), false.into(), "-".into()])?;
-        let d = Thing(IDispatch::try_from(&d)?);
+        let d = a.part("Documents")?.call("Open", &[from.into(), false.into(), true.into(), false.into(), "-".into()]);
+        match was {
+            Some(v) if tells => drop(reg_set_u32(HKEY_CURRENT_USER, &key, NOTICE, v)),
+            None if tells => reg_delete(HKEY_CURRENT_USER, &key, NOTICE),
+            _ => {}
+        }
+        let d = Thing(IDispatch::try_from(&d?)?);
         let done = match to.rsplit('.').next() {
             Some("pdf") => d.call("ExportAsFixedFormat", &[to.into(), 17.into()]),
             Some("odt") => d.call("SaveAs2", &[to.into(), 23.into()]),
