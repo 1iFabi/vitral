@@ -9,7 +9,7 @@
 Press <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>W</kbd>, turn the mouse wheel and press <kbd>Enter</kbd>.<br>
 The one you choose fills the screen, and the rest of the desktop takes its colours.
 
-**Built entirely in Rust.** One native program for Windows 11, in a single 12 MB file.
+**Built entirely in Rust.** One native program for Windows 11, in a single 13 MB file.
 
 <p>
   <a href="#built-entirely-in-rust"><img alt="Written in Rust" src="https://img.shields.io/badge/WRITTEN%20IN-RUST-8AB4FF?style=for-the-badge&logo=rust&logoColor=white&labelColor=0B1B3A"></a>
@@ -51,7 +51,7 @@ A bar is open all day, so what it costs matters as much as how it looks. The who
 
 | | |
 |---|---|
-| **One file** | About 12 MB, installer included. No runtime to download, nothing else to install. |
+| **One file** | About 13 MB, installer included. No runtime to download, nothing else to install. |
 | **Light** | [25 MB in use at rest](#memory), against 140 MB for Windows' own taskbar, Start and search. |
 | **Fast** | A search through 167,000 files answers in 5 to 20 ms. |
 | **Nothing in between** | Rust talks straight to Windows and the graphics card. Many desktop tools carry a whole browser to draw a bar. |
@@ -66,6 +66,11 @@ Floating islands instead of the Windows taskbar, a dock, a search and panels. No
 
 ## Tour
 
+<img src="docs/tiles.webp" width="100%" alt="A second and a third window open and the others make room; an edge is pulled, two windows change places, and one is closed">
+
+**Windows side by side <sup>new</sup>**<br>
+They share the screen without covering each other, and make room for each new one. Pull at an edge and its neighbours follow, drop one onto another to swap them, or go from one to the next with <kbd>Win</kbd> and the arrows. <kbd>Win</kbd> + <kbd>F</kbd> leaves a window out. Switch it off and each one goes back to where it was.
+
 <img src="docs/alttab.webp" width="100%" alt="The four kinds of Alt+Tab one after the other: side by side, the real window, in groups and as stained glass">
 
 **Four kinds of Alt+Tab**<br>
@@ -73,12 +78,20 @@ Side by side, the real window in its place, in groups you can rename and rearran
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/call.webp" width="100%" alt="The Discord island opens, one person is turned down and a browser window is shared from it"><br><b>Your Discord call in an island <sup>new</sup></b><br>Who is in it, who is speaking and who is muted. Mute yourself, turn one person down, share your screen or leave, without going to Discord. <a href="#discord-and-spotify">Connect it once</a>.</td>
-<td width="50%" valign="top"><img src="docs/keys.webp" width="100%" alt="The Windows key, Shift and S light up above the dock as they are pressed"><br><b>Your keys light up <sup>new</sup></b><br>What you press together with <kbd>Win</kbd> appears above the dock, on the desktop or everywhere. Good for recording or teaching. Off until you turn it on under <i>Settings > Tools</i>.</td>
+<td width="50%" valign="top"><img src="docs/wheel.webp" width="100%" alt="A video is dragged over the wheel and becomes an MP3; then a photo goes into a ZIP"><br><b>The file wheel <sup>new</sup></b><br>Drag a file and, without letting go, press <kbd>Shift</kbd> to convert it, <kbd>Ctrl</kbd> to compress it or <kbd>Alt</kbd> to send it. Pictures, sound, video, PDF and Office. Your file stays as it is. <a href="#file-wheel">How it works</a>.</td>
+<td width="50%" valign="top"><img src="docs/ontop.webp" width="100%" alt="A packing list gets a bright edge and stays over the code, even after a click on the code"><br><b>Keep a window on top <sup>new</sup></b><br><kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> and the window you are using stays over all the others, with a bright edge to tell it by. Again, and it lets go.</td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/share.webp" width="100%" alt="The menu of the Discord island with two screens and six open programs as small pictures, one of them being shared, and a button to stop"><br><b>Share your screen from the island <sup>new</sup></b><br>In a Discord call, press the button with the screen and pick a screen or a program. Change it or stop in the same place, without going to Discord.</td>
-<td width="50%" valign="top"><img src="docs/shortcuts.webp" width="100%" alt="The page of the shortcuts: one was changed, and another waits for its new keys"><br><b>Shortcuts of your own <sup>new</sup></b><br>Another program uses the same keys? Click them under <i>Settings > Shortcuts</i> and press others. It tells you when some are taken.</td>
+<td width="50%" valign="top"><img src="docs/shot.webp" width="100%" alt="A piece of the screen is taken and waits in the middle island; then the words of another are copied"><br><b>Screenshots, and the words in them <sup>new</sup></b><br><kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> takes an area, a window or the whole screen, and the picture waits in the middle island. The pencil lets you draw and write on it first. Choose <i>Text</i> and you copy the words of a picture or a video instead.</td>
+<td width="50%" valign="top"><img src="docs/tools.webp" width="100%" alt="The page of the tools: nine pictures, each with its own switch"><br><b>Every tool in pictures <sup>new</sup></b><br>See what each one does before you switch it on, under <i>Settings > Tools</i>. Each has a page with its own choices.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/call.webp" width="100%" alt="The Discord island opens, one person is turned down and a browser window is shared from it"><br><b>Your Discord call in an island</b><br>Who is in it, who is speaking and who is muted. Mute yourself, turn one person down, share your screen or leave, without going to Discord. <a href="#discord-and-spotify">Connect it once</a>.</td>
+<td width="50%" valign="top"><img src="docs/keys.webp" width="100%" alt="The Windows key, Shift and S light up above the dock as they are pressed"><br><b>Your keys light up</b><br>What you press together with <kbd>Win</kbd> appears above the dock, on the desktop or everywhere. Good for recording or teaching. Off until you turn it on under <i>Settings > Tools</i>.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="docs/share.webp" width="100%" alt="The menu of the Discord island with two screens and six open programs as small pictures, one of them being shared, and a button to stop"><br><b>Share your screen from the island</b><br>In a Discord call, press the button with the screen and pick a screen or a program. Change it or stop in the same place, without going to Discord.</td>
+<td width="50%" valign="top"><img src="docs/shortcuts.webp" width="100%" alt="The page of the shortcuts: one was changed, and another waits for its new keys"><br><b>Shortcuts of your own</b><br>Another program uses the same keys? Click them under <i>Settings > Shortcuts</i> and press others. It tells you when some are taken.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/player.webp" width="100%" alt="The words of the song fill with light as they are sung, the volume opens and the song changes"><br><b>A new player on the desktop</b><br>The title fills as the song goes on, and each line of the lyrics fills as it is sung. The classic player is still there.</td>
@@ -98,7 +111,7 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/dock.webp" width="100%" alt="Previews of open windows, then the icons grow as the pointer passes"><br><b>Dock</b><br>Icons grow under the pointer, and open windows show a live preview. Drag to reorder, right click to change an icon.</td>
-<td width="50%" valign="top"><img src="docs/desk.webp" width="100%" alt="The menu of the desktop, then the menu of a folder with Orca and T3 Code"><br><b>Right click</b><br>A clean menu on the desktop and in your folders. It opens a folder in a terminal, Orca or T3 Code. The original is one click away.</td>
+<td width="50%" valign="top"><img src="docs/desk.webp" width="100%" alt="The menu of the desktop, then the menu of a folder with Orca and T3 Code"><br><b>Right click</b><br>A clean menu on the desktop and in your folders. It extracts an archive or packs files into a ZIP, and opens a folder in a terminal, Orca or T3 Code. The original is one click away.</td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/day.webp" width="100%" alt="The calendar opens and a dinner is added by typing it"><br><b>Calendar</b><br>Click the clock. Type <i>dinner 20:30</i> and it is on your day. It can also show the calendars you already have.</td>
@@ -114,14 +127,15 @@ Side by side, the real window in its place, in groups you can rename and rearran
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/tray.webp" width="100%" alt="An icon is dragged from the panel to the bar"><br><b>Background apps</b><br>They wait behind the arrow. Drag one out to keep it on the bar, right click to take it off.</td>
+<td width="50%" valign="top"><img src="docs/clear.webp" width="100%" alt="The transparency of the glass is turned up in the settings and the islands clear"><br><b>Glass as clear as you like <sup>new</sup></b><br>Frosted, live and wallpaper glass have their own <i>Transparency</i>: from solid to nearly clear. Everything changes as you move it.</td>
 </tr>
 </table>
 
-<sub>The clips show the real program, some of them sped up. The songs, messages and names in them are examples, and the wallpapers with characters or drawn scenes are not our work: that goes for the ones in the fan and for the one on the cover of the installer and in the logo.</sub>
+<sub>The clips show the real program, some of them sped up. In those marked <i>new</i>, and in the ones of Discord and the keys, the program drew what is Vitral, and the windows and the pointer were added around it. The songs, messages and names in them are examples, and the wallpapers with characters or drawn scenes are not our work: that goes for the ones in the fan and for the one on the cover of the installer and in the logo.</sub>
 
 ## Everything it does
 
-Take all of it or only a few pieces: each one has its own switch.
+Take all of it or only a few pieces: each one has its own switch. The file wheel, windows side by side, the window on top and the screenshots are off until you want them; the installer asks.
 
 | | |
 |---|---|
@@ -131,8 +145,10 @@ Take all of it or only a few pieces: each one has its own switch.
 | **Music** | Spotify and any player Windows knows. Lyrics with the line being sung, also on the bar, a cover on the desktop, and the volume of each app. |
 | **Search** | Apps, files, settings and the web with Google, Bing, Brave or DuckDuckGo. `timer 10` starts a timer; `yt`, `gh`, `wiki` or `maps` and some words search there. |
 | **Clipboard** | What you copied, texts, files and pictures, under <kbd>Win</kbd> + <kbd>V</kbd>. Pin what you use often. Off until you allow it. |
-| **Windows** | Its own <kbd>Alt</kbd> + <kbd>Tab</kbd> in four kinds, where you type to filter, and it steps aside for full-screen games. |
-| **Look** | Five kinds of glass, from thick liquid to one plain colour. Dark, light or automatic, colours from your wallpaper, from a wheel or by their code, four sizes of letters. The islands go at the top, at the bottom or some in each place. |
+| **Files** | The [wheel](#file-wheel) that converts, compresses and sends what you are dragging. A right click extracts RAR, 7z, ZIP and others, or packs into a ZIP. Hold a file over an app on the dock and that app opens, with the file still in your hand. |
+| **Screenshots** | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> or <kbd>Print Screen</kbd> opens Vitral's own instead of the one of Windows: an area, a window, the whole screen or only its text. Draw on it with a pen, a highlighter, arrows, boxes and words. The picture is copied and saved with your screenshots. |
+| **Windows** | Its own <kbd>Alt</kbd> + <kbd>Tab</kbd> in four kinds, where you type to filter. Windows side by side that make room for each other. One that stays on top of all. It steps aside for full-screen games. |
+| **Look** | Five kinds of glass, from thick liquid to one plain colour. How much shows through, dark, light or automatic, colours from your wallpaper, from a wheel or by their code, four sizes of letters. The islands go at the top, at the bottom or some in each place. |
 | **Several screens** | A bar on each one, with all your apps or only those open there. |
 | **For developers** | Folders open in Orca or T3 Code, a new Orca workspace from the right click, and a word when an agent needs you. |
 | **Languages** | English, Spanish and French, the last one thanks to [Redmask1974](https://github.com/Redmask1974). |
@@ -194,9 +210,29 @@ cargo build --release
 | <kbd>Win</kbd> + <kbd>B</kbd> | Background apps | <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows, type to filter |
 | <kbd>Win</kbd> + <kbd>V</kbd> | What you copied (off until you allow it) | <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Open a result as administrator |
 | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>W</kbd> | Choose a wallpaper | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Esc</kbd> | Task Manager |
-| <kbd>Space</kbd> | Look at the chosen file | | |
+| <kbd>Space</kbd> | Look at the chosen file | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> | Screenshot or copy text * |
+| <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Keep the window on top * | <kbd>Win</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd> | Copy text from the screen * |
+| <kbd>Win</kbd> + arrows | Go to the window beside * | <kbd>Win</kbd> + <kbd>Shift</kbd> + arrows | Move the window * |
+| <kbd>Win</kbd> + <kbd>Alt</kbd> + arrows | Make it larger or smaller * | <kbd>Win</kbd> + <kbd>F</kbd> | Leave the window out, or back in * |
+| Drag + <kbd>Shift</kbd> <kbd>Ctrl</kbd> <kbd>Alt</kbd> | The file wheel * | | |
+
+<sub>* Once you switch that tool on.</sub>
 
 The Windows ones can be handed back under *Settings > Tools*. Most of these can be changed to keys of your own under *Settings > Shortcuts*.
+
+## File wheel
+
+Start dragging one or more files, from a folder or the desktop. Without letting go of the mouse, press a key: the wheel opens around them. Let them go on what you want.
+
+| | |
+|---|---|
+| <kbd>Shift</kbd> | **Convert.** A photo to PNG, a video to MP3, a Word file to PDF, a PDF to Word, and many more. |
+| <kbd>Ctrl</kbd> | **Compress or clean.** Make it weigh less, take out what it says about you, pack it into a ZIP, or extract an archive. |
+| <kbd>Alt</kbd> | **Send.** Share, copy, move to another folder, or copy its path. |
+
+What you convert or compress is a new file beside yours, and nothing leaves your PC. Windows and, if you have it, Microsoft Office do what they can. For the rest Vitral uses free programs, [FFmpeg](https://ffmpeg.org) and those of [ArtCraft](https://github.com/storytold): each is downloaded the first time it is needed, only if you say yes, and can be removed under *Settings > Tools*.
+
+It comes from [**Mandarine**](https://github.com/1iFabi/Mandarine), an app in C# by the author of Vitral that does this on its own, rewritten in Rust for Vitral. Use Mandarine if you only want the wheel: it also crops, annotates and removes backgrounds.
 
 ## File search
 
@@ -219,7 +255,7 @@ If you use [Arke](https://github.com/Koimsurai/Arke) for your folders, Vitral ke
 
 ## AI limits
 
-An island shows how much is left of your Claude, Codex and other plans, and when it comes back. Choose where the numbers come from under *Settings > Connections*: **Orca**, **T3 Code**, Claude Code, Codex, or a file of your own. They are read from what those programs keep on your PC; Vitral never asks for your account.
+An island shows how much is left of your Claude, Codex, Gemini and other plans, and when it comes back. Choose where the numbers come from under *Settings > Connections*: **Orca**, **T3 Code**, Claude Code, Codex, Gemini, or a file of your own. They are read from what those programs keep on your PC, and for Gemini from `agy usage`, a command of the Antigravity CLI. Vitral never asks for your account. It shows how long is left or at what hour it is back, as you prefer.
 
 ## Memory
 
@@ -246,18 +282,18 @@ This compares what each one needs, not what you save: Windows keeps its own part
 
 ## Privacy
 
-**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. The fan of wallpapers asks [wallhaven.cc](https://wallhaven.cc) only when you open it. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue, Discord and the check for new versions connect only if you turn them on. With Discord, your permission is confirmed with discord.com and the pictures of who is in your call are downloaded; your voice, your screen and your messages never pass through Vitral. During a call it also reads the log that Discord keeps on your PC, only to know what you are sharing.
+**Your notifications stay on your PC**, and there is no tracking. The one thing that goes online by default is the artist and title of a song, sent to [lrclib.net](https://lrclib.net) to find its lyrics, and you can switch that off. The fan of wallpapers asks [wallhaven.cc](https://wallhaven.cc) only when you open it. Weather (open-meteo.com), your public GitHub activity, calendars, Spotify's queue, Discord and the check for new versions connect only if you turn them on. The file wheel goes online only to download a program you said yes to; your files are converted on your PC, and so are the words read from the screen. With Discord, your permission is confirmed with discord.com and the pictures of who is in your call are downloaded; your voice, your screen and your messages never pass through Vitral. During a call it also reads the log that Discord keeps on your PC, only to know what you are sharing.
 
 ## Contributors
 
 Thank you to everyone who has helped make Vitral better:
 
-[**Redmask1974**](https://github.com/Redmask1974) · [**Xikooooo**](https://github.com/Xikooooo)
+[**Redmask1974**](https://github.com/Redmask1974) · [**Xikooooo**](https://github.com/Xikooooo) · [**Simdrom**](https://github.com/Simdrom)
 
 Want to see your name here? Fixes, translations and ideas are welcome: open a [pull request](https://github.com/1iFabi/vitral/pulls), or an [issue](https://github.com/1iFabi/vitral/issues) if you want to talk about it first. The rules, for people and for AI agents, are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
-Built on [**Smooth**](https://github.com/fursonek/smooth) (GPL 3.0), with the design after [**Lucid**](https://github.com/Sn3akyy1/lucid) by Sn3akyy1 (MIT) and the glass from [**puw_notch**](https://github.com/erikpuw/puw_notch) (MIT) and [**liquid-glass-react**](https://github.com/rdev/liquid-glass-react) by Max Rovensky (MIT). The Task Manager is adapted from [WinRust](https://github.com/HuhDept/WinRust) (MIT) and the fan of wallpapers from [Mandara](https://github.com/theHamdiz/mandara) by Ahmad Hamdi (GPL 3.0); wallpapers come from [Wallhaven](https://wallhaven.cc). Search layout after [rofi](https://github.com/davatorium/rofi) (MIT). Google Sans Flex (OFL 1.1) and Material Symbols (Apache 2.0). Full texts in [THIRD-PARTY.md](THIRD-PARTY.md).
+Built on [**Smooth**](https://github.com/fursonek/smooth) (GPL 3.0), with the design after [**Lucid**](https://github.com/Sn3akyy1/lucid) by Sn3akyy1 (MIT) and the glass from [**puw_notch**](https://github.com/erikpuw/puw_notch) (MIT) and [**liquid-glass-react**](https://github.com/rdev/liquid-glass-react) by Max Rovensky (MIT). The Task Manager is adapted from [WinRust](https://github.com/HuhDept/WinRust) (MIT) and the fan of wallpapers from [Mandara](https://github.com/theHamdiz/mandara) by Ahmad Hamdi (GPL 3.0). The file wheel is adapted from [**Mandarine**](https://github.com/1iFabi/Mandarine) (MIT), by the author of Vitral, and windows side by side follow [GlazeWM](https://github.com/glzr-io/glazewm) (GPL 3.0). The ideas of the window on top and of copying text from the screen come from [PowerToys](https://github.com/microsoft/PowerToys); both are written from scratch. Wallpapers come from [Wallhaven](https://wallhaven.cc). Search layout after [rofi](https://github.com/davatorium/rofi) (MIT). Google Sans Flex (OFL 1.1) and Material Symbols (Apache 2.0). Full texts in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 <sub>Vitral is [GPL 3.0](LICENSE). Not connected with Microsoft or with any of the apps shown.</sub>
