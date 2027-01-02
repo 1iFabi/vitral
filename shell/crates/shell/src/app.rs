@@ -41,6 +41,8 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// The panel a screenshot was asked from is gone.
+    Shot,
     /// Is the pointer still on what the pill says?
     Hold,
     Windows,
@@ -975,6 +977,7 @@ impl App {
                 }
             }
             Tick::TrayClick => self.tray_click = None,
+            Tick::Shot => self.snap(crate::read::Ask::Shot),
             Tick::TrayMenu => self.tray_foreground(true),
         }
     }
