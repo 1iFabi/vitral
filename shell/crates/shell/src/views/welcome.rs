@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use vitral_compose::{Align, TextStyle};
 use vitral_core::color::Color;
-use vitral_core::config::{Config, Glass, Island, MotionStyle, Player, ShowKeys, Size, SwitchStyle, Theme};
+use vitral_core::config::{Config, Cut, Glass, Island, MotionStyle, Player, Size, SwitchStyle, Theme};
 use vitral_core::i18n::{spanish, tr};
 use vitral_core::{rect, Rect};
 use std::rc::Rc;
@@ -29,10 +29,14 @@ const SEARCH: u8 = PEEK + 1;
 const WHERE: u8 = SEARCH + 1;
 const STYLE: u8 = WHERE + 1;
 const PLAYER: u8 = STYLE + 1;
+/// Tools that are off until they are chosen, all on one page.
+const MORE: u8 = PLAYER + 1;
+/// What can be done with a file that is being dragged.
+const WHEEL: u8 = MORE + 1;
 /// What is new since the last version, one thing a page. These come after an update, not in the installer.
-pub const NEWS: u8 = PLAYER + 1;
+pub const NEWS: u8 = WHEEL + 1;
 /// How many of them have a picture. One more lists what works better.
-const PICTURED: u8 = 5;
+const PICTURED: u8 = 6;
 const LAST_NEWS: u8 = NEWS + PICTURED;
 
 pub fn size(step: u8) -> (f32, f32) {
@@ -58,7 +62,7 @@ fn flow(st: &State) -> Vec<u8> {
         v.push(WHICH);
     }
     if st.cfg.general.only {
-        v.extend([FAN, TASKS, SEARCH, 7, PEEK, 11, 9, 8, 2]);
+        v.extend([FAN, TASKS, SEARCH, 7, PEEK, 11, 9, MORE, WHEEL, 8, 2]);
         if !st.cfg.general.search_key {
             v.retain(|p| *p != 7);
         }
@@ -66,8 +70,7 @@ fn flow(st: &State) -> Vec<u8> {
         v.extend(1..=8);
         v.push(PEEK);
         v.extend(9..=13);
-        v.push(FAN);
-        v.push(14);
+        v.extend([FAN, MORE, WHEEL, 14]);
         if !st.cfg.general.win_key {
             // Without Vitral's search there is nothing that would find files.
             v.retain(|p| *p != 7);
@@ -163,7 +166,7 @@ fn page(ui: &mut Ui, step: u8) {
         1 => (tr("Step by step"), 150.0),
         LAST if st.cfg.general.only && chosen(st).next().is_none() => (tr("Choose a tool"), 170.0),
         LAST => (tr("Done"), 132.0),
-        GUIDE => (tr("Let’s begin"), 132.0),
+        GUIDE => (if ended(st) { tr("Done") } else { tr("Next") }, 132.0),
         _ => (tr("Continue"), 132.0),
     };
     ui.button(foot.cut_right(wide), None, name, Kind::Primary, next(st, step));
@@ -172,7 +175,10 @@ fn page(ui: &mut Ui, step: u8) {
         ui.button(foot.cut_right(176.0), None, tr("Try without installing"), Kind::Normal, go(GUIDE));
         foot.cut_right(8.0);
     }
-    if step != GUIDE || st.setup {
+    if step == GUIDE && st.chapter > 0 {
+        ui.button(foot.cut_right(84.0), None, tr("Back"), Kind::Quiet, Act::Chapter(st.chapter - 1));
+        foot.cut_right(16.0);
+    } else if step != GUIDE || st.setup {
         let to = if step == LAST && flow(st).contains(&st.asked_at) && !matches!(st.asked_at, 0 | READY | GUIDE) { st.asked_at } else { back(st, step) };
         ui.button(foot.cut_right(84.0), None, tr("Back"), Kind::Quiet, go(to));
         foot.cut_right(16.0);
@@ -183,6 +189,12 @@ fn page(ui: &mut Ui, step: u8) {
         let r = foot.cut_left(foot.w.min(400.0));
         let high = ui.p.shared().measure(note, 13.0, 400, Some(r.w)).1;
         ui.para(note, r.center(r.w, high), 13.0, c.dim);
+    }
+    if step == GUIDE && !st.setup {
+        // The way out from any chapter.
+        let name = tr("Go to Settings");
+        let wide = ui.p.measure(name, 13.0, 600) + 32.0;
+        ui.button(foot.cut_left(wide), None, name, Kind::Normal, Act::Open(What::Settings(Page::General)));
     }
     let asked = count(st, step);
     if step == LAST || asked.is_some() {
@@ -314,6 +326,23 @@ fn page(ui: &mut Ui, step: u8) {
             let which = |p: Player| set(move |c| c.widgets.player = p);
             halves(ui, right, [("song", tr("Liquid"), tr("The title fills with colour as the song goes on."), now == Player::Liquid, which(Player::Liquid)), ("song-classic", tr("Classic"), tr("With a bar for the song and one for the volume."), now == Player::Classic, which(Player::Classic))]);
         }
+        MORE => {
+            title(ui, &mut a, tr("Do you want any of these?"));
+            say(ui, &mut a, tr("Press the ones you want, or none. Side by side arranges your windows as soon as Vitral is open; the other two wait for their keys."), c.text);
+            say(ui, &mut a, tr("In the settings each one has a page of its own, with what can be changed in it."), c.dim);
+            rows(ui, right, 1.05, false, more(st).into_iter().filter(|t| t.step == MORE).map(|t| Tile(if t.pic == "tiles" { "tiles-tall" } else { t.pic }, t.name, t.what, t.on, set(t.turn))).collect());
+        }
+        WHEEL => {
+            title(ui, &mut a, tr("Do you want the file wheel?"));
+            say(ui, &mut a, tr(super::tools::WHEEL), c.text);
+            say(ui, &mut a, tr("When it converts or compresses, your file stays as it is: the new one lies beside it."), c.dim);
+            let on = st.cfg.general.wheel;
+            let mut q = a.cut_bottom(132.0);
+            for (name, yes) in [(tr("Yes"), true), (tr("No"), false)] {
+                option(ui, q.cut_top(66.0), name, "", on == yes, set(move |c| c.general.wheel = yes));
+            }
+            rows(ui, right, 1.2, false, super::tools::wheel().into_iter().map(|(pic, key, name, what)| Tile(pic, name, what, false, Act::None).with(key)).collect());
+        }
         14 => {
             title(ui, &mut a, tr("What do you want to see on the bar?"));
             say(ui, &mut a, tr("The islands are small capsules, each with one fact. Press the ones you want, or none."), c.text);
@@ -394,6 +423,11 @@ fn page(ui: &mut Ui, step: u8) {
                         };
                         all.push((n, tr("Kind of Alt+Tab"), what.into(), true));
                     }
+                    WHEEL => all.push((n, tr("File wheel"), yes(st.cfg.general.wheel).into(), st.cfg.general.wheel)),
+                    MORE => {
+                        let many = more(st).iter().filter(|t| t.on && t.step == MORE).count();
+                        all.push((n, tr("Other tools"), if many > 0 { many.to_string() } else { tr("None").into() }, many > 0));
+                    }
                     PLAYER => all.push((n, tr("Kind of player"), if st.cfg.widgets.player == Player::Classic { tr("Classic") } else { tr("Liquid") }.into(), true)),
                     _ => all.extend(ask(st, n).map(|q| (n, q.name, if q.replaces { if q.on { "Vitral" } else { "Windows" } } else { yes(q.on) }.to_string(), q.on))),
                 }
@@ -421,43 +455,25 @@ fn page(ui: &mut Ui, step: u8) {
                 ui.spot(rect(line.x - 12.0, r.y + 2.0, line.w + 24.0, r.h - 3.0), &format!("{name}: {what}"), 10.0, go(n));
             }
         }
-        GUIDE if st.cfg.general.only => {
-            title(ui, &mut a, tr("All set. Now try this"));
-            say(ui, &mut a, tr("Close this window: nothing stays on the screen. Each tool opens with its keys."), c.text);
-            say(ui, &mut a, tr("To change what is installed, open Vitral Shell from the Start menu."), c.dim);
-            ui.p.fill(rect(right.x, right.y, 1.0, right.h), 0.0, c.line);
-            let mut q = right.inset(28.0, 0.0);
-            q.cut_top(54.0);
-            for (i, t) in chosen(st).enumerate() {
-                let r = q.cut_top(74.0);
-                if i > 0 {
-                    ui.p.fill(rect(r.x, r.y, r.w, 1.0), 0.0, c.line);
-                }
-                ui.p.icon(t.icon, rect(r.x, r.y, 24.0, r.h), 19.0, c.accent);
-                ui.text(t.keys, rect(r.x + 40.0, r.cy() - 21.0, r.w - 40.0, 22.0), 15.5, 600, c.text);
-                ui.text(t.name, rect(r.x + 40.0, r.cy() + 1.0, r.w - 40.0, 20.0), 13.0, 400, c.dim);
-            }
-        }
         GUIDE => {
-            title(ui, &mut a, tr("All set. Now try this"));
-            say(ui, &mut a, tr("Nothing here can break anything: press, look and close."), c.text);
-            say(ui, &mut a, tr("To see this again: Settings > Vitral and you."), c.dim);
-            // Somebody who has just installed it is not shown the news.
-            let mut q = a.cut_bottom(282.0);
-            let pic = q.cut_top(q.w * 385.0 / 724.0);
-            shown(ui, "news-discord", pic, 1.0);
-            q.cut_top(12.0);
-            ui.text(tr("Connect Discord and Spotify"), q.cut_top(23.0), 15.5, 600, c.text);
-            ui.para(tr("Who is in your call and which song comes next. Settings > Connections takes you there step by step."), q, 13.0, c.dim);
-            let all = [
-                ("home", tr("The island with the music"), tr("Press it: your music, a timer, your to-do list, the messages and the calendar.")),
-                ("quick", tr("The island with the Wi-Fi and the sound"), tr("Press them for Wi-Fi, sound, Bluetooth, the brightness and turning the PC off.")),
-                ("start", tr("The button at the left end below"), tr("It opens the search. Try an app, a sum, or “timer 10” to be told in ten minutes.")),
-                ("preview", tr("Rest the pointer on an app below"), tr("You see its windows. If it plays music, you can pause it right there.")),
-                ("app", tr("Right button on almost anything"), tr("On an app: keep it on the bar or close it. On something you do not want: take it off.")),
-                ("cpu", tr("Drag the islands"), tr("Hold one and take it along, or up and down; it stays where you let it go.")),
-            ];
-            rows(ui, right, 1.75, false, all.into_iter().map(|(pic, name, what)| Tile(pic, name, what, false, Act::None)).collect());
+            let all = chapters(st);
+            let now = st.chapter.min(all.len() - 1);
+            title(ui, &mut a, all[now].name);
+            say(ui, &mut a, all[now].what, c.text);
+            say(ui, &mut a, tr("You only have to read it. What has a switch can be turned on and off right here."), c.dim);
+            let mut q = a.cut_bottom(36.0 * all.len() as f32);
+            for (i, ch) in all.iter().enumerate() {
+                let r = q.cut_top(36.0);
+                let on = i == now;
+                if on {
+                    ui.p.fill(rect(r.x - 12.0, r.y + 1.0, r.w + 24.0, 34.0), 11.0, c.accent.alpha(0.18));
+                }
+                ui.p.icon(ch.icon, rect(r.x, r.y, 22.0, r.h), 16.0, if on { c.accent } else { c.dim });
+                ui.text(ch.name, rect(r.x + 34.0, r.y, r.w - 34.0, r.h), 14.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                ui.spot(rect(r.x - 12.0, r.y + 1.0, r.w + 24.0, 34.0), ch.name, 11.0, Act::Chapter(i)).role = Role::Radio(on);
+            }
+            let stops = all.into_iter().nth(now).map(|c| c.stops).unwrap_or_default();
+            walk(ui, right, stops);
         }
         _ => {
             if let Some(q) = ask(st, step) {
@@ -472,23 +488,24 @@ struct New {
     pic: &'static str,
     title: &'static str,
     what: &'static str,
-    keys: &'static str,
+    keys: String,
     on: Option<bool>,
     flip: fn(&mut Config),
 }
 fn new(st: &State, i: u8) -> New {
-    let g = &st.cfg.general;
-    let n = |pic, title, what, keys| New { pic, title, what, keys, on: None, flip: |_| () };
+    let n = |pic, title, what, keys: &str| New { pic, title, what, keys: keys.into(), on: None, flip: |_| () };
+    let tool = |t: Tool, what, keys: &str| {
+        let a = super::tools::about(st, t);
+        New { on: Some(a.on), flip: a.turn, ..n(a.pic, a.name, what, keys) }
+    };
+    let keys = |c: Cut| super::caps::combo(st.cfg.general.combo(c), "+");
     match i {
-        0 => n("news-share", tr("Share your screen from the island"), tr("In a Discord call, press the button with the screen and choose a screen or a program. Change it or stop there, without opening Discord."), tr("Settings > Connections")),
-        1 => n("news-discord", tr("Your Discord call, in an island"), tr("Who is in it and who speaks. Mute yourself, or turn somebody down, without leaving what you are doing."), tr("Settings > Connections")),
-        2 => n("news-loose", tr("Fixed islands can be moved too"), tr("Hold one down for half a second. When its edge lights up, drag it. Then it stays put again."), tr("Settings > Islands")),
-        3 => n("news-cuts", tr("Shortcuts of your own"), tr("The wallpapers now open with Win+Shift+W, easier with one hand. You can change that one and others: click the keys and press new ones."), tr("Settings > Shortcuts")),
-        _ => New {
-            on: Some(g.show_keys != ShowKeys::Off),
-            flip: |c| c.general.show_keys = if c.general.show_keys == ShowKeys::Off { ShowKeys::Desktop } else { ShowKeys::Off },
-            ..n("news-keys", tr("Your keys light up"), tr("What you press together with the Windows key appears above the dock. Switch it on here, or in Settings > Tools."), "")
-        },
+        0 => tool(Tool::Wheel, tr("Drag a file and press Shift to convert it, Ctrl to compress it or Alt to send it."), tr("Drag+Shift")),
+        1 => tool(Tool::Tiles, tr("They share the screen without covering each other, and make room for each new one. Drag one onto another to swap them; Win+F leaves one out."), tr("Win+arrows")),
+        2 => tool(Tool::Snap, tr("Take an area, a window or the whole screen, draw on it, or copy the words of a picture or a video."), &keys(Cut::Snap)),
+        3 => tool(Tool::Pin, tr("The window you are using stays over all the others until you let it go."), &keys(Cut::Pin)),
+        4 => n("news-tools", tr("All your tools, in pictures"), tr("You see what each one does before you switch it on, and each has a page with its own choices."), tr("Settings > Tools")),
+        _ => n("news-share", tr("Share your screen from the island"), tr("In a Discord call, press the button with the screen and choose a screen or a program. Change it or stop there, without opening Discord."), tr("Settings > Connections")),
     }
 }
 fn news(ui: &mut Ui, step: u8) {
@@ -521,17 +538,18 @@ fn news(ui: &mut Ui, step: u8) {
     }
     if step == LAST_NEWS {
         let all = [
-            (tr("Connections, step by step"), tr("Discord, Spotify and your AI plans, in Settings > Connections.")),
-            (tr("Every island with its own gear"), tr("What it shows is chosen there: Settings > Islands.")),
-            (tr("Frosted glass"), tr("It is a glass of its own now, beside Liquid: Settings > Appearance.")),
-            (tr("Quitting"), tr("It tells you how to open Vitral again before you go.")),
-            (tr("Springy bounces for real"), tr("Panels and menus now overshoot and come back: Settings > Appearance.")),
+            (tr("Extract and compress with a right click"), tr("On the files of the desktop and of your folders, without another program.")),
+            (tr("Glass as clear as you like"), tr("On Frosted, Live and Wallpaper glass: Settings > Appearance.")),
+            (tr("When your AI is back"), tr("In how long or at what time, as you prefer: Settings > AI limits.")),
+            (tr("Pin an app by dragging it"), tr("Drag its shortcut to the dock, wait until it tells you, and let go.")),
+            (tr("Shortcuts of your own"), tr("The wallpapers now open with Win+Shift+W. Change it in Settings > Shortcuts.")),
+            (tr("Gemini in your AI limits"), tr("If you use the Antigravity CLI: Settings > Connections.")),
         ];
         let mut q = a.inset(26.0, 0.0);
         q.cut_top(8.0);
-        ui.text(tr("And this works better"), q.cut_top(44.0), 17.0, 600, c.text);
+        ui.text(tr("And there is more"), q.cut_top(44.0), 17.0, 600, c.text);
         for (name, what) in all {
-            let r = q.cut_top(80.0);
+            let r = q.cut_top(68.0);
             ui.p.fill(rect(r.x, r.y, r.w, 1.0), 0.0, c.line);
             tick(ui, r.x + 13.0, r.cy(), 11.0, true);
             ui.text(name, rect(r.x + 42.0, r.cy() - 23.0, r.w - 42.0, 23.0), 15.5, 600, c.text);
@@ -632,7 +650,7 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
             was: "win-menu",
             title: tr("Which menu do you want on the desktop?"),
             is: tr("The list that opens when you press the right button of the mouse on the wallpaper, a file or a folder."),
-            does: tr("The same things, easier to read: new folder, paste, order the icons, change the wallpaper. The last line opens the rest of the Windows ones."),
+            does: tr("The same things, easier to read: new folder, paste, change the wallpaper. Also extract or compress a file. The last line opens the rest of the Windows ones."),
             good: tr("It is for you if you want it to match the rest. If you never use that button, it makes no difference."),
             yes: tr("Vitral's menu opens."),
             no: tr("The usual Windows menu opens."),
@@ -777,28 +795,187 @@ fn ask(st: &State, step: u8) -> Option<Ask> {
     })
 }
 
-/// A tool that can be had without the rest of Vitral: its page, picture, keys and name.
-struct Tool {
-    step: u8,
+/// Something the tour tells about: its picture, its key or where it is, its name and what it is.
+struct Stop {
+    pic: &'static str,
+    key: String,
+    name: &'static str,
+    what: &'static str,
+    on: bool,
+    /// On and off; not for what is always there.
+    turn: Option<Act>,
+    /// Opens it, and the tour stays.
+    act: Act,
+}
+struct Chapter {
     icon: char,
     name: &'static str,
-    keys: &'static str,
+    what: &'static str,
+    stops: Vec<Stop>,
 }
-fn tools() -> [Tool; 7] {
-    let t = |step, icon, name, keys| Tool { step, icon, name, keys };
+/// Whether the tour is at its end.
+pub fn ended(st: &State) -> bool {
+    st.chapter + 1 >= chapters(st).len()
+}
+/// All that Vitral does. What is off can be turned on right there; without the bar what belongs to it is left out.
+fn chapters(st: &State) -> Vec<Chapter> {
+    let g = &st.cfg.general;
+    let bar = !g.only && g.replace_taskbar;
+    let keys = |c: Cut| super::caps::combo(g.combo(c), "+");
+    let there = |pic, key: &str, name, what, act| Stop { pic, key: key.into(), name, what, on: true, turn: None, act };
+    let tool = |t: Tool, key: &str, name, what, act| {
+        let a = super::tools::about(st, t);
+        Stop { pic: a.pic, key: key.into(), name, what, on: a.on, turn: Some(set(a.turn)), act }
+    };
+    let asked = |step: u8, key: &str, name, what| {
+        let q = ask(st, step);
+        let (pic, on) = q.as_ref().map_or(("", false), |q| (q.pic, q.on));
+        Stop { pic, key: key.into(), name, what, on, turn: q.map(|q| { let f = q.set; set(move |c| f(c, !on)) }), act: Act::None }
+    };
+    // Only where it is: going there would be leaving the tour.
+    let place = |pic, p: Page, name, what| there(pic, &format!("{} > {}", tr("Settings"), super::settings::page(p).1), name, what, Act::None);
+    let mut v = vec![];
+    if bar {
+        v.push(Chapter {
+            icon: g::APPS,
+            name: tr("The bar"),
+            what: tr("Your apps are in the middle. The capsules around them are the islands: press one and it shows more."),
+            stops: vec![
+                there("home", &keys(Cut::Home), tr("The island with the music"), tr("Press it: your music, a timer, your to-do list, the messages and the calendar."), Act::Try(Try::Home)),
+                there("quick", &keys(Cut::Quick), tr("Wi-Fi, sound and power"), tr("Also Bluetooth, the brightness and turning the PC off."), Act::Try(Try::Quick)),
+                there("preview", tr("Point"), tr("The windows of an app"), tr("Rest the pointer on an app and you see them. If it plays music, pause it right there."), Act::Try(Try::Windows)),
+                there("app", tr("Right button"), tr("What an app can do"), tr("Keep it on the bar, close it or change its icon. It works on the islands too."), Act::Try(Try::Menu)),
+            ],
+        });
+    }
+    let mut find = vec![
+        tool(Tool::Start, tr("Windows key"), tr("Search anything"), tr("An app, a sum, or “timer 10” to be told in ten minutes."), Act::Try(Try::Start)),
+        tool(Tool::Clips, &keys(Cut::Clips), tr("What you copied"), tr("Texts and pictures you copied before, to paste them again."), Act::Try(Try::Clips)),
+    ];
+    let mut files = asked(7, tr("In the search"), tr("Your files"), tr("Type a part of the name and it finds it on the whole PC."));
+    if !find[0].on {
+        // There is no search to find them with.
+        (files.on, files.turn) = (false, None);
+    }
+    find.insert(1, files);
+    if bar {
+        find.push(there("messages", tr("On the bar"), tr("Your messages"), tr("They appear in the pill. Press one to go to its app."), Act::Try(Try::Notes)));
+    }
+    v.push(Chapter { icon: g::SEARCH, name: tr("Search and copy"), what: tr("To open things without looking for them, and to get back what you copied a while ago."), stops: find });
+    v.push(Chapter {
+        icon: g::WINDOW,
+        name: tr("Your windows"),
+        what: tr("To go from one to another, have several in sight, and close one that hangs."),
+        stops: vec![
+            tool(Tool::Tabs, "Alt+Tab", tr("Switch windows"), tr("Hold Alt and press Tab until you are on the one you want."), Act::None),
+            tool(Tool::Tiles, tr("Win+arrows"), tr("Windows side by side"), tr("They share the screen without covering each other. The arrows take you from one to the next."), Act::None),
+            tool(Tool::Pin, &keys(Cut::Pin), tr("Keep a window on top"), tr("The window you are using stays over all the others until you let it go."), Act::None),
+            tool(Tool::Tasks, &keys(Cut::Tasks), tr("Task Manager"), tr("What uses your PC, and the way to close what does not answer."), Act::Try(Try::Tasks)),
+        ],
+    });
+    v.push(Chapter {
+        icon: g::FILE,
+        name: tr("Files and screenshots"),
+        what: tr("To look at a file, convert it or compress it without opening another program."),
+        stops: vec![
+            asked(PEEK, tr("Space"), tr("A look at files"), tr("Pick a file and press Space: you see it without opening it.")),
+            tool(Tool::Wheel, tr("Drag+Shift"), tr("File wheel"), tr("Drag a file and press Shift to convert it, Ctrl to compress it or Alt to send it."), Act::None),
+            tool(Tool::Snap, &keys(Cut::Snap), tr("Screenshots and text"), tr("Take an area or a window, or copy the words of a picture."), Act::Try(Try::Snap)),
+            asked(8, tr("Right button"), tr("The menu of your files"), tr("On the desktop and in folders: new folder, extract here, compress in ZIP.")),
+        ],
+    });
+    if !g.only {
+        let mut play = vec![asked(13, tr("Desktop"), tr("Music player"), tr("On the wallpaper, with the cover, the volume and the next songs."))];
+        if bar {
+            play.push(tool(Tool::Volume, tr("Volume keys"), tr("The volume"), tr("It shows in the pill instead of the bubble of Windows."), Act::None));
+        }
+        play.push(place("news-discord", Page::Links, tr("Discord and Spotify"), tr("Who is in your call and which song comes next. You connect them once, step by step.")));
+        play.push(place("ai", Page::Ai, tr("Your AI limits"), tr("How much of Claude or Codex you have left, and when it comes back.")));
+        v.push(Chapter { icon: g::MUSIC_NOTE, name: tr("Music, calls and AI"), what: tr("What you listen to, who you talk to and how much AI you have left, always in sight."), stops: play });
+    }
+    let mut yours = vec![];
+    if !g.only {
+        yours.push(place("glass-liquid", Page::Look, tr("Colours and glass"), tr("Dark or light, your own colour, and how transparent everything is.")));
+    }
+    if bar {
+        yours.push(place("cpu", Page::Islands, tr("Your islands"), tr("Which ones you see. If you want one somewhere else, it can be dragged there.")));
+    }
+    yours.push(tool(Tool::Walls, &keys(Cut::Walls), tr("Choose wallpapers"), tr("A fan with yours and many from the internet; you see each one before you choose it."), Act::Try(Try::Walls)));
+    yours.push(place("news-keys", Page::Keys, tr("Your shortcuts"), tr("If some keys do not suit you, choose others.")));
+    v.push(Chapter { icon: g::BRUSH, name: tr("Make it yours"), what: tr("All of this can be changed whenever you like, in the settings of Vitral."), stops: yours });
+    v
+}
+/// The stops of a chapter, one under the other.
+fn walk(ui: &mut Ui, area: Rect, all: Vec<Stop>) {
+    let c = ui.c;
+    let h = area.h / all.len().max(1) as f32;
+    for (i, s) in all.into_iter().enumerate() {
+        let mut q = rect(area.x, area.y + i as f32 * h, area.w, h);
+        shown(ui, s.pic, q.cut_left(184.0), if s.on { 1.0 } else { 0.62 });
+        if i > 0 {
+            ui.p.fill(rect(q.x, q.y, q.w, 1.0), 0.0, c.line);
+        }
+        q.cut_left(18.0);
+        q.cut_right(18.0);
+        let high = ui.p.shared().measure(s.what, 13.0, 400, Some(q.w)).1;
+        let mut q = q.center(q.w, (high + 61.0).min(h));
+        let mut top = q.cut_top(34.0);
+        top.h = 26.0;
+        let w = ui.p.measure(&s.key, 12.5, 600) + 18.0;
+        let cap = top.cut_left(w);
+        ui.p.fill(cap, 8.0, c.track);
+        ui.center(&s.key, cap, 12.5, 600, c.text);
+        if s.on && !matches!(s.act, Act::None) {
+            let label = tr("Open");
+            top.cut_left(8.0);
+            let b = top.cut_left(ui.p.measure(label, 12.5, 600) + 24.0);
+            ui.p.fill(b, 13.0, c.accent.alpha(0.2));
+            ui.center(label, b, 12.5, 600, c.accent);
+            ui.spot(b, &format!("{label}: {}", s.name), 13.0, s.act);
+        }
+        let mut line = q.cut_top(27.0);
+        if let Some(turn) = s.turn {
+            ui.toggle(line.cut_right(50.0).center(50.0, 30.0).offset(0.0, -3.0), 4.0, 15.0, s.on, s.name, turn);
+        }
+        ui.text(s.name, line.offset(0.0, -1.0), 15.5, 600, if s.on { c.text } else { c.dim });
+        ui.para(s.what, q, 13.0, c.dim);
+    }
+}
+/// One of those that are off until they are chosen.
+struct More {
+    step: u8,
+    pic: &'static str,
+    name: &'static str,
+    what: &'static str,
+    on: bool,
+    turn: fn(&mut Config),
+}
+fn more(st: &State) -> [More; 4] {
+    let g = &st.cfg.general;
     [
-        t(FAN, g::PICTURE, tr("Choose wallpapers"), "Win+Shift+W"),
-        t(TASKS, g::SPEED, tr("Task Manager"), "Ctrl+Shift+Esc"),
-        t(SEARCH, g::SEARCH, tr("Search"), tr("Windows key")),
-        t(PEEK, g::FILE, tr("A look at files"), tr("Space")),
-        t(11, g::STASH, tr("What you copied"), "Win+V"),
-        t(9, g::WINDOW, tr("Switch windows"), "Alt+Tab"),
-        t(8, g::SORT, tr("Right click"), tr("Right button")),
+        More { step: MORE, pic: "tiles", name: tr("Windows side by side"), what: tr("They share the screen without covering each other, and make room for each new one"), on: g.tiles, turn: |c| c.general.tiles ^= true },
+        More { step: MORE, pic: "pin", name: tr("Keep a window on top"), what: tr("The window you are using stays over all the others until you let it go."), on: g.pin, turn: |c| c.general.pin ^= true },
+        More {
+            step: MORE,
+           
+            pic: "snap",
+            name: tr("Screenshots and text"),
+            what: tr("Take an area, a window or the whole screen, draw on it, or copy the words of a picture or a video."),
+            on: g.snap || g.read,
+            turn: |c| {
+                let on = c.general.snap || c.general.read;
+                (c.general.snap, c.general.read) = (!on, !on);
+            },
+        },
+        More { step: WHEEL, pic: "wheel", name: tr("File wheel"), what: "", on: g.wheel, turn: |c| c.general.wheel ^= true },
     ]
 }
-/// Those that were chosen.
-fn chosen(st: &State) -> impl Iterator<Item = Tool> + '_ {
-    tools().into_iter().filter(|t| ask(st, t.step).is_some_and(|q| q.on))
+/// The pages of the tools that can be had without the rest of Vitral.
+const TOOLS: [u8; 7] = [FAN, TASKS, SEARCH, PEEK, 11, 9, 8];
+/// The pages of those that were chosen.
+fn chosen(st: &State) -> impl Iterator<Item = u8> + '_ {
+    let more = more(st).into_iter().filter(|t| t.on).map(|t| t.step);
+    TOOLS.into_iter().filter(|t| ask(st, if *t == SEARCH && !st.cfg.general.only { 6 } else { *t }).is_some_and(|q| q.on)).chain(more)
 }
 /// What it gains from the way it is made. Only what was measured or can be seen in the code.
 fn gain(step: u8) -> Option<&'static str> {
@@ -892,6 +1069,7 @@ pub fn next(st: &State, step: u8) -> Act {
     match v.iter().position(|p| *p == step).and_then(|i| v.get(i + 1)) {
         Some(n) => go(*n),
         None if step == READY => Act::Install,
+        None if step == GUIDE && !ended(st) => Act::Chapter(st.chapter + 1),
         None => Act::Close,
     }
 }
@@ -913,12 +1091,25 @@ fn island(i: Island) -> (&'static str, &'static str) {
 }
 /// Picture, name, what it is, whether it is chosen, and what a press does.
 struct Tile(&'static str, &'static str, &'static str, bool, Act);
+/// As it is, or with a key that belongs to it.
+struct Row(Tile, &'static str);
+impl Tile {
+    fn with(self, key: &'static str) -> Row {
+        Row(self, key)
+    }
+}
+impl From<Tile> for Row {
+    fn from(t: Tile) -> Row {
+        t.with("")
+    }
+}
 
 /// Pictures down the side of the window, each with its words. `one`: only one can be chosen.
-fn rows(ui: &mut Ui, area: Rect, shape: f32, one: bool, all: Vec<Tile>) {
+fn rows<R: Into<Row>>(ui: &mut Ui, area: Rect, shape: f32, one: bool, all: Vec<R>) {
     let c = ui.c;
     let h = area.h / all.len() as f32;
-    for (i, Tile(pic, name, what, on, act)) in all.into_iter().enumerate() {
+    for (i, r) in all.into_iter().enumerate() {
+        let Row(Tile(pic, name, what, on, act), key) = r.into();
         let row = rect(area.x, area.y + i as f32 * h, area.w, h);
         let to_choose = !matches!(act, Act::None);
         let mut q = row;
@@ -930,7 +1121,13 @@ fn rows(ui: &mut Ui, area: Rect, shape: f32, one: bool, all: Vec<Tile>) {
         q.cut_right(18.0);
         let (big, small) = if h < 70.0 { (14.0, 12.5) } else { (15.5, 13.0) };
         let high = ui.p.shared().measure(what, small, 400, Some(q.w)).1;
-        let mut q = q.center(q.w, (high + 24.0).min(h));
+        let mut q = q.center(q.w, (high + 24.0 + if key.is_empty() { 0.0 } else { 34.0 }).min(h));
+        if !key.is_empty() {
+            let w = ui.p.measure(key, 13.0, 600) + 20.0;
+            let cap = q.cut_top(34.0).cut_left(w);
+            ui.p.fill(rect(cap.x, cap.y, w, 26.0), 8.0, c.track);
+            ui.center(key, rect(cap.x, cap.y, w, 26.0), 13.0, 600, c.text);
+        }
         let mut top = q.cut_top(23.0);
         if to_choose {
             tick(ui, top.x + 8.0, top.cy(), 8.0, on);
@@ -1032,23 +1229,70 @@ mod tests {
             v
         };
         st.cfg.general.win_key = true;
-        assert_eq!(walk(&st), [0, 1, 2, 3, 4, 5, WHERE, 6, 7, 8, PEEK, 9, STYLE, 10, 11, 12, 13, PLAYER, FAN, 14, 15, LAST, GUIDE]);
+        assert_eq!(walk(&st), [0, 1, 2, 3, 4, 5, WHERE, 6, 7, 8, PEEK, 9, STYLE, 10, 11, 12, 13, PLAYER, FAN, MORE, WHEEL, 14, 15, LAST, GUIDE]);
         st.setup = true;
         st.cfg.general.win_key = false;
         // Whoever keeps what Windows has is not asked what kind of it they want.
         (st.cfg.general.replace_taskbar, st.cfg.general.alt_tab, st.cfg.widgets.music) = (false, false, false);
-        assert_eq!(walk(&st), [0, WHICH, 1, 2, 3, 4, 5, 6, 8, PEEK, 9, 10, 11, 12, 13, FAN, 14, 15, LAST, READY]);
-        assert_eq!((count(&st, WHICH), count(&st, 2), count(&st, 15)), (None, Some((1, 15)), Some((15, 15))));
-        assert!(matches!(next(&st, READY), Act::Install) && matches!(next(&st, GUIDE), Act::Close));
+        assert_eq!(walk(&st), [0, WHICH, 1, 2, 3, 4, 5, 6, 8, PEEK, 9, 10, 11, 12, 13, FAN, MORE, WHEEL, 14, 15, LAST, READY]);
+        assert_eq!((count(&st, WHICH), count(&st, 2), count(&st, 15)), (None, Some((1, 17)), Some((17, 17))));
+        assert!(matches!(next(&st, READY), Act::Install));
         st.cfg.general.alt_tab = true;
         st.cfg.only_tools(true);
-        assert_eq!(walk(&st), [0, WHICH, FAN, TASKS, SEARCH, 7, PEEK, 11, 9, STYLE, 8, 2, 15, LAST, READY]);
+        assert_eq!(walk(&st), [0, WHICH, FAN, TASKS, SEARCH, 7, PEEK, 11, 9, STYLE, MORE, WHEEL, 8, 2, 15, LAST, READY]);
         // Every tool has its page there; with none of them there is nothing to install.
-        for t in tools() {
-            assert!(flow(&st).contains(&t.step));
-            (ask(&st, t.step).unwrap().set)(&mut st.cfg, false);
+        for t in TOOLS {
+            assert!(flow(&st).contains(&t));
+            (ask(&st, t).unwrap().set)(&mut st.cfg, false);
         }
         assert!(!flow(&st).contains(&7) && matches!(next(&st, LAST), Act::Open(What::Welcome(FAN))));
+        // Any of the others is enough, and a second press takes it back.
+        for i in 0..4 {
+            (more(&st)[i].turn)(&mut st.cfg);
+            assert_eq!(chosen(&st).collect::<Vec<_>>(), [more(&st)[i].step]);
+            assert!(!matches!(next(&st, LAST), Act::Open(What::Welcome(FAN))));
+            (more(&st)[i].turn)(&mut st.cfg);
+        }
+        assert_eq!(chosen(&st).count(), 0);
+    }
+    #[test]
+    fn the_tour_shows_all_it_can_and_ends() {
+        let look = vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None };
+        for (bar, only) in [(true, false), (false, false), (true, true)] {
+            let mut st = State::new(Default::default(), look);
+            st.cfg.only_tools(only);
+            (st.cfg.general.replace_taskbar, st.cfg.general.fan, st.cfg.general.pin) = (bar, true, true);
+            let all = chapters(&st);
+            assert_eq!(all.len(), if only { 4 } else if bar { 6 } else { 5 });
+            for s in all.iter().flat_map(|c| &c.stops) {
+                assert!([s.pic.to_string(), format!("{}-en", s.pic)].iter().any(|p| crate::icons::comes_with(p)), "{}", s.name);
+                // Off, it can be turned on right there; files wait for the search.
+                if let (false, Some(Act::Set(f))) = (s.on, &s.turn) {
+                    f(&mut st.cfg);
+                }
+                assert!(s.on || s.turn.is_some() || s.pic == "files", "{}", s.name);
+                assert!(!matches!(s.act, Act::Open(_)), "{} leaves the tour", s.name);
+            }
+            assert!(all.iter().all(|c| (1..=4).contains(&c.stops.len())) && chapters(&st).iter().flat_map(|c| &c.stops).all(|s| s.on));
+            // And off again, one at a time.
+            for n in 0..all.iter().map(|c| c.stops.len()).sum::<usize>() {
+                let flip = |st: &mut State| match chapters(st).into_iter().flat_map(|c| c.stops).nth(n).and_then(|s| s.turn) {
+                    Some(Act::Set(f)) => f(&mut st.cfg),
+                    _ => (),
+                };
+                let on = |st: &State| chapters(st).into_iter().flat_map(|c| c.stops).nth(n).map(|s| (s.name, s.on, s.turn.is_some()));
+                let was = on(&st).unwrap();
+                flip(&mut st);
+                assert_eq!(on(&st), Some((was.0, was.1 != was.2, was.2)));
+                flip(&mut st);
+                assert_eq!(on(&st), Some(was));
+            }
+            for i in 1..all.len() {
+                assert!(matches!(next(&st, GUIDE), Act::Chapter(n) if n == i));
+                st.chapter = i;
+            }
+            assert!(ended(&st) && matches!(next(&st, GUIDE), Act::Close));
+        }
     }
     #[test]
     fn the_news_are_read_one_by_one() {
@@ -1076,6 +1320,6 @@ mod tests {
                 assert_eq!(ask(&st, step).unwrap().on, answer, "page {step}");
             }
         }
-        assert!([0, 1, 2, 3, 4, 14, 15, LAST, GUIDE, WHICH, READY, WHERE, STYLE, PLAYER].iter().all(|s| ask(&st, *s).is_none()));
+        assert!([0, 1, 2, 3, 4, 14, 15, LAST, GUIDE, WHICH, READY, WHERE, STYLE, PLAYER, MORE, WHEEL].iter().all(|s| ask(&st, *s).is_none()));
     }
 }

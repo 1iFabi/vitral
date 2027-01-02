@@ -601,6 +601,10 @@ impl Drop for Source {
     }
 }
 
+/// Where Windows keeps its screenshots, wherever the user has moved it.
+pub fn screenshots() -> Option<PathBuf> {
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
+}
 fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
@@ -718,7 +722,7 @@ mod tests {
     #[test]
     fn a_changed_value_is_heard_at_once() {
         // As when Windows writes down what is pinned to its taskbar.
-        let key = format!(r"Software\VitralTest{}", std::process::id());
+        let key = format!(r"Software\VitralTestHeard{}", std::process::id());
         let reg = |args: &[&str]| assert!(std::process::Command::new("reg").args(args).output().unwrap().status.success());
         let full = format!(r"HKCU\{key}");
         reg(&["add", &full, "/v", "a", "/d", "1", "/f"]);

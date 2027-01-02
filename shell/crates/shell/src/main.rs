@@ -13,17 +13,21 @@ mod layout;
 mod overlay;
 mod peek;
 mod pick;
+mod draw;
+mod read;
 mod render;
 mod search;
 mod stained;
 mod state;
 mod surface;
 mod take;
+mod tiles;
 mod tiny;
 mod ui;
 mod uia;
 mod update;
 mod views;
+mod wheel;
 mod win;
 
 use vitral_platform::{taskbar, util, viewer};
@@ -102,6 +106,8 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        read::FLAG => std::process::exit(read::run(&args[1..])),
+        wheel::WORDS => std::process::exit(wheel::words_of(&args[1..])),
         taskbar::PLACE => taskbar::place(&args[1..]),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),

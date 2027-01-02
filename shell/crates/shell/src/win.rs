@@ -56,9 +56,11 @@ pub enum Ev {
     Colour(u32),
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
-    /// What is in there that could be pinned. Comes before the first `Drag`.
-    Bring(Vec<vitral_core::tasks::Shortcut>),
+    /// What is in there that could be pinned, and whether there is anything we can keep. Comes before the first `Drag`.
+    Bring(Vec<vitral_core::tasks::Shortcut>, bool),
     Drop(isize, Vec<String>, Option<String>),
+    /// The files that are being dragged, for the window that only asks for them; none if it is something else.
+    Carried(Vec<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
 }
@@ -274,6 +276,12 @@ pub fn host() -> Result<isize> {
     }
 }
 
+/// Live glass in this window gets what is behind it. Without this, Windows gives it plain black.
+fn sees_behind(h: HWND) {
+    use windows::Win32::Graphics::Dwm::*;
+    let on = BOOL(1);
+    let _ = unsafe { DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4) };
+}
 /// A pair of windows covering one screen: one that shows things and lets every click through,
 /// and one that is invisible and takes the clicks, but only where something is shown.
 /// `top`: over all others, or else under them.
@@ -288,13 +296,25 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32, top: bool) -> Result<(isize, isize)>
         for h in [show, input] {
             let on = BOOL(1);
             use windows::Win32::Graphics::Dwm::*;
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            sees_behind(h);
             // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
             // It covers the screen, but it is no full-screen program: Windows would hold back notifications.
             let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
         }
         Ok((id(show), id(input)))
+    }
+}
+/// A square that is there for whatever is being dragged and that nobody can see.
+pub fn probe(x: i32, y: i32, side: i32) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, side, side, None, None, Some(hi.into()), None)?;
+        // With nothing of it left to see, Windows would look through it for what is below.
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 1, LWA_ALPHA);
+        visible(id(h), true);
+        raise(id(h));
+        Ok(id(h))
     }
 }
 /// The same pair as a window like any other: programs lie over it or under it, and Alt+Tab knows it.
@@ -306,6 +326,7 @@ pub fn window(x: i32, y: i32, w: i32, h: i32, title: &str) -> Result<(isize, isi
         // What shows belongs to it, so it always lies right above it and goes with it.
         let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
         let show = CreateWindowExW(ex, CLASS, w!(""), WS_POPUP, x, y, w, h, Some(input), None, Some(hi.into()), None).inspect_err(|_| destroy(id(input)))?;
+        sees_behind(show);
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
         Ok((id(show), id(input)))
     }

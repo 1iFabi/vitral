@@ -39,6 +39,10 @@ choice!(
     Count { Left, Used }
 );
 choice!(
+    /// How a limit of an AI account says when it is back: in how long, or at what time.
+    Until { Left, Hour }
+);
+choice!(
     /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
     Detail { Rings, Numbers, Names }
 );
@@ -128,8 +132,13 @@ impl Look {
     pub fn light(&self, dark: bool) -> Option<LightGlass> {
         (!dark && self.glass == Glass::Liquid && self.liquid == LiquidStyle::Clear).then_some(self.light)
     }
+    /// Whether one can choose how much shows through: clear liquid glass has its colour in the shader, and solid glass shows nothing.
+    pub fn sheer(&self) -> bool {
+        self.frosted() || matches!(self.glass, Glass::Live | Glass::Wallpaper)
+    }
     pub fn palette(&self, dark: bool, accent: Color) -> Palette {
-        let p = Palette::new(dark, accent, self.tint);
+        // The strongest tint covers all of it, like solid glass.
+        let p = Palette::new(dark, accent, if self.sheer() { 1.0 - (0.95 - self.tint) * 0.7 / 0.65 } else { 0.3 });
         if matches!(self.light(dark), Some(LightGlass::Strong | LightGlass::Soft)) { p.coloured() } else { p }
     }
 }
@@ -239,11 +248,24 @@ pub struct General {
     pub show_keys: ShowKeys,
     /// The fan of wallpapers: its key, and its place in the menu of the desktop.
     pub fan: bool,
+    /// The wheel that converts files: Shift, Ctrl or Alt while they are dragged.
+    pub wheel: bool,
     /// Only the tools: no bar, no capsule, nothing on the screen until one of them is called.
     pub only: bool,
     /// Of those that otherwise belong to the Windows key: Win+S for the search, and the Task Manager.
     pub search_key: bool,
     pub tasks: bool,
+    /// Windows stand side by side instead of over each other, with this much between them.
+    pub tiles: bool,
+    pub tiles_gap: f32,
+    /// The islands leave the top to them, as they do for a maximised window.
+    pub tiles_top: bool,
+    /// Keep the window in front over the others.
+    pub pin: bool,
+    /// Copy the words in a piece of the screen.
+    pub read: bool,
+    /// Screenshots of our own instead of those of Windows.
+    pub snap: bool,
     /// How wide and how tall the settings were made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<[f32; 2]>,
@@ -471,6 +493,7 @@ pub struct Ai {
     pub sources: Vec<String>,
     pub number: Number,
     pub count: Count,
+    pub until: Until,
     pub detail: Detail,
     pub warn: bool,
     /// From how much used on, in per cent.
@@ -489,9 +512,13 @@ pub enum Cut {
     Home,
     Clips,
     Tasks,
+    Pin,
+    Read,
+    /// Print Screen alone goes with it, see `keys`.
+    Snap,
 }
 impl Cut {
-    pub const ALL: [Cut; 6] = [Cut::Quick, Cut::Tray, Cut::Home, Cut::Clips, Cut::Walls, Cut::Tasks];
+    pub const ALL: [Cut; 9] = [Cut::Quick, Cut::Tray, Cut::Home, Cut::Clips, Cut::Walls, Cut::Tasks, Cut::Pin, Cut::Read, Cut::Snap];
     pub fn usual(self) -> Combo {
         Combo(match self {
             Cut::Walls => Combo::WIN | Combo::SHIFT | 0x57,
@@ -500,6 +527,9 @@ impl Cut {
             Cut::Home => Combo::WIN | 0x4E,
             Cut::Clips => Combo::WIN | 0x56,
             Cut::Tasks => Combo::CTRL | Combo::SHIFT | Combo::ESC,
+            Cut::Pin => Combo::WIN | Combo::SHIFT | 0x5A,
+            Cut::Read => Combo::WIN | Combo::SHIFT | 0x45,
+            Cut::Snap => Combo::WIN | Combo::SHIFT | 0x53,
         })
     }
 }
@@ -529,14 +559,22 @@ impl Combo {
     pub fn has(self, m: u32) -> bool {
         self.0 & m != 0
     }
+    /// Whether these are enough for a shortcut, with one more key.
+    pub fn enough(self) -> bool {
+        self.has(Self::WIN) || [Self::CTRL, Self::ALT, Self::SHIFT].iter().filter(|m| self.has(**m)).count() > 1
+    }
+    /// Those of them that are `held`, in the order in which they were pressed.
+    pub fn in_turn(before: &[u32], held: u32) -> Vec<u32> {
+        let new = [Self::WIN, Self::CTRL, Self::ALT, Self::SHIFT].into_iter().filter(|m| !before.contains(m));
+        before.iter().copied().chain(new).filter(|m| held & m != 0).collect()
+    }
     pub fn refused(self) -> Option<Refused> {
         let (win, alt) = (self.has(Self::WIN), self.has(Self::ALT));
-        let two = [Self::CTRL, Self::ALT, Self::SHIFT].iter().filter(|m| self.has(**m)).count() > 1;
         let plain = win && !alt && !self.has(Self::CTRL);
         // Not Shift and the like, the locks, Print Screen, or the keys for music.
         let key = matches!(self.key(), 0x08..=0x0D | 0x13 | 0x1B..=0x2B | 0x2D..=0x5A | 0x60..=0x87 | 0xBA..=0xE2);
         match self.key() {
-            _ if !key || !(win || two) => Some(Refused::Weak),
+            _ if !key || !self.enough() => Some(Refused::Weak),
             // Locks the computer whatever a program says, the switcher, and closing a window.
             0x4C if plain => Some(Refused::Windows),
             0x09 | 0x73 if alt => Some(Refused::Windows),
@@ -554,7 +592,8 @@ impl General {
     }
     /// Why this cannot be the shortcut for `c`. One that is switched off keeps its keys for when it is on again.
     pub fn refused(&self, c: Cut, k: Combo) -> Option<Refused> {
-        k.refused().or_else(|| Cut::ALL.into_iter().find(|o| *o != c && self.combo(*o) == k).map(Refused::Cut))
+        // What Windows has for its screenshots is there for ours.
+        k.refused().filter(|_| c != Cut::Snap || k != c.usual()).or_else(|| Cut::ALL.into_iter().find(|o| *o != c && self.combo(*o) == k).map(Refused::Cut))
     }
     pub fn rekey(&mut self, c: Cut, k: Combo) {
         if k == c.usual() {
@@ -565,7 +604,7 @@ impl General {
     }
     /// Nothing is asked for but what runs in processes of its own: listening for two shortcuts is enough.
     pub fn tiny(&self) -> bool {
-        self.only && !(self.search_key || self.peek || self.clips_key || self.alt_tab || self.desktop_menu || self.show_keys != ShowKeys::Off)
+        self.only && !(self.tiles || self.wheel || self.search_key || self.peek || self.clips_key || self.alt_tab || self.desktop_menu || self.show_keys != ShowKeys::Off || self.pin || self.read || self.snap)
     }
 }
 impl Default for General {
@@ -589,9 +628,16 @@ impl Default for General {
             peek: true,
             show_keys: ShowKeys::Off,
             fan: true,
+            wheel: false,
             only: false,
             search_key: true,
             tasks: true,
+            tiles: false,
+            tiles_gap: 10.0,
+            tiles_top: true,
+            pin: false,
+            read: false,
+            snap: false,
             settings: None,
             keys: BTreeMap::new(),
             alt_tab_groups: BTreeMap::new(),
@@ -702,7 +748,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: false, orca: false, codex: false, gemini: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, warn_at: 90, accounts: BTreeMap::new() }
+        Self { t3: false, orca: false, codex: false, gemini: false, sources: vec![], number: Number::Fullest, count: Count::Left, until: Until::Left, detail: Detail::Rings, warn: true, warn_at: 90, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -793,6 +839,7 @@ impl Config {
         for s in self.alerts.each.values_mut().chain([&mut self.alerts.seconds]) {
             *s = (*s).clamp(Alerts::SECONDS_MIN, Alerts::SECONDS_MAX);
         }
+        self.general.tiles_gap = if self.general.tiles_gap.is_finite() { self.general.tiles_gap.clamp(0.0, 60.0) } else { 10.0 };
         self.feeds.clipboard_kept = self.feeds.clipboard_kept.clamp(10, 1000);
         self.ai.warn_at = self.ai.warn_at.clamp(50, 99);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
@@ -826,6 +873,12 @@ mod tests {
         assert_eq!((look.frosted(), look.liquid), (false, LiquidStyle::Clear));
         look.set_glass(Glass::Liquid, true);
         assert!(look.frosted());
+        // A tint from before is kept for the glass that has one, and does not cover the others.
+        look.tint = 0.95;
+        let veil = |l: &Look| l.palette(true, Color::WHITE).tint.0.a;
+        assert_eq!(veil(&look), 1.0);
+        look.set_glass(Glass::Liquid, false);
+        assert_eq!(veil(&look), 0.3);
     }
     #[test]
     fn shortcuts_can_be_changed() {
@@ -848,6 +901,7 @@ mod tests {
         ] {
             assert_eq!(g.refused(Cut::Walls, Combo(k)), Some(why), "{k:x}");
         }
+        assert_eq!(g.refused(Cut::Snap, Combo(Combo::WIN | 0x4C)), Some(R::Windows));
         // Two change places, by way of a third.
         let (a, f) = (Cut::Quick.usual(), Cut::Walls.usual());
         g.rekey(Cut::Quick, Combo(Combo::CTRL | Combo::ALT | 0x51));

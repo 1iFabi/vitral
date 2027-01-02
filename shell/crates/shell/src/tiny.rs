@@ -1,7 +1,7 @@
 //! For whoever wants no more than the fan of wallpapers and the Task Manager: this listens for their two shortcuts.
 //! Both run in processes of their own, so there is nothing to draw here and almost nothing to keep in memory.
 use crate::win::{self, Call, Ev};
-use vitral_core::config::General;
+use vitral_core::config::{Cut, General};
 use vitral_platform::keys::{self, Key};
 use vitral_platform::util;
 use std::sync::mpsc::channel;
@@ -15,7 +15,7 @@ pub fn run(g: &General) -> Result<()> {
     win::register()?;
     win::host()?;
     let exe = std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned();
-    keys::set(g, false, g.fan, g.tasks, false);
+    keys::set(g, |c| c == Cut::Walls && g.fan || c == Cut::Tasks && g.tasks);
     let (tx, rx) = channel();
     let me = unsafe { GetCurrentThreadId() };
     keys::start(Arc::new(move |k: Key| {

@@ -352,6 +352,28 @@ impl<'a> Painter<'a> {
             Some(g)
         }
     }
+    /// A line from place to place with round ends; `soft` goes round the corners, for what is drawn by hand.
+    pub fn line(&self, at: &[(f32, f32)], width: f32, soft: bool, col: Color) {
+        let (Some(first), Some(last)) = (at.first(), at.last()) else { return };
+        if at.iter().all(|p| p == first) {
+            return self.circle(first.0, first.1, width / 2.0, col);
+        }
+        let g = self.path(|s| unsafe {
+            s.BeginFigure(v2(first.0, first.1), D2D1_FIGURE_BEGIN_HOLLOW);
+            for p in at[1..].windows(2).filter(|_| soft) {
+                let mid = v2((p[0].0 + p[1].0) / 2.0, (p[0].1 + p[1].1) / 2.0);
+                s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: v2(p[0].0, p[0].1), point2: mid });
+            }
+            for p in at[1..].iter().filter(|_| !soft) {
+                s.AddLine(v2(p.0, p.1));
+            }
+            s.AddLine(v2(last.0, last.1));
+            s.EndFigure(D2D1_FIGURE_END_OPEN);
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
     /// An arc from twelve o'clock, clockwise; `from` and `to` in 0..=1.
     #[allow(clippy::too_many_arguments)]
     pub fn arc(&self, x: f32, y: f32, radius: f32, width: f32, from: f32, to: f32, col: Color) {
@@ -382,6 +404,36 @@ impl<'a> Painter<'a> {
         });
         if let (Some(g), Some(b)) = (g, self.brush(col)) {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
+    /// A piece of a ring between two radii with rounded corners: `mid` is its middle from twelve o'clock, `wide` how much of
+    /// the circle it takes, both in radians. A little less is filled, so that two of them never touch.
+    pub fn wedge(&self, (x, y): (f32, f32), (inner, outer): (f32, f32), mid: f32, wide: f32, col: Color) {
+        const ROUND: f32 = 7.0;
+        if wide >= std::f32::consts::TAU - 0.01 {
+            return self.arc(x, y, (inner + outer) / 2.0, outer - inner, 0.0, 1.0, col);
+        }
+        let at = |r: f32, a: f32| v2(x + r * a.sin(), y - r * a.cos());
+        // From its middle to its side, there and where the corner begins.
+        let (i, o) = (wide / 2.0 - 1.0 / inner, wide / 2.0 - 1.0 / outer);
+        let (ic, oc) = (i - ROUND / inner, o - ROUND / outer);
+        let size = |half: f32| if half * 2.0 > std::f32::consts::PI { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL };
+        let g = self.path(|p| unsafe {
+            let bend = |r: f32, a: f32, to| p.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT { point1: at(r, a), point2: to });
+            let round = |r: f32, a: f32, half: f32, way| p.AddArc(&D2D1_ARC_SEGMENT { point: at(r, a), size: D2D_SIZE_F { width: r, height: r }, rotationAngle: 0.0, sweepDirection: way, arcSize: size(half) });
+            p.BeginFigure(at(outer, mid - oc), D2D1_FIGURE_BEGIN_FILLED);
+            round(outer, mid + oc, oc, D2D1_SWEEP_DIRECTION_CLOCKWISE);
+            bend(outer, mid + o, at(outer - ROUND, mid + o));
+            p.AddLine(at(inner + ROUND, mid + i));
+            bend(inner, mid + i, at(inner, mid + ic));
+            round(inner, mid - ic, ic, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE);
+            bend(inner, mid - i, at(inner + ROUND, mid - i));
+            p.AddLine(at(outer - ROUND, mid - o));
+            bend(outer, mid - o, at(outer, mid - oc));
+            p.EndFigure(D2D1_FIGURE_END_CLOSED);
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
         }
     }
     /// The mark of Vitral: three panes of glass that open upwards from one point, `h` high.

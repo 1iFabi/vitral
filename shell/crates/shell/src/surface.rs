@@ -7,7 +7,7 @@ use vitral_compose::glass::{fade, go, scale, zoom};
 use vitral_compose::ink::Letters;
 use vitral_compose::parts::{glide, soft_edges, Caret, Frame, Karaoke, Lens, Marquee, Wave};
 use vitral_compose::play;
-use vitral_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use vitral_compose::{Backdrop, Gfx, Glass, GlassStyle, Layer, Shape};
 use vitral_core::color::{Color, Palette};
 use vitral_core::{rect, Rect};
 use vitral_motion::{Motion, Spring};
@@ -907,15 +907,9 @@ impl Page {
     }
 }
 
-/// The colours of the glass. Panels hold more to read than islands, so they let less through.
-fn ground(cx: &Cx, w: &What) -> Palette {
-    let mut c = cx.st.pal;
-    if !matches!(w, What::Island(_)) {
-        for t in [&mut c.tint.0, &mut c.tint.1] {
-            t.a = (t.a + 0.15).min(1.0);
-        }
-    }
-    c
+/// The colours of the glass.
+fn ground(cx: &Cx, style: &GlassStyle, w: &What) -> Palette {
+    if matches!(w, What::Island(_)) { cx.st.pal } else { cx.st.pal.panel(matches!(style.backdrop, Backdrop::Live)) }
 }
 
 pub struct Surface {
@@ -940,11 +934,11 @@ impl Surface {
         if *what == What::Music {
             glass.bare();
         }
-        glass.style(style, &ground(cx, what))?;
+        glass.style(style, &ground(cx, style, what))?;
         glass.as_card(views::depth(what, r) * cx.scale, views::radius(what, r).min(r.h / 2.0) * cx.scale)?;
         glass.shade(cx.st.cfg.look.shadow)?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, cx.ctx, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
@@ -954,7 +948,7 @@ impl Surface {
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
-        let key = views::key(cx.st, what);
+        let key = views::key(cx.st, cx.ctx, what);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
@@ -1012,7 +1006,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &ground(cx, &self.what))?;
+        self.glass.style(style, &ground(cx, style, &self.what))?;
         self.glass.shade(cx.st.cfg.look.shadow)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);

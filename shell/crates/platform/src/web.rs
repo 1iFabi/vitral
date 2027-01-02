@@ -40,6 +40,10 @@ fn status(code: u32) -> HRESULT {
 pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     request("GET", url, "", b"", limit, Mode::Fetch(&mut so_far)).map(|(_, b)| b)
 }
+/// Only the bytes from one place to another of something large, both of them included.
+pub fn piece(url: &str, (from, to): (usize, usize), mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    request("GET", url, &format!("Range: bytes={from}-{to}"), b"", to + 1 - from, Mode::Piece(&mut so_far)).map(|(_, b)| b)
+}
 /// Any other request: the code and the text of the answer, whatever it says. `head`: one line.
 /// A body larger than `LIMIT` is an error whatever the status code.
 pub fn send(verb: &str, url: &str, head: &str, body: &[u8]) -> Result<(u32, String)> {
@@ -48,6 +52,7 @@ pub fn send(verb: &str, url: &str, head: &str, body: &[u8]) -> Result<(u32, Stri
 
 enum Mode<'a> {
     Fetch(&'a mut dyn FnMut(usize)),
+    Piece(&'a mut dyn FnMut(usize)),
     Send,
 }
 fn request(verb: &str, url: &str, head: &str, body: &[u8], limit: usize, mode: Mode<'_>) -> Result<(u32, Vec<u8>)> {
@@ -81,7 +86,8 @@ fn request(verb: &str, url: &str, head: &str, body: &[u8], limit: usize, mode: M
     }
 }
 fn response(code: u32, limit: usize, mut mode: Mode<'_>, mut read: impl FnMut(&mut [u8]) -> Result<usize>) -> Result<(u32, Vec<u8>)> {
-    if code != 200 && matches!(mode, Mode::Fetch(_)) {
+    // A server that knows no pieces answers 200 and sends everything.
+    if code != 200 && matches!(mode, Mode::Fetch(_)) || code != 206 && matches!(mode, Mode::Piece(_)) {
         return Err(Error::new(status(code), format!("HTTP {code}")));
     }
     let mut out = vec![];
@@ -95,7 +101,7 @@ fn response(code: u32, limit: usize, mut mode: Mode<'_>, mut read: impl FnMut(&m
             return Err(Error::new(E_FAIL, format!("HTTP response exceeds the limit of {limit} bytes")));
         }
         out.extend_from_slice(&b[..n]);
-        if let Mode::Fetch(so_far) = &mut mode {
+        if let Mode::Fetch(so_far) | Mode::Piece(so_far) = &mut mode {
             so_far(out.len());
         }
     }
@@ -131,6 +137,12 @@ mod tests {
             assert_eq!(e.code(), E_FAIL);
             assert_eq!(progress, [accepted]);
         }
+    }
+    #[test]
+    fn a_piece_and_nothing_else() {
+        let mut never = |_| panic!("unexpected progress");
+        assert_eq!(response(200, 9, Mode::Piece(&mut never), |_| panic!("not read")).unwrap_err().code(), status(200));
+        assert_eq!(response(206, 9, Mode::Piece(&mut |_| {}), blocks(&[b"ab", b""])).unwrap().1, b"ab");
     }
     #[test]
     fn no_room() {

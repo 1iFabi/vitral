@@ -58,7 +58,7 @@ pub fn draw(ui: &mut Ui) {
         }
         if !st.cfg.feeds.clipboard {
             ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Clipboard"));
-            ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Tools)));
+            ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Tool(Some(Tool::Clips)));
             return;
         }
         return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
@@ -337,13 +337,14 @@ fn framed(ui: &Ui, b: &vitral_compose::Bitmap, a: Rect) {
 const SHOT_W: f32 = 380.0;
 const SHOT_PAD: f32 = 10.0;
 const SHOT_FOOT: f32 = 40.0;
+const SHOT_WORDS: f32 = 36.0;
 
 fn shot_item(st: &State) -> Option<&StashItem> {
     st.stash.get(st.shot?.id)
 }
 pub fn shot_size(st: &State) -> (f32, f32) {
     let shape = shot_item(st).and_then(|i| i.picture).map_or(0.6, |p| p.h as f32 / p.w.max(1) as f32);
-    (SHOT_W, SHOT_PAD + ((SHOT_W - 2.0 * SHOT_PAD) * shape).clamp(96.0, 250.0).round() + 8.0 + SHOT_FOOT + SHOT_PAD)
+    (SHOT_W, SHOT_PAD + ((SHOT_W - 2.0 * SHOT_PAD) * shape).clamp(96.0, 250.0).round() + 8.0 + SHOT_FOOT + 8.0 + SHOT_WORDS + SHOT_PAD)
 }
 /// The screenshot preview, ready to drag away, draw on, keep or delete.
 pub fn shot(ui: &mut Ui) {
@@ -351,6 +352,8 @@ pub fn shot(ui: &mut Ui) {
     let Some(i) = shot_item(st) else { return };
     let Some(p) = i.face() else { return };
     let mut a = ui.p.area().inset(SHOT_PAD, SHOT_PAD);
+    let words = a.cut_bottom(SHOT_WORDS);
+    a.cut_bottom(8.0);
     let mut foot = a.cut_bottom(SHOT_FOOT);
     a.cut_bottom(8.0);
     ui.p.fill(a, 18.0, c.well);
@@ -376,6 +379,7 @@ pub fn shot(ui: &mut Ui) {
     }
     foot.cut_left(8.0);
     foot.cut_right(4.0);
+    ui.button(words, Some(g::TEXT), tr("Copy text"), Kind::Normal, Act::Words(p.into()));
     ui.text(tr("Drag it anywhere"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 13.0, 600, c.text);
     ui.text(&about(i), rect(foot.x, foot.y + 21.0, foot.w, 16.0), 11.5, 400, c.dim);
 }

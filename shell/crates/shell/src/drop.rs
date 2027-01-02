@@ -3,7 +3,7 @@ use crate::win::{push, Ev};
 use vitral_platform::{apps, clipboard};
 use vitral_platform::util::hwnd;
 use std::cell::Cell;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -12,15 +12,24 @@ use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::*;
 
+/// The dragged picture is not drawn: it would lie over what the wheel offers.
+pub static PLAIN: AtomicBool = AtomicBool::new(false);
+
 #[implement(IDropTarget)]
 struct Target {
     win: isize,
+    /// It only wants to know what is being dragged, and takes nothing.
+    asks: bool,
     /// Whether there is anything we can keep in what is being dragged.
     good: Cell<bool>,
+    /// Ours go their own way, and are told about elsewhere.
+    ours: Cell<bool>,
     /// What its source lets us do with it: programs from the lists of Windows can only be linked to.
     how: Cell<DROPEFFECT>,
     /// Draws the dragged picture under the pointer, as Explorer does.
     helper: Option<IDropTargetHelper>,
+    /// It was told when this came in, and has to hear the rest as well.
+    drawn: Cell<bool>,
 }
 
 fn format(cf: CLIPBOARD_FORMAT) -> FORMATETC {
@@ -44,6 +53,9 @@ fn text(d: &IDataObject) -> Option<String> {
 }
 
 impl Target {
+    fn picture(&self) -> Option<&IDropTargetHelper> {
+        self.helper.as_ref().filter(|_| self.drawn.get())
+    }
     fn over(&self, pt: &POINTL) -> (i32, i32) {
         let mut p = POINT { x: pt.x, y: pt.y };
         unsafe {
@@ -58,21 +70,30 @@ impl Target {
 }
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
+        if self.asks {
+            self.good.set(false);
+            push(Ev::Carried(d.as_ref().filter(|_| !crate::take::OURS.load(Relaxed)).map(files).unwrap_or_default()));
+            unsafe { *out = DROPEFFECT_NONE };
+            return Ok(());
+        }
         unsafe {
             let ours = crate::take::OURS.load(Relaxed);
             let pins = d.as_ref().filter(|_| !ours).map(apps::dragged).unwrap_or_default();
             let ok = !ours && (!pins.is_empty() || d.as_ref().is_some_and(|d| [CF_HDROP, CF_UNICODETEXT].iter().any(|f| d.QueryGetData(&format(*f)).is_ok())));
             self.good.set(ok);
+            self.ours.set(ours);
             self.how.set(*out);
-            if ok {
-                push(Ev::Bring(pins));
+            if !ours {
+                // Also what we cannot keep, such as an attachment of a mail: it may be on its way to an app.
+                push(Ev::Bring(pins, ok));
             }
             *out = self.effect();
-            if let (Some(h), Some(d)) = (&self.helper, d.as_ref()) {
+            self.drawn.set(!PLAIN.load(Relaxed));
+            if let (Some(h), Some(d)) = (self.picture(), d.as_ref()) {
                 let _ = h.DragEnter(hwnd(self.win), d, &POINT { x: pt.x, y: pt.y }, self.effect());
             }
         }
-        if self.good.get() {
+        if !self.ours.get() {
             push(Ev::Drag(self.win, Some(self.over(pt))));
         }
         Ok(())
@@ -80,22 +101,22 @@ impl IDropTarget_Impl for Target_Impl {
     fn DragOver(&self, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
         unsafe {
             *out = self.effect();
-            if let Some(h) = &self.helper {
+            if let Some(h) = self.picture() {
                 let _ = h.DragOver(&POINT { x: pt.x, y: pt.y }, self.effect());
             }
         }
-        if self.good.get() {
+        if !self.ours.get() {
             push(Ev::Drag(self.win, Some(self.over(pt))));
         }
         Ok(())
     }
     fn DragLeave(&self) -> Result<()> {
-        if let Some(h) = &self.helper {
+        if let Some(h) = self.picture() {
             unsafe {
                 let _ = h.DragLeave();
             }
         }
-        if self.good.get() {
+        if !self.ours.get() {
             push(Ev::Drag(self.win, None));
         }
         Ok(())
@@ -103,7 +124,7 @@ impl IDropTarget_Impl for Target_Impl {
     fn Drop(&self, d: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, out: *mut DROPEFFECT) -> Result<()> {
         unsafe { *out = self.effect() };
         if let Some(d) = d.as_ref().filter(|_| self.good.get()) {
-            if let Some(h) = &self.helper {
+            if let Some(h) = self.picture() {
                 unsafe {
                     let _ = h.Drop(d, &POINT { x: pt.x, y: pt.y }, self.effect());
                 }
@@ -118,10 +139,19 @@ impl IDropTarget_Impl for Target_Impl {
 
 /// Let things be dropped on a window.
 pub fn accept(win: isize) {
+    target(win, false)
+}
+/// Learn which files are being dragged over a window.
+pub fn ask(win: isize) {
+    target(win, true)
+}
+fn target(win: isize, asks: bool) {
+    let _ = unsafe { RegisterDragDrop(hwnd(win), &made(win, asks)) };
+}
+pub(crate) fn made(win: isize, asks: bool) -> IDropTarget {
     unsafe {
         let helper = CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok();
-        let t: IDropTarget = Target { win, good: Cell::new(false), how: Cell::new(DROPEFFECT_NONE), helper }.into();
-        let _ = RegisterDragDrop(hwnd(win), &t);
+        Target { win, asks, good: Cell::new(false), ours: Cell::new(true), how: Cell::new(DROPEFFECT_NONE), helper, drawn: Cell::new(false) }.into()
     }
 }
 pub fn refuse(win: isize) {

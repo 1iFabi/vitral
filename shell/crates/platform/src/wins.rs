@@ -5,7 +5,7 @@ use vitral_core::layout::land;
 use vitral_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -156,6 +156,33 @@ impl Lister {
         owners.retain(|h, _| live.contains(h));
         out
     }
+}
+
+/// What can be seen, front to back, with its place (`left, top, right, bottom`): also dialogs, but no overlays.
+pub fn in_view() -> Vec<(isize, (i32, i32, i32, i32))> {
+    let mut all = vec![];
+    find(|h, class| {
+        let w = hwnd(h);
+        let mut r = RECT::default();
+        let ok = unsafe {
+            IsWindowVisible(w).as_bool()
+                && !IsIconic(w).as_bool()
+                && !overlay_style(WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32))
+                && !matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+                && !cloaked(w)
+                && !title(h).is_empty()
+                && DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_ok()
+        };
+        if ok && r.right > r.left && r.bottom > r.top {
+            all.push((h, (r.left, r.top, r.right, r.bottom)));
+        }
+        false
+    });
+    all
+}
+/// All of a window, also what something lies over. `None` if it does not answer or draws nothing for others.
+pub fn picture(h: isize, at: (i32, i32, i32, i32)) -> Option<crate::image::Pixels> {
+    if hung(h) { None } else { crate::shot::window(hwnd(h), at).ok() }
 }
 
 /// The first window, front to back, that `f` wants, given its handle and class; 0 if none.
@@ -333,6 +360,112 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
         true
     }
 }
+/// May this window be given a place among others? Those of one size, dialogs, and those that stay on top do not take
+/// well to it; the classes are the ones GlazeWM leaves out.
+pub fn tileable(w: &Win) -> bool {
+    unsafe {
+        let h = hwnd(w.hwnd);
+        let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        if !style.contains(WS_THICKFRAME) || ex.contains(WS_EX_TOPMOST) || ex.contains(WS_EX_TOOLWINDOW) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
+            return false;
+        }
+        let class = class(h);
+        // Office opens more than its documents.
+        let main = match file_stem(&w.exe).to_lowercase().as_str() {
+            "excel" => class == "XLMAIN",
+            "winword" => class == "OpusApp",
+            "powerpnt" => class == "PPTFrameClass",
+            _ => true,
+        };
+        main && !matches!(class.as_str(), "#32770" | "OperationStatusWindow") && w.pid != GetCurrentProcessId() && fullscreen(w.hwnd).is_none()
+    }
+}
+/// What is seen of a window, without the invisible edges that are there to be grabbed.
+pub fn seen(h: isize) -> Option<Rect> {
+    let mut q = RECT::default();
+    unsafe { DwmGetWindowAttribute(hwnd(h), DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32) }.ok()?;
+    Some(from(q))
+}
+/// Bring a window there, so that this is what is seen of it. `false` when Windows does not allow it, as in `move_to`.
+/// One that was maximised gets its real edges only afterwards, and needs to be told again.
+pub fn place(h: isize, to: Rect) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        if IsZoomed(w).as_bool() {
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            if GetWindowPlacement(w, &mut p).is_err() {
+                return false;
+            }
+            (p.flags, p.showCmd) = (WPF_ASYNCWINDOWPLACEMENT, SW_SHOWNOACTIVATE.0 as u32);
+            p.rcNormalPosition = RECT { left: to.x as i32, top: to.y as i32, right: to.right() as i32, bottom: to.bottom() as i32 };
+            return SetWindowPlacement(w, &p).is_ok();
+        }
+        let (mut r, Some(q)) = (RECT::default(), seen(h)) else { return false };
+        if GetWindowRect(w, &mut r).is_err() {
+            return false;
+        }
+        let r = from(r);
+        let [a, b, c, d] = [q.x - r.x, q.y - r.y, r.right() - q.right(), r.bottom() - q.bottom()].map(|e| e.max(0.0));
+        SetWindowPos(w, None, (to.x - a) as i32, (to.y - b) as i32, (to.w + a + c) as i32, (to.h + b + d) as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS).is_ok()
+    }
+}
+/// Where a window was before it was given a place, and how far the free part of its screen was from the corner then:
+/// Windows counts these places from there, and a bar along the top moves it.
+#[derive(Default)]
+pub struct Spot(WINDOWPLACEMENT, (i32, i32));
+fn corner(r: &RECT) -> (i32, i32) {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(MonitorFromRect(r, MONITOR_DEFAULTTONEAREST), &mut i) };
+    (i.rcWork.left - i.rcMonitor.left, i.rcWork.top - i.rcMonitor.top)
+}
+impl Spot {
+    /// It was maximised, can be seen, and is not maximised again.
+    pub fn missed(&self, h: isize) -> bool {
+        self.0.showCmd == SW_SHOWMAXIMIZED.0 as u32 && !maximised(h) && unsafe { IsWindowVisible(hwnd(h)).as_bool() && !IsIconic(hwnd(h)).as_bool() }
+    }
+}
+pub fn spot(h: isize) -> Option<Spot> {
+    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    unsafe { GetWindowPlacement(hwnd(h), &mut p) }.ok()?;
+    Some(Spot(p, corner(&p.rcNormalPosition)))
+}
+/// Back to it. One that is minimised stays so, and is there when it is opened again.
+pub fn put_back(h: isize, s: &Spot) {
+    unsafe {
+        let (w, mut p) = (hwnd(h), s.0);
+        // That screen may be gone.
+        if MonitorFromRect(&p.rcNormalPosition, MONITOR_DEFAULTTONULL).is_invalid() {
+            return;
+        }
+        let (was, now) = (s.1, corner(&p.rcNormalPosition));
+        let _ = OffsetRect(&mut p.rcNormalPosition, was.0 - now.0, was.1 - now.1);
+        let maximised = p.showCmd == SW_SHOWMAXIMIZED.0 as u32;
+        let hidden = IsIconic(w).as_bool();
+        (p.flags, p.showCmd) = (WPF_ASYNCWINDOWPLACEMENT, if hidden {
+            SW_SHOWMINNOACTIVE.0 as u32
+        } else if maximised {
+            SW_SHOWMAXIMIZED.0 as u32
+        } else {
+            SW_SHOWNOACTIVATE.0 as u32
+        });
+        if hidden && maximised {
+            p.flags |= WPF_RESTORETOMAXIMIZED;
+        }
+        // One closed to the tray would come out with this.
+        if !IsWindowVisible(w).as_bool() {
+            p.showCmd = SW_HIDE.0 as u32;
+        }
+        let _ = SetWindowPlacement(w, &p);
+    }
+}
+/// The thin line around a window, in a colour or as Windows has it. Only Windows 11 draws one.
+pub fn line(h: isize, c: Option<[u8; 3]>) {
+    let v = c.map_or(DWMWA_COLOR_DEFAULT, |[r, g, b]| u32::from_le_bytes([r, g, b, 0]));
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_BORDER_COLOR, &v as *const _ as _, 4);
+    }
+}
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
@@ -477,9 +610,13 @@ pub enum Change {
     Foreground,
     /// The window in front moved or changed size, or the taskbar of Windows came out; only with `FOLLOW`.
     Moved,
+    /// This window was moved or sized by hand, and let go of.
+    Dropped(isize),
     /// A taskbar window of Explorer was shown.
     Taskbar,
 }
+/// The window that is being moved or sized by hand.
+pub static HELD: AtomicIsize = AtomicIsize::new(0);
 
 /// Report `Change::Moved` as well.
 pub static FOLLOW: AtomicBool = AtomicBool::new(false);
@@ -505,8 +642,11 @@ pub fn watch(post: Post<Change>) {
                 follow(h);
                 Change::Foreground
             }
-            // It may be on another screen now, which changes the list.
-            EVENT_SYSTEM_MOVESIZEEND => Change::List,
+            EVENT_SYSTEM_MOVESIZESTART => return HELD.store(id(h), Relaxed),
+            EVENT_SYSTEM_MOVESIZEEND => {
+                HELD.store(0, Relaxed);
+                Change::Dropped(id(h))
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -565,7 +705,7 @@ pub fn watch(post: Post<Change>) {
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
         ] {

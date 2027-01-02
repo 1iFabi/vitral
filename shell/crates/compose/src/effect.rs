@@ -13,6 +13,7 @@ pub const BLUR: &HSTRING = h!("blur.BlurAmount");
 pub enum Value {
     F32(f32),
     U32(u32),
+    Bool(bool),
 }
 
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
@@ -27,6 +28,13 @@ pub struct Effect {
 impl Effect {
     pub fn saturation(source: IGraphicsEffectSource, amount: f32) -> IGraphicsEffect {
         Effect { name: "", id: CLSID_D2D1Saturation, values: vec![Value::F32(amount)], source }.into()
+    }
+    /// Light is held back much more than what is dark, which even gets a little lighter.
+    pub fn hold(source: IGraphicsEffectSource) -> IGraphicsEffect {
+        // Amplitude, exponent, offset and whether it is left alone: red, green, blue, and alpha, which is. Then whether to clamp.
+        let channel = |alpha: bool| [Value::F32(if alpha { 1.0 } else { 0.43 }), Value::F32(if alpha { 1.0 } else { 0.5 }), Value::F32(0.0), Value::Bool(alpha)];
+        let values = [false, false, false, true].into_iter().flat_map(channel).chain([Value::Bool(true)]).collect();
+        Effect { name: "", id: CLSID_D2D1GammaTransfer, values, source }.into()
     }
     pub fn blur(source: IGraphicsEffectSource, sigma: f32) -> IGraphicsEffect {
         // Deviation, optimisation (balanced), border (hard: no transparent edge creeping in).
@@ -62,6 +70,7 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
         match self.values.get(i as usize) {
             Some(Value::F32(v)) => PropertyValue::CreateSingle(*v)?.cast(),
             Some(Value::U32(v)) => PropertyValue::CreateUInt32(*v)?.cast(),
+            Some(Value::Bool(v)) => PropertyValue::CreateBoolean(*v)?.cast(),
             None => Err(E_INVALIDARG.into()),
         }
     }

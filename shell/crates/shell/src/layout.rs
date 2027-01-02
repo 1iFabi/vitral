@@ -18,7 +18,7 @@ const FOOT: f32 = 8.0;
 /// The strip at the bottom kept free for the apps and what stands beside them.
 pub const STRIP: f32 = bar::DOCK;
 /// The one at the top, for the islands beside the taskbar of Windows.
-const HEAD: f32 = TOP + bar::H + GAP;
+pub const HEAD: f32 = TOP + bar::H + GAP;
 /// What the buttons of a maximised window take of the upper edge, at the right: three, and a fourth in browsers.
 pub const BUTTONS: f32 = 200.0;
 
@@ -61,6 +61,19 @@ pub fn strip(st: &State, monitor: isize) -> Option<(Edge, f32)> {
 pub fn reserves(st: &State) -> bool {
     let b = &st.cfg.bar;
     b.hide == Hide::Never && if st.cfg.general.replace_taskbar { b.reserve_space } else { b.maximised == Maximised::Below }
+}
+/// Whether islands stand at the top of that screen whenever no window is maximised.
+pub fn islands_at_top(st: &State, monitor: isize) -> bool {
+    let (b, g) = (&st.cfg.bar, &st.cfg.general);
+    monitor == st.main && !g.only && b.hide == Hide::Never && (!g.replace_taskbar || b.order.iter().any(|i| *i != Island::Apps && !b.below.contains(i)))
+}
+/// How much of that screen, from its upper and its lower edge, windows side by side leave to the islands.
+pub fn taken(st: &State, monitor: isize) -> (f32, f32) {
+    let g = &st.cfg.general;
+    // Without a dock of ours the islands have nowhere to go down to.
+    let high = if islands_at_top(st, monitor) && !(g.tiles_top && g.replace_taskbar) { HEAD } else { 0.0 };
+    let low = if g.replace_taskbar && st.cfg.bar.hide == Hide::Never { STRIP } else { 0.0 };
+    (high, low)
 }
 /// The islands at the top leave, because a maximised window has its buttons there.
 pub fn aside(st: &State, monitor: isize) -> bool {
@@ -653,6 +666,56 @@ mod tests {
                 assert_eq!(bar::line_width(&st, &sh), None);
             }
         }
+    }
+    #[test]
+    fn a_long_notice_unrolls_where_it_is() {
+        use crate::state::{Toast, To};
+        let sh = Gfx::fonts().unwrap();
+        for wide in [vec![], vec![1]] {
+            let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            st.wide = wide;
+            let body = "Something that is far too long for one line. ".repeat(6);
+            let note = vitral_platform::notify::Note { id: 1, app: "Mail".into(), aumid: "Mail".into(), title: "Somebody".into(), body, at: 0, face: None, link: None };
+            st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(60), to: To::Sender });
+            let before = islands(&st, &sh, &mut ctx, None);
+            st.unrolled = Some(2);
+            assert_eq!(islands(&st, &sh, &mut ctx, None), before, "another screen");
+            st.unrolled = Some(1);
+            for ((i, a), (_, b)) in before.iter().zip(islands(&st, &sh, &mut ctx, None)) {
+                if *i != Island::Pill {
+                    assert_eq!(*a, b);
+                    continue;
+                }
+                // Only the side away from the edge of the screen moves.
+                let low = edge_at(ctx, a.cy()) == Edge::Bottom;
+                assert!((a.x, a.w) == (b.x, b.w) && b.h > a.h + 30.0 && if low { a.bottom() == b.bottom() } else { a.y == b.y }, "{a:?} {b:?}");
+            }
+            st.toast.as_mut().unwrap().note.body = "Short".into();
+            let short = islands(&st, &sh, &mut ctx, None);
+            st.unrolled = None;
+            assert_eq!(islands(&st, &sh, &mut ctx, None), short);
+        }
+    }
+    #[test]
+    fn windows_side_by_side_leave_the_islands_their_room() {
+        let (_, mut st) = screen(1920.0, 1080.0);
+        st.cfg.general.tiles_top = true;
+        for reserve in [true, false] {
+            st.cfg.bar.reserve_space = reserve;
+            assert_eq!((taken(&st, 1), taken(&st, 2)), ((0.0, STRIP), (0.0, STRIP)));
+        }
+        st.cfg.general.tiles_top = false;
+        assert_eq!((taken(&st, 1), taken(&st, 2)), ((HEAD, STRIP), (0.0, STRIP)));
+        // Beside the taskbar of Windows they stay at the top, whatever was chosen for the dock.
+        st.cfg.general.replace_taskbar = false;
+        for top in [true, false] {
+            st.cfg.general.tiles_top = top;
+            assert_eq!((taken(&st, 1), taken(&st, 2)), ((HEAD, 0.0), (0.0, 0.0)));
+        }
+        st.cfg.bar.hide = Hide::Always;
+        assert_eq!(taken(&st, 1), (0.0, 0.0));
+        (st.cfg.bar.hide, st.cfg.general.only) = (Hide::Never, true);
+        assert_eq!(taken(&st, 1), (0.0, 0.0));
     }
     #[test]
     fn nothing_lies_on_the_bar_of_windows() {

@@ -81,8 +81,13 @@ impl App {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => self.open_menu_at(m, at),
             // It must not take the keyboard from whatever the screenshot is for.
-            Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            Act::Open(w @ What::Shot) => self.open_soft(w, at.monitor, at.from),
             Act::Open(w) => self.open_from(w, at),
+            Act::Try(t) => self.show_try(t, at),
+            Act::Chapter(n) => {
+                self.st.chapter = n;
+                self.dirty |= topic::VIEW;
+            }
             Act::Toggle(w) => self.toggle(w, at),
             Act::Close => self.close(true),
 
@@ -95,6 +100,9 @@ impl App {
             Act::Pin(id) => self.pin_app(id),
             Act::Unpin(id) => self.unpin_app(id),
             Act::Uninstall(id) => self.uninstall_app(id),
+            Act::Fetch(engines, what, files) => self.wheel_fetch(engines, what, files),
+            Act::Unfetch(e) => self.wheel_remove(e),
+            Act::Work(what, files) => self.wheel_do(what, files),
             Act::Hex => {
                 self.st.hex ^= true;
                 self.show_hex();
@@ -129,6 +137,10 @@ impl App {
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
+            Act::Words(p) => {
+                self.close(true);
+                crate::read::start(&self.link, self.st.pal.accent, crate::read::Ask::File(p));
+            }
             Act::StashPin(id) => self.pin_clip(id),
             Act::StashDelete(id) => self.delete_clip(id),
             Act::StashClear => self.clear_clips(),
@@ -207,6 +219,14 @@ impl App {
             Act::Arke(q) => self.search_arke(q),
             Act::Reveal(p) => self.reveal_file(p),
             Act::SongTab(t) => self.show_song_tab(t),
+            Act::Tool(t) => {
+                if at.slot != Slot::Own || self.page != Page::Tools {
+                    self.open_from(What::Settings(Page::Tools), at);
+                }
+                self.st.tool = t;
+                self.set_field(None);
+                self.dirty |= topic::VIEW;
+            }
             Act::SpotifyIn => self.link_spotify(),
             Act::SpotifyOut => {
                 let _ = self.to.spotify.send(vitral_platform::spotify::Cmd::Unlink);
@@ -271,7 +291,7 @@ impl App {
         }
     }
 
-    fn open_terminal(&mut self, dir: Option<PathBuf>) {
+    pub fn open_terminal(&mut self, dir: Option<PathBuf>) {
         self.expect();
         util::thread("terminal", || {
             let dir = dir.map(|d| d.display().to_string()).or_else(|| apps::Folder::Desktop.path()).unwrap_or_default();
@@ -294,6 +314,41 @@ impl App {
             self.close(false);
         }
         self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
+    }
+    pub fn snap(&mut self, what: crate::read::Ask) {
+        crate::read::start(&self.link, self.st.pal.accent, what);
+    }
+    /// An app on the bar, one with windows if there is any, and where it is.
+    fn on_the_bar(&self, monitor: isize) -> Option<(String, isize, Rect)> {
+        let first = self.screens.iter().filter(|s| s.m.id == monitor).chain(&self.screens);
+        let all = first.filter_map(|s| Some((s.m.id, s.surface(Slot::Bar(Island::Apps))?)));
+        let mut all: Vec<_> = all.flat_map(|(m, f)| f.page.out.spots.iter().filter_map(move |s| if let Act::App(id) = &s.act { Some((id.clone(), m, s.r.offset(f.rect.x, f.rect.y))) } else { None })).collect();
+        let open = |id: &str| self.st.tasks.iter().any(|t| t.id == id && !t.windows.is_empty());
+        let n = all.iter().position(|a| open(&a.0)).unwrap_or(0);
+        (n < all.len()).then(|| all.swap_remove(n))
+    }
+    /// What the tour shows, where it always is.
+    fn show_try(&mut self, t: Try, at: At) {
+        let m = Some(at.monitor);
+        match t {
+            Try::Home => self.open(What::Home, m, None),
+            Try::Quick => self.open(What::Quick(Quick::Main), m, None),
+            Try::Start => self.open(What::Start, m, None),
+            Try::Notes => self.open(What::Notes, m, None),
+            Try::Clips => self.open(What::Clips, m, None),
+            Try::Walls => self.open_walls(util::cursor()),
+            Try::Tasks => self.open_tasks(),
+            Try::Snap => self.snap(crate::read::Ask::Shot),
+            Try::Windows | Try::Menu => {
+                let Some((id, m, r)) = self.on_the_bar(at.monitor) else { return };
+                self.close(false);
+                if t == Try::Menu {
+                    self.open_menu(What::Menu(Menu::App(id)), m, r.cx(), r.y);
+                } else if self.st.tasks.iter().any(|t| t.id == id && !t.windows.is_empty()) {
+                    self.open(What::Windows(id), Some(m), Some(r));
+                }
+            }
+        }
     }
     fn open_from(&mut self, w: What, at: At) {
         let from = match (&w, &self.shown.panel) {
@@ -401,7 +456,7 @@ impl App {
         }
     }
     fn open_note(&mut self, id: u32, at: At) {
-        let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
+        let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == id)).cloned();
         self.dismiss(id);
         match note {
             Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
@@ -700,7 +755,7 @@ impl App {
         self.close(false);
         crate::fan::launch(at);
     }
-    fn reveal_file(&mut self, p: String) {
+    pub fn reveal_file(&mut self, p: String) {
         self.expect();
         self.close(false);
         util::thread("open", move || util::reveal(&p));

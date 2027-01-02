@@ -227,6 +227,10 @@ impl Glass {
         self.frost.replace(Some(v));
         Ok(())
     }
+    /// Whether there is such glass under it now. Without any, its own blur only takes away what is left to see of the desktop.
+    pub fn lies_on_glass(&self, on: bool) -> Result<()> {
+        self.frost.borrow().as_ref().map_or(Ok(()), |f| f.SetIsVisible(on))
+    }
     /// Something as large as the glass, wherever that goes.
     fn sheet(&self) -> Result<SpriteVisual> {
         let v = self.gfx.compositor.CreateSpriteVisual()?;
@@ -257,7 +261,11 @@ impl Glass {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
                     // Raw blur washes colours out; put some life back.
                     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let src = src.cast::<IGraphicsEffectSource>()?;
+                    let fx = match p.held {
+                        true => Effect::saturation(Effect::hold(src).cast()?, 1.9),
+                        false => Effect::saturation(src, if p.dark { 1.55 } else { 1.35 }),
+                    };
                     let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
                     self.backdrop.SetBrush(&brush)?;

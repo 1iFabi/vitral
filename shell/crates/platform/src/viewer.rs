@@ -222,7 +222,7 @@ fn pages(path: &str, room: (u32, u32)) -> Result<()> {
     }
     Ok(())
 }
-fn page(d: &PdfDocument, n: u32, room: (u32, u32)) -> Result<Pixels> {
+pub(crate) fn page(d: &PdfDocument, n: u32, room: (u32, u32)) -> Result<Pixels> {
     let p = d.GetPage(n)?;
     let s = p.Size()?;
     let (w, h) = fit((s.Width, s.Height), room);

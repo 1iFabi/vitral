@@ -154,6 +154,13 @@ pub fn to_pin(s: &Shortcut, apps: &[(&str, &str)]) -> String {
     if whole { id } else { s.file.clone() }
 }
 
+/// Whether a pin is a document or a folder. Who drags one over an app means to take it there; a program is to be pinned.
+pub fn is_paper(pin: &str) -> bool {
+    const PROGRAMS: [&str; 5] = ["exe", "lnk", "url", "appref-ms", "msc"];
+    let path = pin.contains(":\\") || pin.starts_with("\\\\");
+    path && !pin.rsplit('\\').next().and_then(|f| f.rsplit_once('.')).is_some_and(|(_, e)| PROGRAMS.iter().any(|p| e.eq_ignore_ascii_case(p)))
+}
+
 /// A window that names itself like a shortcut on the taskbar belongs to that one: it is how the profiles of a browser
 /// stay apart. Apps in the list keep their own names.
 pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &str)]) -> Option<&'a str> {
@@ -169,6 +176,15 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn a_document_is_no_program() {
+        for p in [r"C:\a\Report.pdf", r"C:\a\notes", r"C:\v1.2\Folder", r"\\nas\share\x.zip", r"D:\Foto.PNG"] {
+            assert!(is_paper(p), "{p}");
+        }
+        for p in [r"C:\a\Brave.EXE", r"C:\a\Game.url", r"C:\a\More.lnk", "Brave", "Some.App_x!App", "steam:7"] {
+            assert!(!is_paper(p), "{p}");
+        }
     }
     #[test]
     fn a_message_shows_the_window_in_use() {

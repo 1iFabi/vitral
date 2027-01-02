@@ -44,6 +44,7 @@ pub mod g {
     pub const UNDO: char = '\u{E7A7}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
+    pub const PACK: char = '\u{F012}';
     pub const GLOBE: char = '\u{E774}';
     pub const CALC: char = '\u{E8EF}';
     pub const COPY: char = '\u{E8C8}';

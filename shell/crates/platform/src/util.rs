@@ -151,6 +151,16 @@ pub fn french_windows() -> bool {
     unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x0c }
 }
 
+/// What stands between the values of a table of text, and before the decimals, as this user has it.
+pub fn list_signs() -> (char, char) {
+    use windows::Win32::Globalization::*;
+    let sign = |what, or| {
+        let mut b = [0u16; 8];
+        unsafe { GetLocaleInfoEx(None, what, Some(&mut b)) };
+        text(&b).chars().next().unwrap_or(or)
+    };
+    (sign(LOCALE_SLIST, ','), sign(LOCALE_SDECIMAL, '.'))
+}
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {

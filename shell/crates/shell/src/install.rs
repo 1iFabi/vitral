@@ -206,6 +206,12 @@ pub fn uninstall() -> Done {
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("VITRAL_HOME").is_none() && util::data_dir().exists();
+    // What was downloaded for the wheel is of no use to anyone else.
+    if ours {
+        for e in vitral_core::wheel::Engine::ALL {
+            let _ = crate::wheel::remove(e);
+        }
+    }
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
         let _ = std::fs::remove_dir_all(util::data_dir());
     }

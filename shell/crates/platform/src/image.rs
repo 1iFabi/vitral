@@ -3,7 +3,8 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::StructuredStorage::{PROPBAG2, PROPVARIANT};
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -124,17 +125,20 @@ pub fn photo(path: &str, max: u32) -> Result<(Pixels, (u32, u32))> {
     unsafe {
         let f = wic()?;
         let fr = biggest(&f, path)?;
-        let way = || -> Result<u16> {
-            let mut v = PROPVARIANT::default();
-            fr.GetMetadataQueryReader()?.GetMetadataByName(w!("System.Photo.Orientation"), &mut v)?;
-            u16::try_from(&v)
-        };
-        let way = way().unwrap_or(1);
+        let way = held(&fr);
         let (mut w, mut h) = (0, 0);
         fr.GetSize(&mut w, &mut h)?;
         let p = turn(copy_out(&f, &fr.cast()?, max)?, way);
         Ok((p, if way > 4 { (h, w) } else { (w, h) }))
     }
+}
+fn held(fr: &IWICBitmapFrameDecode) -> u16 {
+    let way = || unsafe {
+        let mut v = PROPVARIANT::default();
+        fr.GetMetadataQueryReader()?.GetMetadataByName(w!("System.Photo.Orientation"), &mut v)?;
+        u16::try_from(&v)
+    };
+    way().unwrap_or(1)
 }
 /// Cameras do not turn the picture, they note how it was held: 1 to 8, as in EXIF.
 fn turn(p: Pixels, way: u16) -> Pixels {
@@ -178,22 +182,64 @@ pub fn scaled(p: &Pixels, w: u32, h: u32) -> Result<Pixels> {
         copy_out(&f, &s.cast()?, 0)
     }
 }
+/// The colours of a picture that brings a profile of its own, as all programs take them.
+fn common(f: &IWICImagingFactory, fr: &IWICBitmapFrameDecode) -> Result<IWICBitmapSource> {
+    unsafe {
+        let (own, srgb, mut n) = (f.CreateColorContext()?, f.CreateColorContext()?, 0);
+        fr.GetColorContexts(&mut [Some(own.clone())], &mut n)?;
+        if n == 0 {
+            return Err(E_FAIL.into());
+        }
+        srgb.InitializeFromExifColorSpace(1)?;
+        let t = f.CreateColorTransformer()?;
+        t.Initialize(fr, &own, &srgb, &GUID_WICPixelFormat32bppBGRA)?;
+        t.cast()
+    }
+}
+/// Write a picture file again as `jpg`, `png`, `tiff` or `bmp`: upright, its longer side at most `max` (0: as it is).
+/// `quality`, 0–1, is for a JPEG.
+pub fn convert(from: &str, to: &std::path::Path, format: &str, max: u32, quality: f32) -> Result<()> {
+    let f = wic()?;
+    let fr = biggest(&f, from)?;
+    let src = common(&f, &fr).or_else(|_| fr.cast())?;
+    let mut p = turn(copy_out(&f, &src, max)?, held(&fr));
+    if matches!(format, "jpg" | "bmp") {
+        // Nothing shows through in these: on white.
+        for q in p.bgra.as_chunks_mut::<4>().0 {
+            let rest = 255 - q[3];
+            *q = [q[0].saturating_add(rest), q[1].saturating_add(rest), q[2].saturating_add(rest), 255];
+        }
+    }
+    save(to, &p, format, quality)
+}
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
+    save(path, p, "png", 1.0)
+}
+fn save(path: &std::path::Path, p: &Pixels, format: &str, quality: f32) -> Result<()> {
+    let (file, pixel) = match format {
+        "jpg" => (GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR),
+        "bmp" => (GUID_ContainerFormatBmp, GUID_WICPixelFormat24bppBGR),
+        "tiff" => (GUID_ContainerFormatTiff, GUID_WICPixelFormat32bppBGRA),
+        _ => (GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA),
+    };
     unsafe {
         let f = wic()?;
         let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
         let c = f.CreateFormatConverter()?;
-        c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        c.Initialize(&bmp, &pixel, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
         let s = f.CreateStream()?;
         s.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
-        let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        let e = f.CreateEncoder(&file, std::ptr::null())?;
         e.Initialize(&s, WICBitmapEncoderNoCache)?;
-        let mut fr = None;
-        e.CreateNewFrame(&mut fr, std::ptr::null_mut())?;
+        let (mut fr, mut bag) = (None, None);
+        e.CreateNewFrame(&mut fr, &mut bag)?;
         let fr = fr.ok_or(Error::from(E_FAIL))?;
-        fr.Initialize(None)?;
+        if let Some(b) = bag.as_ref().filter(|_| format == "jpg") {
+            b.Write(1, &PROPBAG2 { pstrName: PWSTR(w!("ImageQuality").as_ptr() as _), ..Default::default() }, &VARIANT::from(quality))?;
+        }
+        fr.Initialize(bag.as_ref())?;
         fr.SetSize(p.w, p.h)?;
-        let mut fmt = GUID_WICPixelFormat32bppBGRA;
+        let mut fmt = pixel;
         fr.SetPixelFormat(&mut fmt)?;
         fr.WriteSource(&c, std::ptr::null())?;
         fr.Commit()?;
@@ -311,6 +357,28 @@ mod tests {
         // Held upright: a quarter turn to the right, and to the left.
         assert_eq!(seen(6), (3, vec![5, 3, 1, 6, 4, 2]));
         assert_eq!(seen(8), (3, vec![2, 4, 6, 1, 3, 5]));
+    }
+    #[test]
+    fn a_picture_in_every_format() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let dir = std::env::temp_dir().join(format!("vitral-convert-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The left half is red, nothing is in the right one.
+        let p = Pixels { w: 40, h: 20, bgra: (0..800).flat_map(|i| if i % 40 < 20 { [0, 0, 255, 255] } else { [0; 4] }).collect() };
+        let png = dir.join("a.png");
+        save_png(&png, &p).unwrap();
+        for f in ["jpg", "bmp", "tiff", "png"] {
+            let to = dir.join(format!("b.{f}"));
+            convert(png.to_str().unwrap(), &to, f, 20, 0.9).unwrap();
+            let q = load(to.to_str().unwrap(), 0).unwrap();
+            let at = |x: u32| q.bgra[(5 * q.w + x) as usize * 4..][..4].to_vec();
+            assert_eq!((q.w, q.h), (20, 10), "{f}");
+            assert!(at(3)[2] > 240 && at(3)[1] < 20, "{f}: {:?}", at(3));
+            assert!(if matches!(f, "jpg" | "bmp") { at(17).iter().all(|v| *v > 240) } else { at(17)[3] == 0 }, "{f}: {:?}", at(17));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn blur_keeps_brightness() {

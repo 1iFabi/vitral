@@ -9,6 +9,7 @@ use vitral_core::color::Color;
 use vitral_core::{rect, Rect};
 use vitral_core::removal::{self, Remove};
 use vitral_core::stash::StashKind;
+use vitral_core::wheel::{self, Do};
 
 struct Item {
     glyph: char,
@@ -45,6 +46,11 @@ pub fn ask(s: Session) -> (&'static str, char, &'static str) {
         Session::Restart => (tr("Restart the PC?"), g::RESTART_ALT, tr("Restart")),
         Session::ShutDown => (tr("Shut down the PC?"), g::POWER_NEW, tr("Shut down")),
     }
+}
+/// What is asked before something is downloaded, and how much that is.
+pub fn fetching(e: &[vitral_core::wheel::Engine]) -> (String, String) {
+    let (names, mb): (Vec<_>, usize) = (e.iter().map(|e| e.name()).collect(), e.iter().map(|e| e.mb()).sum());
+    (tr("Download {} for this?").replace("{}", &names.join(" + ")), tr("{} MB, only once").replace("{}", &mb.to_string()))
 }
 /// The buttons on top, and the rows below them in groups.
 type Items = (Vec<Item>, Vec<Option<Item>>);
@@ -111,6 +117,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, mark: None };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::Fetch(engines, what, files) => {
+            let (question, how) = fetching(engines);
+            let line = |label| Some(Item { glyph: QUESTION, label, act: Act::None, bad: false, mark: None });
+            vec![line(question), line(how), line(tr("Free; removed in Settings, Tools").into()), None, i(g::DOWNLOAD, tr("Download it"), Act::Fetch(engines.clone(), *what, files.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Ask(s) => {
             let (question, glyph, yes) = ask(*s);
@@ -249,6 +260,12 @@ fn desk(st: &State, d: Desk) -> Items {
             let does = |glyph, label, v| top(glyph, label, Act::Desk(Cmd::Verb(v)));
             let mut head = vec![does(g::CUT, tr("Cut"), "cut"), does(g::COPY, tr("Copy"), "copy")];
             let mut v = vec![verb(g::WINDOW, tr("Open"), "")];
+            // A whole disk is no folder to pack.
+            if !k.dir && k.paths.iter().all(|p| wheel::packed(&wheel::ending(p))) {
+                v.push(i(g::PACK, tr("Extract here"), Act::Work(Do::Unzip, k.paths.clone())));
+            } else if (k.dir || k.paths.len() > 1) && k.paths.iter().all(|p| p.len() > 3) {
+                v.push(i(g::PACK, tr("Compress to ZIP"), Act::Work(Do::Zip, k.paths.clone())));
+            }
             if let [path] = &k.paths[..] {
                 head.push(top(g::RENAME, tr("Rename"), Act::Desk(Cmd::Rename)));
                 let runs = |p: &str| [".exe", ".bat", ".cmd", ".msc"].iter().any(|e| p.to_lowercase().ends_with(e));
@@ -513,6 +530,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
     }
     // Under the buttons only the first of a group has its picture: the groups are seen at a glance.
+    // What works on archives has one too, to be told from what only opens them.
     let mut first = true;
     for i in rows {
         let Some(i) = i else {
@@ -526,12 +544,13 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             continue;
         }
         let own = kind(&i.act).and_then(|k| ui.st.icon(&k));
+        let work = matches!(i.act, Act::Work(..));
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let pic = q.cut_left(16.0);
         if let Some(b) = own {
             ui.p.image_fit(&b, pic.center(20.0, 20.0), 1.0);
-        } else if first || !grouped {
+        } else if first || work || !grouped {
             ui.p.icon(i.glyph, pic, 14.0, if i.bad { c.bad } else { c.dim });
         }
         first = false;

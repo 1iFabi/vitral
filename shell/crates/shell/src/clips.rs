@@ -382,6 +382,9 @@ impl App {
         self.expect();
         self.close(false);
         self.drop_shot();
+        if self.st.cfg.general.snap {
+            return self.snap(crate::read::Ask::Draw(path));
+        }
         util::thread("edit", move || {
             apps::draw_on(&path);
         });
@@ -462,6 +465,9 @@ impl App {
             self.aside();
         }
         self.hang();
+        // What another program had brought before is none of this.
+        self.brought.clear();
+        self.carried(at);
     }
     /// The pointer has stopped.
     pub fn level(&mut self) {
@@ -480,6 +486,7 @@ impl App {
     pub fn taken(&mut self, yes: bool) {
         let Some(t) = self.taking.take() else { return };
         self.cancel(Tick::Level);
+        self.carried_off();
         let shot = self.st.shot.filter(|s| s.id == t.id);
         // A screenshot nobody wanted returns to the pill.
         let back = t.face.filter(|_| shot.is_some() && !yes && !self.motion.flight().is_zero());

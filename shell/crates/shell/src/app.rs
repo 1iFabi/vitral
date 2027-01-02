@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use vitral_compose::{Bitmap, Gfx};
 use vitral_core::agents::{Agent, Phase};
 use vitral_core::color::Color;
-use vitral_core::config::{Agents, Chime, Config, Glass, Hide, Island, Lang, LiquidStyle, MotionSpeed, MotionStyle, Seat, ShowKeys, Theme};
+use vitral_core::config::{Agents, Chime, Config, Cut, Glass, Hide, Island, Lang, LiquidStyle, MotionSpeed, MotionStyle, Seat, ShowKeys, Theme};
 use vitral_core::edit::TextBox;
 use vitral_core::i18n::tr;
 use vitral_core::release::{Memory, News, Version};
@@ -41,9 +41,13 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// Is the pointer still on what the pill says?
+    Hold,
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// Are the windows side by side where they were told to go?
+    Tiles,
     Cover,
     /// Is what lies on the desktop still to be seen there?
     Desk,
@@ -56,6 +60,8 @@ pub enum Tick {
     Chord,
     /// The pointer left a preview.
     Unhover,
+    /// It left a notice that was shown whole.
+    RollUp,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -72,6 +78,14 @@ pub enum Tick {
     Switcher,
     /// The film that is looked at goes on.
     Peek,
+    /// Are the files for the wheel still being dragged?
+    Wheel,
+    /// Alt was not the beginning of Alt+Tab, so it calls the wheel.
+    Alt,
+    /// Its colour is on the way to another place.
+    Turn,
+    /// Something that is being dragged has rested on an app or a window.
+    Spring,
     /// The pointer has rested on a line of a menu.
     Sub,
     /// Is the screen still shared in the call?
@@ -291,6 +305,8 @@ pub struct App {
     pub shots: vitral_core::stash::ShotOffers,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
+    /// How the wheel for files was called.
+    pub called: crate::wheel::Called,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
@@ -306,11 +322,18 @@ pub struct App {
     pins_known: bool,
     /// What starting up needed was let go of once.
     rested: bool,
+    /// The app or window under what is being dragged, which opens after a moment.
+    pub dwell: Option<crate::input::Rest>,
+    /// The pointer drags something that is not a window or an island: its shape is not ours to choose.
+    pub carries: bool,
     /// What another program has brought over the bar and could be pinned.
     pub brought: Vec<String>,
+    /// Whether the stash can take it.
+    pub keeps: bool,
     quit: bool,
     /// Start again once this copy has ended.
     pub again: bool,
+    pub tiles: crate::tiles::Tiles,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -350,6 +373,7 @@ impl App {
         // Proposed to somebody who is new: otherwise it would be gone after the next restart. The installer asks.
         st.autostart = crate::install::autostart() || run.setup && !crate::install::is_there();
         st.setup = run.setup;
+        st.engines = crate::wheel::here();
         st.arke = util::arke();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
@@ -431,17 +455,22 @@ impl App {
             flight: None,
             shots: Default::default(),
             sketch: None,
+            called: Default::default(),
             taking: None,
             reveal: false,
             apps_at: None,
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            dwell: None,
+            carries: false,
             brought: vec![],
+            keeps: false,
             pins_known: false,
             rested: false,
             quit: false,
             again: false,
+            tiles: Default::default(),
             wall_told: None,
         };
         a.tidy();
@@ -669,6 +698,7 @@ impl App {
                 self.later(Tick::Line, (s * 1000.0) as u64 + 5);
             }
         }
+        self.hold_notice();
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
@@ -690,6 +720,17 @@ impl App {
         }
     }
 
+    /// What the pill says does not go while the pointer is on it, and has all of its time once that leaves.
+    pub fn hold_notice(&mut self) {
+        let on_it = match self.hover {
+            Some((_, Slot::Bar(Island::Pill), _)) => true,
+            Some((_, Slot::Pop, _)) => matches!(self.panel(), Some(What::Code)),
+            _ => false,
+        };
+        if on_it && self.st.hold(Instant::now()) {
+            self.later(Tick::Hold, 200);
+        }
+    }
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
@@ -708,6 +749,10 @@ impl App {
                 }
                 self.dirty |= topic::TIMER | if self.song_in_view() { topic::MEDIA } else { topic::SONG };
             }
+            Tick::Wheel => self.wheel_tick(),
+            Tick::Alt => self.wheel_alt(),
+            Tick::Spring => self.spring(),
+            Tick::Turn => self.wheel_turn(),
             Tick::Line => self.dirty |= topic::SONG | topic::PILL,
             Tick::Mixer if matches!(self.grab, crate::input::Grab::Slide(Slide::Volume, ..)) => self.keep_mixer(),
             Tick::Mixer => {
@@ -756,6 +801,7 @@ impl App {
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
             }
+            Tick::Hold => self.hold_notice(),
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
             Tick::Level => self.level(),
@@ -772,6 +818,7 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Tiles => self.tile(),
             Tick::Look => {
                 self.look_around();
                 self.show_news();
@@ -791,6 +838,10 @@ impl App {
                     c.let_go();
                 }
                 self.chord(self.st.chord);
+            }
+            Tick::RollUp => {
+                self.st.unrolled = None;
+                self.dirty |= topic::PILL;
             }
             Tick::Unhover => {
                 if self.soft {
@@ -1058,7 +1109,8 @@ impl App {
             Ev::Call(Call::Show) => self.open(What::Settings(self.page), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
-            Ev::Bring(v) => self.brought = v.iter().map(|s| self.st.pin_of(s)).collect(),
+            Ev::Carried(files) => self.wheel_files(files),
+            Ev::Bring(v, keeps) => (self.brought, self.keeps) = (v.iter().map(|s| self.st.pin_of(s)).collect(), keeps),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
             e => self.input(e),
         }
@@ -1255,6 +1307,11 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::Dropped(h)) => {
+                self.tile_dropped(h);
+                // It may be on another screen now, which changes the list.
+                self.after(Tick::Windows, 40);
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 self.after(Tick::Look, 60);
@@ -1327,6 +1384,35 @@ impl App {
                 self.apps_changed(1200);
             }
             Msg::Failed(title, e) => self.say(&title, &e),
+            Msg::Made(title, body, file) => {
+                self.say(&title, &body);
+                if let (Some(t), Some(f)) = (&mut self.st.toast, file) {
+                    t.to = To::File(f);
+                }
+            }
+            Msg::Doing(title, body) => {
+                let (until, mut seen) = (Instant::now() + st.cfg.alerts.time(""), false);
+                match body {
+                    // If it was put away it stays away.
+                    Some(b) => {
+                        for t in st.under.iter_mut().chain(&mut st.toast).filter(|t| t.note.title == title && t.note.aumid.is_empty()) {
+                            (t.note.body, t.until, seen) = (b.clone(), until, true);
+                        }
+                    }
+                    None => {
+                        st.told(|t| t.note.title == title && t.note.aumid.is_empty());
+                        seen = true;
+                    }
+                }
+                if seen {
+                    self.dirty |= topic::NOTES;
+                }
+            }
+            Msg::Fetch(engines, what, files) => self.wheel_ask(engines, what, files),
+            Msg::Engines(e) => {
+                st.engines = e;
+                self.dirty |= topic::VIEW;
+            }
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
@@ -1545,6 +1631,7 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::Read(f) => self.words(f),
         }
     }
 
@@ -1769,11 +1856,27 @@ impl App {
         keys::VOLUME.store(rest && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
-        keys::set(g, whole, on && g.fan, (whole || on && g.only) && g.tasks, rest && clips);
+        keys::set(g, |c| match c {
+            Cut::Walls => on && g.fan,
+            Cut::Tasks => (whole || on && g.only) && g.tasks,
+            Cut::Clips => rest && clips,
+            Cut::Quick | Cut::Tray | Cut::Home => whole,
+            Cut::Pin => rest && g.pin,
+            Cut::Read => rest && g.read,
+            Cut::Snap => rest && g.snap,
+        });
+        if !g.pin {
+            // Without its key nobody could put them back.
+            os::pin::release();
+        }
         keys::PEEK.store(rest && g.peek, Relaxed);
+        keys::TILES.store(rest && g.tiles, Relaxed);
+        // Also in a trial, unlike the others: nothing is taken from anybody.
+        let wheel = g.wheel && !self.game && !self.run.hands_off;
+        keys::WHEEL.store(wheel, Relaxed);
         let show = g.show_keys != ShowKeys::Off;
         keys::SHOW.store(rest && show, Relaxed);
-        if on && (g.win_key || g.only || g.fan || g.alt_tab) || rest && (g.media_keys || clips || g.peek || show) || keys::TELL.load(Relaxed) {
+        if on && (g.win_key || g.only || g.fan || g.alt_tab || g.tiles) || rest && (g.media_keys || clips || g.peek || g.pin || g.read || g.snap || show) || wheel || keys::TELL.load(Relaxed) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1920,13 +2023,26 @@ impl App {
             self.dirty |= topic::CLOCK;
         }
     }
+    /// A game or a video that another window lies on, or something below it: it no longer decides about the screen.
+    fn behind(&self, w: &wins::Win) -> bool {
+        let mut hidden = false;
+        for o in self.st.wins.iter().filter(|o| o.monitor == w.monitor && !o.minimized).skip(1) {
+            hidden |= wins::fullscreen(o.hwnd).is_some();
+            if o.hwnd == w.hwnd {
+                return hidden;
+            }
+        }
+        false
+    }
     pub fn look_around(&mut self) {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         let full = self.shown.window.as_ref().filter(|p| self.shown.full && matches!(p.what, What::Settings(_))).map(|p| p.monitor);
         let full = full.filter(|m| self.screen(*m).and_then(|s| s.own()).is_some_and(|h| !win::minimised(h)));
-        let wide: Vec<isize> = self.screens.iter().map(|s| s.m.id).filter(|m| full == Some(*m) || self.st.wins.iter().any(|w| w.monitor == *m && !w.minimized && wins::maximised(w.hwnd))).collect();
+        let g = &self.st.cfg.general;
+        let tiled = |m| g.tiles && g.tiles_top && g.replace_taskbar && self.tiles.on(m, &self.st.wins);
+        let wide: Vec<isize> = self.screens.iter().map(|s| s.m.id).filter(|m| full == Some(*m) || tiled(*m) || self.st.wins.iter().any(|w| w.monitor == *m && !w.minimized && wins::maximised(w.hwnd) && !self.behind(w))).collect();
         if wide != self.st.wide {
             self.st.wide = wide;
             self.dirty |= topic::VIEW;
@@ -1946,7 +2062,7 @@ impl App {
         self.st.win_bar = win_bar;
         for s in &self.screens {
             let area = crate::layout::strip(&self.st, s.m.id).map(|t| s.area(t));
-            let reaches = |w: &wins::Win| !w.minimized && area.is_some_and(|a| wins::reaches(w.hwnd, s.m.id, a));
+            let reaches = |w: &wins::Win| !w.minimized && area.is_some_and(|a| wins::reaches(w.hwnd, s.m.id, a)) && !self.behind(w);
             if self.st.cfg.bar.hide == Hide::Covered && (full == Some(s.m.id) || self.st.wins.iter().any(reaches)) || crate::layout::aside(&self.st, s.m.id) {
                 self.reached.push(s.m.id);
             }
@@ -1993,6 +2109,7 @@ impl App {
         self.covered = covered;
         self.aside();
         self.on_the_desktop();
+        self.tile();
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -2013,7 +2130,7 @@ impl App {
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
-            let shot = panel.is_some() && self.panel() == Some(&What::Shot);
+            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot));
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
@@ -2223,11 +2340,16 @@ impl App {
         match (&what, self.welcome()) {
             // They would take the place of the installer, and what was chosen would be out of sight.
             (What::Settings(_), Some(_)) if self.st.setup => return,
+            // Going on to the settings is done with it as much as closing it.
+            (What::Settings(_), Some(_)) => self.set(|c| c.general.welcomed = true),
+            // It goes on where it was left, unless that was the end.
+            (What::Welcome(crate::views::welcome::GUIDE), _) if crate::views::welcome::ended(&self.st) => self.st.chapter = 0,
             (What::Welcome(crate::views::welcome::LAST), Some((n, _))) if n != crate::views::welcome::LAST => self.st.asked_at = n,
             _ => {}
         }
         if let What::Settings(p) = what {
             self.page = p;
+            self.st.tool = None;
             self.st.drafts.remove(&Field::Setting);
             if !matches!(self.shown.window, Some(Panel { what: What::Settings(_), .. })) {
                 self.prepare(&what);
@@ -2577,6 +2699,42 @@ impl App {
             self.dirty |= topic::NOTES;
         }
     }
+    /// The window in front stays over the others, or no longer does.
+    pub fn pin(&mut self) {
+        let h = wins::foreground();
+        let Some(done) = os::pin::toggle(h, self.st.pal.accent) else { return };
+        let title = match done {
+            os::pin::Done::Refused => tr("This window cannot be kept on top"),
+            // The rim around it says it, but a maximised window has none.
+            _ if !wins::maximised(h) => return,
+            os::pin::Done::Up => tr("Kept on top"),
+            os::pin::Done::Down => tr("No longer on top"),
+        };
+        self.say(title, &wins::title(h));
+    }
+    /// What came of a screenshot, or was read in a piece of the screen.
+    fn words(&mut self, f: crate::read::Found) {
+        use crate::read::Found;
+        match f {
+            Found::Text(t) => {
+                // No more of it than fits in what opens when it is pointed at.
+                let some: String = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(600).collect();
+                self.say(tr("Text copied"), &some)
+            }
+            Found::Nothing => self.say(tr("No text there"), tr("Try a larger piece, or larger letters.")),
+            Found::Unable => self.say(tr("The text could not be read"), tr("Windows may be missing the text recognition for your language.")),
+            Found::Picture(_, None) => self.say(tr("Screenshot"), tr("Copied, but it could not be saved in the folder.")),
+            // Otherwise the pill shows the picture itself.
+            Found::Picture(copied, Some(p)) if !copied || !self.offers_shots() || self.st.cfg.general.only => {
+                self.say(tr("Screenshot"), if copied { tr("Copied, and saved with your screenshots.") } else { tr("Saved with your screenshots, but it could not be copied.") });
+                if let Some(t) = &mut self.st.toast {
+                    t.to = To::File(p);
+                }
+            }
+            Found::NoPicture => self.say(tr("The screenshot did not work"), tr("The one of Windows comes back when you switch ours off in Settings > Tools.")),
+            Found::Picture(..) | Found::Dropped => {}
+        }
+    }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note { id: 0, app: vitral_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
@@ -2688,7 +2846,7 @@ impl App {
                 let limit = |used| crate::views::bar::limit(&self.st.cfg.ai, used);
                 match t {
                     Turn::NearlyOut if w.resets_at > now => {
-                        self.say(&format!("{name}: {}", tr("limit nearly used up")), &format!("{what}: {}, {} {}", limit(w.used), tr("resets in"), vitral_core::date::span(w.resets_at - now)))
+                        self.say(&format!("{name}: {}", tr("limit nearly used up")), &format!("{what}: {}, {}", limit(w.used), crate::views::widgets::back(&self.st, w.resets_at, now)))
                     }
                     Turn::NearlyOut => self.say(&format!("{name}: {}", tr("limit nearly used up")), &format!("{what}: {}", limit(w.used))),
                     Turn::Fresh => self.say(&format!("{name}: {}", tr("limit is back")), &what),
@@ -2858,7 +3016,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), (g.peek, g.show_keys), g.clips_key && c.feeds.clipboard, (c.bar.reserve_space, c.bar.maximised), (c.bar.hide, g.keys.clone()))
+            ((g.replace_taskbar, g.only, g.fan, g.search_key, g.tasks, g.pin, g.read, g.snap), g.win_key, g.alt_tab, g.media_keys, (g.desktop_menu, g.menu_on), (g.peek, g.show_keys, g.wheel), g.clips_key && c.feeds.clipboard, (c.bar.reserve_space, c.bar.maximised), (c.bar.hide, g.keys.clone(), g.tiles, g.tiles_gap, g.tiles_top))
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2955,8 +3113,10 @@ impl App {
     fn leave(&mut self) {
         self.screen_time();
         self.save();
+        self.tiles.end();
         audio::stop_listening();
         keys::stop();
+        os::pin::release();
         os::desktop::stop();
         tray::stop();
         self.screens.clear();
@@ -3043,6 +3203,235 @@ mod tests {
             });
             assert!(there, "both windows opened");
             assert_eq!(shown, (true, true, false), "open, still there for the other window, gone with the last");
+        }
+    }
+
+    /// A photo carried over the dock brings the app under it to the front, once it has rested there. Another window comes to
+    /// the front for a moment. Run it alone, with `VITRAL_HOME` at an empty folder.
+    #[test]
+    #[ignore = "needs a desktop"]
+    fn an_app_opens_under_what_is_carried() {
+        std::env::var("VITRAL_HOME").expect("a folder of its own");
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let mut a = App::new(Run { trial: true, hands_off: true, ..Default::default() }).unwrap();
+            let run = |a: &mut App, ms: u64| {
+                let end = Instant::now() + Duration::from_millis(ms);
+                while Instant::now() < end {
+                    let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_NULL, Default::default(), Default::default());
+                    a.turn();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            run(&mut a, 1500);
+            let front = wins::foreground();
+            let n = a.screens.iter().position(|s| s.m.id == a.st.main).unwrap();
+            // The middle of its button, in pixels of the window.
+            let button = |a: &App, id: &str| {
+                let s = &a.screens[n];
+                let p = s.surface(Slot::Bar(Island::Apps)).expect("the dock is there");
+                let r = p.page.out.spots.iter().find(|x| matches!(&x.act, Act::App(i) if i == id))?.r.offset(p.rect.x, p.rect.y);
+                Some(((r.cx() * s.scale) as i32, (r.cy() * s.scale) as i32))
+            };
+            let one = a.st.tasks.iter().find(|t| matches!(t.windows[..], [w] if w != front) && button(&a, &t.id).is_some()).expect("an app with one window that is not in front").clone();
+            let at = button(&a, &one.id);
+            let h = a.screens[n].input;
+            a.dragged(h, at);
+            run(&mut a, 300);
+            assert_eq!(wins::foreground(), front, "it has only passed by");
+            a.dragged(h, None);
+            run(&mut a, 800);
+            assert_eq!((wins::foreground(), &a.dwell), (front, &None), "and was gone again");
+            for _ in 0..9 {
+                a.dragged(h, at);
+                run(&mut a, 100);
+            }
+            let came = wins::foreground();
+            a.dragged(h, None);
+            wins::activate(front);
+            run(&mut a, 300);
+            a.leave();
+            assert_eq!(came, one.windows[0], "its window is in front");
+        }
+    }
+
+    /// A window that fills the screen without a frame, as games do, and what lies on it. Both are on the screen for some
+    /// seconds. Run it alone, with `VITRAL_HOME` at a folder of its own.
+    #[test]
+    #[ignore = "needs a desktop"]
+    fn a_game_left_behind_does_not_send_the_islands_away() {
+        std::env::var("VITRAL_HOME").expect("a folder of its own");
+        struct Form(std::process::Child);
+        impl Drop for Form {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+            }
+        }
+        let form = |name: &str, more: &str| {
+            use std::os::windows::process::CommandExt;
+            let code = format!("Add-Type -A System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = '{name}'; {more}; $f.Add_Shown({{ $f.Activate() }}); [void]$f.ShowDialog()");
+            Form(std::process::Command::new("powershell").args(["-NoProfile", "-Command", &code]).creation_flags(0x0800_0000).spawn().unwrap())
+        };
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let mut a = App::new(Run { trial: true, hands_off: true, ..Default::default() }).unwrap();
+            let main = a.st.main;
+            let n = a.screens.iter().position(|s| s.m.id == main).unwrap();
+            // The pointer is in the middle, where it calls nothing.
+            a.last = (a.screens[n].m.x + a.screens[n].m.w / 2, a.screens[n].m.y + a.screens[n].m.h / 2);
+            // Only these windows, whatever else is open: wait until this one is in front, and look.
+            let look = |a: &mut App, name: &str| {
+                let end = Instant::now() + Duration::from_secs(8);
+                while Instant::now() < end && a.st.wins.first().is_none_or(|w| w.title != name) {
+                    std::thread::sleep(Duration::from_millis(100));
+                    a.windows();
+                    // Windows does not always let a new one come forward by itself.
+                    if let Some(w) = a.st.wins.iter().skip(1).find(|w| w.title == name) {
+                        wins::activate(w.hwnd);
+                    }
+                }
+                a.st.wins.retain(|w| w.title.starts_with("Vitral test "));
+                assert_eq!(a.st.wins.first().map(|w| (w.title.as_str(), w.monitor)), Some((name, main)), "it is in front, on the main screen");
+                a.look_around();
+                (a.covered.contains(&main), a.st.wide.contains(&main), a.reached.contains(&main), a.screens[n].side)
+            };
+            // Beside the taskbar of Windows, where the islands leave the top to a maximised window.
+            a.st.cfg.general.replace_taskbar = false;
+            (a.st.cfg.bar.hide, a.st.cfg.bar.maximised) = (Hide::Never, vitral_core::config::Maximised::Aside);
+            let _under = form("Vitral test browser", "$f.StartPosition = 'Manual'; $f.Location = '300,300'; $f.WindowState = 'Maximized'");
+            look(&mut a, "Vitral test browser");
+            let _game = form("Vitral test game", "$f.StartPosition = 'Manual'; $f.Location = '0,0'; $f.FormBorderStyle = 'None'; $f.WindowState = 'Maximized'; $f.BackColor = 'DarkGreen'");
+            let alone = look(&mut a, "Vitral test game");
+            let small = form("Vitral test window", "$f.StartPosition = 'Manual'; $f.Location = '300,300'");
+            let over = look(&mut a, "Vitral test window");
+            a.st.cfg.bar.hide = Hide::Covered;
+            a.look_around();
+            let in_the_way = a.reached.contains(&main);
+            a.st.cfg.bar.hide = Hide::Never;
+            drop(small);
+            let _large = form("Vitral test large", "$f.StartPosition = 'Manual'; $f.Location = '300,300'; $f.WindowState = 'Maximized'");
+            let large = look(&mut a, "Vitral test large");
+            // What is waiting for this thread has to be heard before it ends.
+            for _ in 0..60 {
+                let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_NULL, Default::default(), Default::default());
+                a.turn();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            a.leave();
+            println!("game {alone:?}, window over it {over:?}, large one over it {large:?}, in the way {in_the_way}");
+            assert!(alone.0 && alone.3 == Side::Gone, "the game has the screen for itself");
+            assert_eq!(over, (false, false, false, Side::Here), "the islands stay over a window");
+            assert!(!in_the_way, "nor is the game in their way");
+            assert!(large.1 && large.3 != Side::Here, "a maximised window still has the top");
+        }
+    }
+
+    /// The objects Explorer would drag, through our real drop target: all kinds go to the app, and only the start button
+    /// pins them. Windows come to the front for a moment. Run it alone, with `VITRAL_HOME` at a folder of its own.
+    #[test]
+    #[ignore = "needs a desktop"]
+    fn documents_go_to_the_app_and_programs_to_the_dock() {
+        use windows::Win32::{Foundation::POINTL, System::Com::IDataObject, System::Ole::*, UI::Shell::SHCreateDataObject};
+        std::env::var("VITRAL_HOME").expect("a folder of its own");
+        let dir = std::env::temp_dir().join(format!("vitral-papers-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Folder")).unwrap();
+        let papers = ["Report.pdf", "Letter.docx", "Table.xlsx", "Heap.zip", "Photo.png", "notes.txt", "clip.mp4", "Folder"];
+        papers[..7].iter().for_each(|p| std::fs::write(dir.join(p), "x").unwrap());
+        let path = |p: &str| dir.join(p).to_string_lossy().into_owned();
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            OleInitialize(None).unwrap();
+            let mut a = App::new(Run { trial: true, hands_off: true, ..Default::default() }).unwrap();
+            let run = |a: &mut App, ms: u64| {
+                let end = Instant::now() + Duration::from_millis(ms);
+                while Instant::now() < end {
+                    let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_NULL, Default::default(), Default::default());
+                    a.turn();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            run(&mut a, 1500);
+            let front = wins::foreground();
+            let n = a.screens.iter().position(|s| s.m.id == a.st.main).unwrap();
+            // The middle of its button, in pixels of the desktop.
+            let button = |a: &App, is: &dyn Fn(&Act) -> bool| {
+                let s = &a.screens[n];
+                let p = s.surface(Slot::Bar(Island::Apps)).expect("the dock is there");
+                let r = p.page.out.spots.iter().find(|x| is(&x.act))?.r.offset(p.rect.x, p.rect.y);
+                Some(POINTL { x: s.m.x + (r.cx() * s.scale) as i32, y: s.m.y + (r.cy() * s.scale) as i32 })
+            };
+            let one = a.st.tasks.iter().find(|t| matches!(t.windows[..], [w] if w != front) && button(&a, &|x| matches!(x, Act::App(i) if *i == t.id)).is_some()).expect("an app with one window that is not in front").clone();
+            let t = crate::drop::made(a.screens[n].input, false);
+            let hold = |a: &mut App, d: &IDataObject, at: POINTL, ms: u64| {
+                let mut e = DROPEFFECT_COPY | DROPEFFECT_LINK;
+                t.DragEnter(d, Default::default(), at, &mut e).unwrap();
+                for _ in 0..ms / 50 {
+                    run(a, 50);
+                    e = DROPEFFECT_COPY | DROPEFFECT_LINK;
+                    t.DragOver(Default::default(), at, &mut e).unwrap();
+                }
+            };
+            let pins = a.st.pins().to_vec();
+            let mut wrong = vec![];
+            let things: Vec<(&str, IDataObject)> = papers.iter().map(|p| (*p, crate::take::files(&[path(p)]).unwrap())).chain([("an attachment", SHCreateDataObject(None, None, None).unwrap())]).collect();
+            for (name, d) in &things {
+                let at = button(&a, &|x| matches!(x, Act::App(i) if *i == one.id)).unwrap();
+                let since = Instant::now();
+                hold(&mut a, d, at, 500);
+                // A busy computer takes its time, but it has to come.
+                while wins::foreground() != one.windows[0] && since.elapsed() < Duration::from_secs(3) {
+                    hold(&mut a, d, at, 50);
+                }
+                println!("{name}: after {} ms", since.elapsed().as_millis());
+                if wins::foreground() != one.windows[0] || a.st.guests.is_some() {
+                    let s = &a.screens[n];
+                    let (x, y) = s.point(at.x - s.m.x, at.y - s.m.y);
+                    wrong.push(format!("{name} over the app: guests {:?}, rests {:?}, on the dock {}, in front {} instead of {}, screens {}", a.st.guests, a.dwell, s.hit(x, y).is_some(), wins::foreground(), one.windows[0], a.screens.len()));
+                }
+                t.DragLeave().unwrap();
+                wins::activate(front);
+                run(&mut a, 300);
+            }
+            // Let go at once over the app: it is not pinned.
+            let at = button(&a, &|x| matches!(x, Act::App(i) if *i == one.id)).unwrap();
+            hold(&mut a, &things[0].1, at, 100);
+            let mut e = DROPEFFECT_COPY;
+            t.Drop(&things[0].1, Default::default(), at, &mut e).unwrap();
+            run(&mut a, 200);
+            if a.st.pins() != pins {
+                wrong.push("pinned by letting go over an app".into());
+            }
+            // A program gets its place there, as ever.
+            let exe = crate::take::files(&[std::env::var("SystemRoot").unwrap() + r"\System32\charmap.exe"]).unwrap();
+            hold(&mut a, &exe, at, 900);
+            if a.st.guests.is_none() || wins::foreground() != front {
+                wrong.push("a program did not ask for a place".into());
+            }
+            t.DragLeave().unwrap();
+            run(&mut a, 400);
+            // The start button keeps a document.
+            let start = button(&a, &|x| matches!(x, Act::Toggle(What::Start))).unwrap();
+            hold(&mut a, &things[0].1, start, 200);
+            if a.st.guests.is_some() {
+                wrong.push("a place was offered to one that only passes by".into());
+            }
+            t.DragLeave().unwrap();
+            hold(&mut a, &things[0].1, start, 1500);
+            let (offered, tip) = (a.st.guests.clone(), a.shown.tip.is_some());
+            e = DROPEFFECT_COPY;
+            t.Drop(&things[0].1, Default::default(), start, &mut e).unwrap();
+            run(&mut a, 300);
+            if a.st.pins().first() != Some(&path("Report.pdf")) || !tip || a.shown.tip.is_some() {
+                wrong.push(format!("the start button: offered {offered:?}, tip {tip}, pins {:?}", a.st.pins()));
+            }
+            a.leave();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         }
     }
 
@@ -3318,6 +3707,13 @@ mod tests {
             run(&mut a, 300);
             assert!(a.shown.menu.is_none() && !a.st.hex && a.st.field.is_none() && a.st.wheel_pic.borrow().is_none());
 
+            // Something has to be fetched for a file first: Cancel takes the question away.
+            a.wheel_ask(vec![vitral_core::wheel::Engine::WordCraft], vitral_core::wheel::Do::Zip, vec![]);
+            run(&mut a, 400);
+            let b = spot(&a, &|x| matches!(x, Act::None));
+            click(&mut a, b.cx(), b.cy());
+            assert!(a.shown.menu.is_none() && a.panel().is_none());
+
             // The settings are in the dock, and a press on the player of the desktop, which lies under all
             // windows, never lands on what the settings have at that point.
             a.st.cfg.widgets.music = true;
@@ -3426,6 +3822,47 @@ mod tests {
             run(&mut a, 400);
             let left = (0..600).filter_map(|i| a.screens[n].spot(Slot::Own, Place::Body(i))).filter(|s| matches!(s.0.act, Act::DiscordIn | Act::DiscordOut)).map(|s| s.0.label.clone()).collect::<Vec<_>>();
             assert_eq!(left, [tr("Disconnect")]);
+            a.leave();
+        }
+    }
+
+    /// What the tour has a button for opens, and the tour stays. Run it alone, with `VITRAL_HOME` at a folder of its own.
+    #[test]
+    #[ignore = "needs a desktop"]
+    fn the_buttons_of_the_tour_open_something() {
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        std::env::var("VITRAL_HOME").expect("a folder of its own");
+        unsafe {
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let mut a = App::new(Run { trial: true, hands_off: true, ..Default::default() }).unwrap();
+            let run = |a: &mut App, ms: u64| {
+                let end = Instant::now() + Duration::from_millis(ms);
+                while Instant::now() < end {
+                    a.settle();
+                    let _ = PostThreadMessageW(GetCurrentThreadId(), WM_NULL, Default::default(), Default::default());
+                    a.turn();
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+            };
+            run(&mut a, 2500);
+            let guide = crate::views::welcome::GUIDE;
+            a.open(What::Welcome(guide), None, None);
+            run(&mut a, 400);
+            for t in [Try::Home, Try::Quick, Try::Notes, Try::Start, Try::Clips, Try::Windows, Try::Menu] {
+                let at = crate::acts::At { monitor: a.st.main, ..a.keyboard() };
+                a.act(Act::Try(t), at);
+                run(&mut a, 350);
+                assert!(a.panel().is_some() || a.shown.menu.is_some(), "{t:?}");
+                assert_eq!(a.welcome().map(|w| w.0), Some(guide), "{t:?}");
+                a.close(false);
+                a.close_menu();
+                run(&mut a, 150);
+            }
+            let at = a.keyboard();
+            a.act(Act::Chapter(2), at);
+            assert_eq!(a.st.chapter, 2);
             a.leave();
         }
     }

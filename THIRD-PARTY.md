@@ -30,6 +30,40 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Mandarine
+
+The file wheel, rewritten from C# to Rust. By the author of Vitral. https://github.com/1iFabi/Mandarine
+
+```
+MIT License
+
+Copyright (c) 2026 1iFabi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## GlazeWM
+
+Windows side by side: which windows to leave alone and how to put the others in place. https://github.com/glzr-io/glazewm
+
+Under the GPL 3.0, like Vitral: see [LICENSE](LICENSE).
+
 ## rofi
 
 The layout of the app search; no code of it is included. https://github.com/davatorium/rofi
@@ -465,3 +499,11 @@ https://wallhaven.cc
 
 How the packages of Wallpaper Engine are laid out, for `shell/crates/platform/src/scene.rs`; no code of it is included.
 https://github.com/notscuffed/repkg (MIT)
+
+## FFmpeg and ArtCraft
+
+Programs of their own that do what Windows cannot convert. None of them is part of Vitral: each is downloaded from its
+makers the first time it is needed, after a yes, and can be removed in the settings.
+
+- FFmpeg, as built by gyan.dev (GPL 3.0): https://www.gyan.dev/ffmpeg/builds
+- WordCraft, GridCraft and PdfCraft, by ArtCraft (MIT or Apache-2.0): https://github.com/storytold

@@ -4,6 +4,7 @@
 //! Nothing here knows about the interface.
 pub mod agents;
 pub mod apps;
+pub mod archive;
 mod arke;
 pub mod audio;
 pub mod clipboard;
@@ -11,12 +12,17 @@ pub mod chord;
 pub mod desktop;
 pub mod discord;
 pub mod files;
+pub mod give;
 pub mod image;
 pub mod keys;
 pub mod media;
 pub mod net;
 pub mod notify;
+pub mod ocr;
+pub mod office;
+pub mod pdf;
 pub mod peek;
+pub mod pin;
 pub mod power;
 pub mod privacy;
 pub mod scene;

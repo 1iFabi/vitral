@@ -46,7 +46,7 @@ pub struct Cargo {
 }
 
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Switcher | What::Peek)
+    matches!(w, What::Switcher | What::Peek | What::Wheel)
 }
 
 /// How much of the bar a screen shows.
@@ -556,6 +556,8 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Switcher => views::switcher::place(st, cx.ctx, s),
+                // Around the pointer.
+                What::Wheel => layout::inside(cx.ctx, (p.from.x - s.0 / 2.0, p.from.y - s.1 / 2.0), s),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(Menu::Desk(d)) if *d != crate::state::Desk::Main => layout::beside(cx.ctx, p.from, s),
                 What::Menu(_) => layout::at(cx.ctx, p.from.x, p.from.y, s),
@@ -618,6 +620,16 @@ impl Overlay {
                     self.leaving.push((s, None));
                 }
                 (None, None) => {}
+            }
+        }
+        // Liquid menus keep their own blur; what Windows blurs needs more only where other glass of this window is under it.
+        let live = matches!(self.style.backdrop, Backdrop::Live);
+        if live || matches!(self.style.backdrop, Backdrop::Liquid(..)) {
+            let mut below: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| b.1.rect).chain(self.beads.iter().map(|b| b.1.rect)).chain([&self.pop, &self.sheet].into_iter().flatten().map(|s| s.rect)).collect();
+            for s in [&self.menu, &self.sub].into_iter().flatten() {
+                let r = s.rect;
+                s.glass.lies_on_glass(!live || below.iter().any(|b| b.x < r.right() && r.x < b.right() && b.y < r.bottom() && r.y < b.bottom()))?;
+                below.push(r);
             }
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;

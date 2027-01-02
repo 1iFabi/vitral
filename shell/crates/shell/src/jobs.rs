@@ -52,6 +52,14 @@ pub enum Msg {
     Uninstalled(String, String, Result<(), String>),
     /// Something that was started elsewhere went wrong: what the notice says.
     Failed(String, String),
+    /// What the wheel for files has to tell, and the file a click shows.
+    Made(String, String, Option<String>),
+    /// How far the one with this title is, or that it is over.
+    Doing(String, Option<String>),
+    /// These have to be downloaded for what was to be done with the files.
+    Fetch(Vec<vitral_core::wheel::Engine>, vitral_core::wheel::Do, Vec<String>),
+    /// Those that are there now.
+    Engines(Vec<vitral_core::wheel::Engine>),
     Apps(Vec<os::apps::App>),
     Controls(Vec<(String, String)>),
     /// Installed apps changed on this computer.
@@ -85,6 +93,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
+    /// The words in a piece of the screen.
+    Read(crate::read::Found),
 }
 
 /// A way back to the interface's thread, which it wakes up.
@@ -181,7 +191,8 @@ pub const BIG: u32 = 720;
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
 /// folder of its own.
 fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
-    let shot = is_shot(from, os::keys::since_snip());
+    // Ours come from a process of its own.
+    let shot = is_shot(from, os::keys::since_snip()) || std::env::current_exe().is_ok_and(|e| e.to_string_lossy().eq_ignore_ascii_case(from));
     let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
     let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));

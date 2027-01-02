@@ -123,6 +123,16 @@ unsafe fn print(from_window: HWND, (x, y, w, h): (i32, i32, i32, i32), how: u32,
     }
     Ok(Pixels { w: w as u32, h: h as u32, bgra })
 }
+/// A window as it is, whatever lies over it. Its place on the screen: what is seen of it, without the edges to grab.
+pub(crate) fn window(h: HWND, at: (i32, i32, i32, i32)) -> Result<Pixels> {
+    // PW_RENDERFULLCONTENT
+    let mut p = unsafe { print(h, at, 2, || ()) }?;
+    if p.bgra.chunks_exact(4).all(|c| c[..3] == p.bgra[..3]) {
+        return Err(Error::new(E_FAIL, "the window shows nothing"));
+    }
+    p.bgra.chunks_exact_mut(4).for_each(|c| c[3] = 255);
+    Ok(p)
+}
 pub(crate) fn jpeg(p: &Pixels) -> Result<Vec<u8>> {
     let mem = InMemoryRandomAccessStream::new()?;
     let to = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId()?, &mem)?.join()?;

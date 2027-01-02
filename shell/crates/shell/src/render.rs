@@ -6,7 +6,7 @@ use crate::{layout, views};
 use vitral_compose::{Bitmap, Gfx, Painter, TextStyle};
 use vitral_core::agents::{Agent, Phase};
 use vitral_core::color::{rgb, Color};
-use vitral_core::config::{Agents, Config, Island, SwitchStyle};
+use vitral_core::config::{Agents, Config, Glass, Island, SwitchStyle};
 use vitral_core::date::Date;
 use vitral_core::edit::TextBox;
 use vitral_core::feeds::{Sky, Town, Weather};
@@ -46,6 +46,17 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        // `glass=live`: another glass than the one it comes with.
+        if let Some(g) = val("glass") {
+            let glass = match g {
+                "live" => Glass::Live,
+                "wallpaper" => Glass::Wallpaper,
+                "solid" => Glass::Solid,
+                _ => Glass::Liquid,
+            };
+            st.cfg.look.set_glass(glass, g == "frosted");
+            st.pal = st.cfg.look.palette(!has("light"), st.accent);
+        }
         // `cover=picture.jpg`, `played=0.5` and `title=Slow_rivers` for the song.
         if let Some(p) = val("cover").and_then(|p| os::image::load(p, 640).ok()) {
             st.cover = Some((Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra)));
@@ -189,6 +200,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.locked = true;
             st.loose = Some((st.main, Island::Clock));
             return Some(if name == "loose" { vec![] } else { vec![What::Tip(tr("Now you can move it").into())] });
+        }
+        // A notice too long for the pill, on the bar: as it comes, and while it is pointed at.
+        "long" | "long-open" | "long-low" | "long-low-open" => {
+            let body = format!("{0} {0} {0}", st.notes[0].body);
+            st.toast = Some(Toast { note: vitral_platform::notify::Note { body, ..st.notes[0].clone() }, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            st.wide = if name.contains("low") { vec![1] } else { vec![] };
+            st.unrolled = name.ends_with("open").then_some(1);
+            return Some(vec![]);
         }
         // The connections with the steps of one of them open, and once both are there.
         "links-discord" | "links-spotify" | "links-done" => {
@@ -422,13 +441,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.in_use.microphone = vec!["Notes".into()];
             What::Quick(Quick::Main)
         }
+        "ai-hour" => {
+            st.cfg.ai.until = vitral_core::config::Until::Hour;
+            What::Widget(Island::Ai)
+        }
         "weather" => What::Weather,
         "gpu" => What::Graphics,
-        "desk" | "desk-view" | "desk-sort" | "desk-new" | "desk-more" | "desk-item" | "desk-item-more" | "desk-many" | "folder" | "folder-view" => {
+        "desk" | "desk-view" | "desk-sort" | "desk-new" | "desk-more" | "desk-item" | "desk-item-more" | "desk-many" | "desk-archive" | "folder" | "folder-view" => {
             use os::desktop::{New, Picked, Sort, State};
             let one = Picked { paths: vec![r"C:\Photos".into()], dir: true, pin: Some(vitral_core::tasks::Shortcut { id: r"C:\Photos".into(), file: r"C:\Photos".into(), ..Default::default() }) };
             let picked = match name {
                 "desk-item" | "desk-item-more" => Some(one),
+                "desk-archive" => Some(Picked { paths: vec![r"C:\Photos.rar".into()], ..Default::default() }),
                 "desk-many" => Some(Picked { paths: vec!["a".into(), "b".into()], ..Default::default() }),
                 _ => None,
             };
@@ -450,23 +474,71 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-colour" => What::Menu(Menu::Colour),
         "menu-power" => What::Menu(Menu::Power),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "menu-fetch" => What::Menu(Menu::Fetch(vec![vitral_core::wheel::Engine::WordCraft, vitral_core::wheel::Engine::GridCraft], vitral_core::wheel::Do::Zip, vec![])),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        // For a film, a photo with the colour on its way, tools, many of them, documents, and a program nothing can be done with.
+        "wheel" | "wheel-hot" | "wheel-tools" | "wheel-actions" | "wheel-none" | "wheel-words" | "wheel-pdf" => {
+            use vitral_core::wheel::Mode;
+            let (mode, file) = match name {
+                "wheel-hot" => (Mode::Convert, "photo.jpg"),
+                "wheel-tools" => (Mode::Tools, "photo.jpg"),
+                "wheel-actions" => (Mode::Actions, "photo.jpg"),
+                "wheel-none" => (Mode::Convert, "program.exe"),
+                "wheel-words" => (Mode::Convert, "letter.docx"),
+                "wheel-pdf" => (Mode::Convert, "letter.pdf"),
+                _ => (Mode::Convert, "film.mov"),
+            };
+            // Real files show their picture, and then nothing has to be fetched.
+            let real = std::env::var("VITRAL_FILES").ok();
+            let here = if real.is_some() { vitral_core::wheel::Engine::ALL.to_vec() } else { vec![] };
+            let files = real.map_or(vec![file.into()], |f| f.split(';').map(String::from).collect());
+            let mut d = Disc::new(mode, files, here, Default::default());
+            (d.hot, d.turn) = if name == "wheel" || name == "wheel-none" { (None, 0.0) } else { (Some(1), 1.0) };
+            st.disc = Some(d);
+            What::Wheel
+        }
         "tip" => What::Tip("Visual Studio Code".into()),
         "caps" => return Some([(0x5B, true), (0x10, true), (0x53, true), (0x09, false), (0x2E, false)].map(|k| What::Cap(k.0, k.1)).into()),
         _ if name.starts_with("setup") || name.starts_with("welcome") => {
             st.setup = name.starts_with("setup");
             st.cfg.only_tools(name.contains("tools"));
-            What::Welcome(name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().ok()?)
+            // `welcome17.3`: the tour, at its fourth chapter.
+            let (page, chapter) = name.split_once('.').unwrap_or((name, "0"));
+            st.chapter = chapter.parse().ok()?;
+            What::Welcome(page.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().ok()?)
         }
         // One shortcut changed, another about to be.
-        "keys-asked" | "keys-new" => {
+        "keys-asked" | "keys-new" | "keys-one" | "keys-two" => {
             use vitral_core::config::{Combo, Cut, Refused};
             st.cfg.general.rekey(Cut::Tray, Combo(Combo::CTRL | Combo::ALT | 0x42));
             st.field = Some(Field::Cut(Cut::Home));
             st.refused = (name == "keys-asked").then_some((Combo(Combo::WIN | 0x41), Refused::Cut(Cut::Quick)));
+            st.holding = match name {
+                "keys-one" => vec![Combo::ALT],
+                "keys-two" => vec![Combo::ALT, Combo::CTRL],
+                _ => vec![],
+            };
             What::Settings(Page::Keys)
         }
+        // All the tools at once, for the picture in the news.
+        "tools-on" => {
+            let g = &mut st.cfg.general;
+            (g.wheel, g.tiles, g.pin, g.snap, g.read) = (true, true, true, true, true);
+            What::Settings(Page::Tools)
+        }
         _ => match name.split_once('-') {
+            Some(("settings", "engines")) => {
+                st.cfg.general.wheel = true;
+                st.engines = vec![vitral_core::wheel::Engine::FFmpeg, vitral_core::wheel::Engine::WordCraft];
+                st.tool = Some(Tool::Wheel);
+                What::Settings(Page::Tools)
+            }
+            // `settings-tool-snap`, and `settings-only-tools` without the rest of Vitral.
+            Some(("settings", p)) if p.starts_with("tool-") || p.starts_with("only-") => {
+                st.cfg.only_tools(p.starts_with("only-"));
+                st.tool = [Tool::Start, Tool::Tabs, Tool::Tiles, Tool::Pin, Tool::Snap, Tool::Wheel, Tool::Clips, Tool::Walls, Tool::Volume, Tool::Tasks].into_iter().find(|t| p.ends_with(&format!("{t:?}").to_lowercase()));
+                What::Settings(Page::Tools)
+            }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("island", i)) => What::Island(island(i)?),
             Some(("widget", i)) => What::Widget(island(i)?),
@@ -674,7 +746,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
-        for s in &out.sprites {
+        for s in out.sprites.iter().rev() {
             draw_sprite(p, &st.pal, &s.draw, s.r);
         }
         if let Some((r, c)) = out.wave {

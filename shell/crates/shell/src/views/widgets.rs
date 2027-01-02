@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use vitral_core::config::{Count, Island, Seat};
+use vitral_core::config::{Count, Island, Seat, Until};
 use vitral_core::date::{span, Date, DAY};
 use vitral_core::i18n::{capital, plural, tr, weekday, weekday_short};
 use vitral_core::usage::{seats, Plan, Window};
@@ -176,8 +176,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {
-                    let col = if st.alert(t) { c.warn } else { c.accent };
-                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+                    let (r, col, _) = super::bar::running(st, &c, t, r.cx(), r.y + 51.0);
+                    ui.p.fill(r, 2.0, col);
                 }
             }
         }
@@ -533,6 +533,28 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     }
     ui.out.body = Some((a, plans_height(st)));
 }
+/// When a limit is back, the way the user wants to be told.
+pub fn back(st: &State, at: i64, now: i64) -> String {
+    match st.cfg.ai.until {
+        Until::Left => format!("{} {}", tr("resets in"), span(at - now)),
+        Until::Hour => {
+            // One that is back at eight may say 7:59:59.
+            let (at, now) = [at + 30, now].map(vitral_platform::util::to_local).into();
+            told(at, now, &st.clock(vitral_core::date::minutes(at)))
+        }
+    }
+}
+/// Both as the clock of this PC shows them.
+fn told(at: i64, now: i64, hour: &str) -> String {
+    let d = Date::of(at);
+    let s = match d.days() - Date::of(now).days() {
+        0 => tr("back today at {}").to_string(),
+        1 => tr("back tomorrow at {}").to_string(),
+        _ => tr("back on {day} at {}").replace("{day}", &format!("{} {}", vitral_core::i18n::weekday(d.weekday()), d.d)),
+    };
+    // In Spanish one o'clock is one only.
+    s.replace("{}", hour).replace("a las 1:", "a la 1:")
+}
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
@@ -567,7 +589,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let left = w.resets_at - now;
         let when = match left {
             _ if w.resets_at == 0 => String::new(),
-            1.. => format!("{} {}", tr("resets in"), span(left)),
+            1.. => back(st, w.resets_at, now),
             _ => tr("just reset").into(),
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
@@ -794,6 +816,14 @@ pub fn body(ui: &mut Ui, w: &What) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_limit_says_at_what_time_it_is_back() {
+        // Wednesday the 6th of January 2027, ten in the evening.
+        let now = Date::new(2027, 1, 6).at(22 * 60);
+        assert_eq!(told(now + 3600, now, "11:00 PM"), "back today at 11:00 PM");
+        assert_eq!(told(now + 2 * 3600, now, "0:00"), "back tomorrow at 0:00");
+        assert_eq!(told(now + 5 * DAY, now, "22:00"), "back on Monday 11 at 22:00");
+    }
     #[test]
     fn what_can_be_shared() {
         let mut st = example();

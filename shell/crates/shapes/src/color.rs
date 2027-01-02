@@ -169,6 +169,8 @@ pub struct Palette {
     pub label: (Color, Color),
     /// Glass tint, top and bottom.
     pub tint: (Color, Color),
+    /// What is behind is held back first, for letters to be read on it: see `panel`.
+    pub held: bool,
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
     pub rim: Color,
@@ -181,7 +183,7 @@ impl Palette {
     /// Everything from one colour: that of a cover, of the wallpaper or of the user's choice.
     pub fn new(dark: bool, seed: Color, strength: f32) -> Self {
         let (_, chroma, h) = seed.oklch();
-        let strength = strength.clamp(0.3, 0.95);
+        let strength = strength.clamp(0.3, 1.0);
         let tone = |l: f32, c: f32| Color::from_oklch(l, chroma.min(c), h);
         // The less colour there is, the nearer to white.
         let accent = tone(0.765 + 0.155 * (1.0 - chroma / 0.05).max(0.0), 0.16);
@@ -204,6 +206,7 @@ impl Palette {
                 glass: accent,
                 label,
                 tint: (surface.alpha(strength), surface.alpha(strength)),
+                held: false,
                 solid: surface,
                 rim: Color::WHITE.alpha(0.3),
                 good: rgb(0x4ade80),
@@ -237,7 +240,8 @@ impl Palette {
                 on_accent: Color::WHITE,
                 glass,
                 label,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
+                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(1.0))),
+                held: false,
                 solid: Color::from_hsl(h, 0.16, 0.95),
                 rim: Color::WHITE.alpha(0.7),
                 good: rgb(0x16a34a),
@@ -245,6 +249,22 @@ impl Palette {
                 bad: rgb(0xdc2626),
             }
         }
+    }
+    /// The same for panels and menus: they hold more to read than islands, so they let less through. What Windows blurs (`live`)
+    /// has lost its contrast already, and a grey veil would make one plain colour of it: dark glass holds it back instead and
+    /// needs hardly any veil, light glass gets no more of it. The colour of the veil stays the same, however much shows.
+    pub fn panel(mut self, live: bool) -> Self {
+        let least = if self.dark { 0.3 } else { 0.566 };
+        let clearest = match (live, self.dark) {
+            (true, true) => 0.05,
+            (true, false) => least,
+            _ => least + 0.15,
+        };
+        let more = self.tint.1.a - self.tint.0.a;
+        let a = 1.0 - (1.0 - self.tint.0.a) * (1.0 - clearest) / (1.0 - least);
+        self.tint = (self.tint.0.alpha(a), self.tint.1.alpha((a + more).min(1.0)));
+        self.held = live && self.dark;
+        self
     }
     /// Light glass that shows its colour: so do the cards on it, and what a stronger tint covers it with.
     pub fn coloured(self) -> Self {
@@ -306,6 +326,21 @@ mod tests {
         assert_eq!(Color::from_oklch(0.7, 0.1, 200f32.to_radians()).hex(), "#40b1b7");
         let p = Palette::new(true, rgb(0x808080), 0.3);
         assert!(p.accent.hsl().1 < 0.02 && p.label.0.contrast(p.label.1) > 9.0);
+    }
+    #[test]
+    fn a_thinner_veil_only_shows_more() {
+        for (dark, live) in [(true, true), (true, false), (false, true), (false, false)] {
+            let of = |strength| Palette::new(dark, rgb(0x336699), strength).panel(live);
+            let veils: Vec<Color> = [1.0, 0.825, 0.65, 0.475, 0.3].map(|s| of(s).tint.0).into();
+            assert_eq!((veils[0].a, of(1.0).tint.1.a), (1.0, 1.0), "nothing shows through the strongest");
+            let step = veils[0].a - veils[1].a;
+            for w in veils.windows(2) {
+                assert_eq!(w[0].alpha(1.0), w[1].alpha(1.0), "its colour stays");
+                assert!(step > 0.05 && (w[0].a - w[1].a - step).abs() < 1e-4, "every step counts the same");
+            }
+            assert_eq!(of(0.3).held, dark && live);
+            assert!(of(0.3).tint.0.a <= Palette::new(dark, rgb(0x336699), 0.3).panel(false).tint.0.a);
+        }
     }
     #[test]
     fn text_is_readable_on_every_accent() {

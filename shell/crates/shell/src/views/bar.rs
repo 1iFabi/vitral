@@ -12,6 +12,7 @@ use vitral_core::feeds::Sky;
 use vitral_core::i18n::{plural, tr, weekday_short};
 use vitral_core::{rect, Rect};
 use vitral_platform::media::Cmd;
+use vitral_platform::notify::Note;
 
 /// Islands along the top of a screen, and those beside the apps.
 pub const H: f32 = 36.0;
@@ -116,7 +117,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, bar: &st.cfg.bar };
     island(&mut f, st, ctx, i);
-    (f.x.ceil(), h)
+    let w = f.x.ceil();
+    let whole = if i == Island::Pill { unrolled(st, sh, ctx, w) } else { None };
+    (w, whole.map_or(h, |n| n.h))
 }
 fn height(st: &State, ctx: Ctx, i: Island) -> f32 {
     if layout::edge(st, ctx, i) == Edge::Top {
@@ -136,7 +139,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
+        let s = ui.spot(a, &whole.0, super::radius(&What::Island(i), a), whole.1);
         s.alt = match i {
             Island::Pill if st.pill() == Pill::Media => Off::Part(Part::Music).menu(),
             // Not the bar's to take away: these come and go.
@@ -154,6 +157,16 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let r = super::radius(&What::Island(i), a);
         ui.p.fill(a, r, ink.alpha(0.2));
         ui.p.stroke(a, r, 2.5, ink);
+    }
+    let all = ui.p.area();
+    if let (Island::Pill, Some(w), Some(t)) = (i, unrolled(st, &sh, ctx, all.w), &st.toast) {
+        let n = &t.note;
+        let top = layout::edge(st, ctx, i) == Edge::Top;
+        face(ui, n, rect(w.face.0, w.face.1, 0.0, 0.0).center(34.0, 34.0), top);
+        ui.p.text(heading(n), w.title, vitral_compose::TextStyle { size: 13.5, weight: 600, align: vitral_compose::Align::Left, color: c.text, wrap: true });
+        ui.para(&n.body, w.body, 12.5, c.text.alpha(0.8));
+        ui.icon_button(rect(all.w - if top { 27.0 } else { 26.0 }, if top { w.face.1 } else { w.line }, 0.0, 0.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+        return;
     }
     let h = if i == Island::Apps { DOCK } else { h };
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, bar: &st.cfg.bar }, st, ctx, i);
@@ -182,6 +195,63 @@ fn detail(st: &State, i: Island) -> String {
     }
 }
 
+/// How wide the title and the text may get on the pill, low and along the top.
+const LOW: (f32, f32) = (130.0, 190.0);
+const HIGH: f32 = 330.0;
+pub fn heading(n: &Note) -> &String {
+    if n.title.is_empty() { &n.app } else { &n.title }
+}
+/// Where a click on it leads. Ours lead nowhere, and a click is no reason to lose them.
+fn lead(n: &Note, to: &To) -> Option<Act> {
+    match to {
+        To::Sender if n.aumid.is_empty() && !n.body.is_empty() && vitral_core::color::Color::parse(&n.body).is_none() => None,
+        To::Sender => Some(Act::NoteOpen(n.id)),
+        To::Thread(id) => Some(Act::Agent(id.clone())),
+        To::Update => Some(Act::Open(What::Update)),
+        To::File(p) => Some(Act::Reveal(p.clone())),
+    }
+}
+/// Whether the pill has no room for all that it says.
+pub fn cut_short(st: &State, sh: &Shared, ctx: Ctx) -> bool {
+    let Some(t) = st.toast.as_ref().filter(|_| st.pill() == Pill::Toast) else { return false };
+    let (title, body) = (heading(&t.note), t.note.body.replace('\n', " · "));
+    let wide = (sh.measure(title, 13.5, 600, None).0, sh.measure(&body, 12.5, 400, None).0);
+    let room = if layout::edge(st, ctx, Island::Pill) == Edge::Top { (HIGH, HIGH) } else { LOW };
+    wide.0 > room.0 || wide.1 > room.1
+}
+/// A notice shown whole, on a pill as wide as before. Along the top its first lines stay where they were.
+struct Whole {
+    /// The middle of the picture and of the first line.
+    face: (f32, f32),
+    line: f32,
+    title: Rect,
+    body: Rect,
+    h: f32,
+}
+fn unrolled(st: &State, sh: &Shared, ctx: Ctx, w: f32) -> Option<Whole> {
+    if st.unrolled != Some(ctx.monitor) || !cut_short(st, sh, ctx) {
+        return None;
+    }
+    let n = &st.toast.as_ref()?.note;
+    let (face, line, x, end) = if layout::edge(st, ctx, Island::Pill) == Edge::Top { ((32.0, 31.0), 21.0, 61.0, 50.0) } else { ((26.0, 26.0), 26.0, 48.0, 46.0) };
+    let (room, one) = (w - x - end, |size, weight| sh.measure("X", size, weight, None).1);
+    let th = sh.measure(heading(n), 13.5, 600, Some(room)).1;
+    let title = rect(x, line - one(13.5, 600) / 2.0, room, th);
+    let (top, bh) = (title.bottom() - one(13.5, 600) / 2.0 + 19.0 - one(12.5, 400) / 2.0, if n.body.is_empty() { 0.0 } else { sh.measure(&n.body, 12.5, 400, Some(room)).1 });
+    let h = (top + bh + 14.0).ceil().min(420.0);
+    Some(Whole { face, line, title, body: rect(x, top, room, (h - 14.0 - top).max(0.0)), h })
+}
+/// The picture of who says it.
+fn face(ui: &mut Ui, n: &Note, r: Rect, top: bool) {
+    let (all, swatch, round, bell) = if top { (34.0, 30.0, 9.0, 20.0) } else { (24.0, 22.0, 7.0, 17.0) };
+    match vitral_core::color::Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(all, all)),
+        Some(picked) => ui.p.fill(r.center(swatch, swatch), round, picked),
+        None if n.app == vitral_core::APP => super::welcome::mark(ui, r.center(all, all)),
+        None => ui.p.icon(g::BELL, r, bell, ui.c.dim),
+    }
+}
+
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
@@ -191,11 +261,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 let t = st.toast.as_ref()?;
                 (
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
-                    match &t.to {
-                        To::Sender => Act::NoteOpen(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Update),
-                    },
+                    lead(&t.note, &t.to).unwrap_or(Act::None),
                 )
             }
             Pill::Agents => match st.busy_agents()[..] {
@@ -770,8 +836,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.drag = Some(t.id.clone());
             if !t.windows.is_empty() {
                 s.detail = plural(t.windows.len() as u64, "window", "windows", ["ventana", "ventanas"]);
-                let col = if st.alert(t) { c.warn } else { c.accent };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - 3.0, DOCK - 5.0, 6.0, 3.0), draw: Drawn::Dot(col), magnify: false });
+                let (r, col, under) = running(st, &c, t, r.cx(), DOCK - 5.0);
+                // What comes later lies below.
+                for (key, r, col) in [("dot", r, col), ("under", r.inset(-1.0, -1.0), under)] {
+                    ui.out.sprites.push(Sprite { key: format!("{key}:{}", t.id), r, draw: Drawn::Dot(col), magnify: false });
+                }
             }
         });
     }
@@ -787,6 +856,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     }
     of_windows(f, Part::Bin, BIN, tr("Recycle Bin"), Act::Url("shell:RecycleBinFolder".into()));
     f.gap(8.0);
+}
+
+/// The line under an app that is open: where, its colour and that of its shadow. Long for the app in front. Never in the
+/// colour of the wallpaper, where it would be lost.
+pub fn running(st: &State, c: &Palette, t: &vitral_core::tasks::Task, x: f32, y: f32) -> (Rect, Color, Color) {
+    let w = if t.windows.contains(&st.active) { 22.0 } else { 10.0 };
+    let (ink, under) = if c.dark { (Color::WHITE, Color::BLACK) } else { (c.text, Color::WHITE) };
+    (rect(x - w / 2.0, y, w, 4.0), if st.alert(t) { c.warn } else { ink }, under.alpha(0.3))
 }
 
 /// How tall the strip with the distances is: the row and a line beside it.
@@ -1016,19 +1093,14 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 let title = if n.title.is_empty() { &n.app } else { &n.title };
                 let body = n.body.replace('\n', " · ");
                 f.gap(9.0);
-                f.add(24.0, |ui, r| match vitral_core::color::Color::parse(&n.body) {
-                    _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(24.0, 24.0)),
-                    Some(picked) => ui.p.fill(r.center(22.0, 22.0), 7.0, picked),
-                    None if n.app == vitral_core::APP => super::welcome::mark(ui, r.center(24.0, 24.0)),
-                    None => ui.p.icon(g::BELL, r, 17.0, c.dim),
-                });
+                f.add(24.0, |ui, r| face(ui, n, r, false));
                 f.gap(9.0);
                 let w = f.sh.measure(title, 13.0, 650, None).0.ceil() + 2.0;
-                f.add(w.min(130.0), |ui, r| lit(ui, title, r, 13.0, 650, c.text));
+                f.add(w.min(LOW.0), |ui, r| lit(ui, title, r, 13.0, 650, c.text));
                 if !body.is_empty() {
                     f.gap(7.0);
                     let w = f.sh.measure(&body, 12.5, 400, None).0.ceil() + 2.0;
-                    f.add(w.min(190.0), |ui, r| lit(ui, &body, r, 12.5, 400, c.text.alpha(0.8)));
+                    f.add(w.min(LOW.1), |ui, r| lit(ui, &body, r, 12.5, 400, c.text.alpha(0.8)));
                 }
                 f.gap(6.0);
                 f.add(26.0, |ui, r| {
@@ -1038,15 +1110,10 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
                 return;
             }
             f.gap(16.0);
-            f.add(32.0, |ui, r| match vitral_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == vitral_core::APP => super::welcome::mark(ui, r.center(34.0, 34.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-            });
+            f.add(32.0, |ui, r| face(ui, n, r, true));
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, HIGH).ceil() + 2.0;
             f.add(w, |ui, r| {
                 ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
@@ -1163,5 +1230,31 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn the_line_under_an_open_app_says_which_is_in_front() {
+        use super::{running, Color, Palette, State};
+        let mut st = State::new(Default::default(), vitral_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, spanish: false, accent: None });
+        st.active = 7;
+        let task = |w: isize| vitral_core::tasks::Task { id: w.to_string(), windows: vec![w], pinned: false };
+        for dark in [true, false] {
+            let c = Palette::new(dark, Color::parse("#fb923c").unwrap(), 0.6);
+            let (front, ink, _) = running(&st, &c, &task(7), 50.0, 51.0);
+            let (other, same, _) = running(&st, &c, &task(8), 50.0, 51.0);
+            assert!(front.w > other.w && front.cx() == other.cx());
+            assert!(ink == same && ink != c.accent);
+            st.attention.insert(8);
+            assert!(running(&st, &c, &task(8), 50.0, 51.0).1 == c.warn);
+            st.attention.clear();
+        }
+    }
+    #[test]
+    fn a_notice_leads_to_who_sent_it() {
+        use super::{lead, Act, Note, To};
+        let n = |aumid: &str| Note { id: 7, app: "Mail".into(), aumid: aumid.into(), title: String::new(), body: "Click here".into(), at: 0, face: None, link: None };
+        assert!(matches!(lead(&n("Mail"), &To::Sender), Some(Act::NoteOpen(7))));
+        assert!(lead(&n(""), &To::Sender).is_none());
+        assert!(matches!(lead(&n(""), &To::File("a.png".into())), Some(Act::Reveal(_))));
+        assert_eq!(super::heading(&n("")), "Mail");
     }
 }

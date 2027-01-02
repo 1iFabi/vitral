@@ -41,6 +41,15 @@ pub fn combo(k: Combo, and: &str) -> String {
     all.push(label(k.key()));
     all.join(and)
 }
+/// One of the keys that are held with another.
+pub fn held(m: u32) -> String {
+    label(match m {
+        Combo::WIN => WINDOWS,
+        Combo::CTRL => 0x11,
+        Combo::ALT => 0x12,
+        _ => 0x10,
+    })
+}
 fn single(s: &str) -> bool {
     s.chars().count() == 1
 }

@@ -13,6 +13,7 @@ use vitral_core::stash::{Sort, Stash};
 use vitral_core::store::{OwnEvent, ScreenTime, Todo};
 use vitral_core::tasks::Task;
 use vitral_core::usage::Plan;
+use vitral_core::wheel::{By, Do, Engine, Mode, Office};
 use vitral_platform as os;
 use vitral_platform::image::Pixels;
 pub use vitral_platform::share::Source;
@@ -47,6 +48,8 @@ pub enum What {
     /// A new version, and what is new in it.
     Update,
     Switcher,
+    /// What can be done with the files that are being dragged.
+    Wheel,
     /// The file that is picked on the desktop or in a folder.
     Peek,
     Quick(Quick),
@@ -146,6 +149,8 @@ pub enum Menu {
     Ask(Session),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    /// Asks before these are downloaded, for what was to be done with the files.
+    Fetch(Vec<Engine>, Do, Vec<String>),
     File(String),
     /// Takes one thing off the bar, or its island to the other edge.
     Off(Off),
@@ -207,6 +212,23 @@ impl Page {
         Page::Ai,
         Page::Links,
     ];
+}
+
+/// What has a page of its own behind `Page::Tools`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    /// The Windows key.
+    Start,
+    /// Alt+Tab.
+    Tabs,
+    Tiles,
+    Pin,
+    Snap,
+    Wheel,
+    Clips,
+    Walls,
+    Volume,
+    Tasks,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -338,7 +360,7 @@ pub enum Slide {
     Part(u16, u16),
     /// In the film that is looked at.
     Peek,
-    Tint,
+    Sheer,
     /// The colour of the interface, on a wheel.
     Wheel,
     IconSize,
@@ -453,6 +475,10 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 pub enum Act {
     None,
     Open(What),
+    /// Show this of the tour where it really is.
+    Try(Try),
+    /// To this chapter of the tour.
+    Chapter(usize),
     /// The volume in the music on the desktop: show it, or put it away.
     Mixer,
     /// So many hundredths louder, or quieter.
@@ -469,6 +495,11 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     Uninstall(String),
+    /// Download these programs, and do what they are needed for.
+    Fetch(Vec<Engine>, Do, Vec<String>),
+    Unfetch(Engine),
+    /// Do this to these files, which lie where they are.
+    Work(Do, Vec<String>),
     HideApp(String),
     /// An island to the other edge: to the bottom if it is so.
     Carry(Island, bool),
@@ -497,6 +528,8 @@ pub enum Act {
     TimerStop,
     Tab(Tab),
     SongTab(SongTab),
+    /// The page of a tool in the settings, or all of them.
+    Tool(Option<Tool>),
     /// Stop the music in so many minutes; 0: after this song; `None`: not at all.
     Sleep(Option<u64>),
     HeardClear,
@@ -532,6 +565,8 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
+    /// Copy the words in a picture.
+    Words(String),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
@@ -649,6 +684,37 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// Show this file in its folder.
+    File(String),
+}
+
+/// The wheel for files, while they are being dragged.
+pub struct Disc {
+    pub mode: Mode,
+    pub files: Vec<String>,
+    /// Their endings, each once.
+    pub ends: Vec<String>,
+    pub offers: Vec<Do>,
+    /// The one pointed at, and where the colour is on its way there, counted in places.
+    pub hot: Option<usize>,
+    pub turn: f32,
+    /// The programs for what Windows cannot do that are there.
+    pub here: Vec<Engine>,
+    pub office: Office,
+}
+impl Disc {
+    pub fn new(mode: Mode, files: Vec<String>, here: Vec<Engine>, office: Office) -> Disc {
+        // A folder has no ending, whatever it is called.
+        let mut ends: Vec<String> = files.iter().map(|f| if std::path::Path::new(f).is_dir() { String::new() } else { vitral_core::wheel::ending(f) }).collect();
+        ends.sort();
+        ends.dedup();
+        Disc { mode, offers: vitral_core::wheel::offers(mode, &ends), files, ends, hot: None, turn: 0.0, here, office }
+    }
+    /// What has to be downloaded first.
+    pub fn fetches(&self, o: Do) -> Vec<Engine> {
+        let needs = |e: &Engine| self.ends.iter().any(|end| vitral_core::wheel::by(o, end, self.office) == By::Engine(*e));
+        Engine::ALL.into_iter().filter(|e| !self.here.contains(e) && needs(e)).collect()
+    }
 }
 
 /// What is known about new versions.
@@ -776,6 +842,8 @@ pub struct State {
     /// Its words are on their way.
     pub asking: bool,
     pub song_tab: SongTab,
+    /// The one whose page is open on `Page::Tools`.
+    pub tool: Option<Tool>,
     pub spotify: Spotify,
     pub discord: Discord,
     /// Where the screens are, in the order in which Discord counts them.
@@ -823,6 +891,8 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    /// The screen on which the pill shows all of a long notice.
+    pub unrolled: Option<isize>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -837,6 +907,8 @@ pub struct State {
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
+    /// What was downloaded for the wheel.
+    pub engines: Vec<Engine>,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     /// The bar is being painted small, for the settings: nothing is maximised there.
@@ -853,6 +925,8 @@ pub struct State {
     pub field: Option<Field>,
     /// The last keys pressed for a shortcut, and why they were not taken.
     pub refused: Option<(Combo, Refused)>,
+    /// What is held while new keys are asked for, in the order in which it was pressed.
+    pub holding: Vec<u32>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
@@ -875,6 +949,7 @@ pub struct State {
     /// The group whose name is being written.
     pub renaming: Option<String>,
     pub peek: Option<Peek>,
+    pub disc: Option<Disc>,
     /// The icon it came out of and goes back to, in pixels of the desktop.
     pub peek_at: Option<vitral_core::Rect>,
     pub monitor: isize,
@@ -890,6 +965,23 @@ pub struct State {
     pub setup: bool,
     /// The page of the installer from which one went to the summary.
     pub asked_at: u8,
+    /// How far the tour is.
+    pub chapter: usize,
+}
+
+/// Something the tour opens where it really is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Try {
+    Home,
+    Quick,
+    Notes,
+    Start,
+    Windows,
+    Menu,
+    Walls,
+    Tasks,
+    Clips,
+    Snap,
 }
 
 /// What goes on in a window: who or what it is, what is said, how many more there are, and whether somebody waits.
@@ -964,6 +1056,7 @@ impl State {
             lyrics: vec![],
             asking: false,
             song_tab: SongTab::Next,
+            tool: None,
             spotify: Spotify::default(),
             discord: Discord::default(),
             loose: None,
@@ -997,6 +1090,7 @@ impl State {
             senders: vec![],
             code: None,
             shot: None,
+            unrolled: None,
             volume_until: None,
             tray: vec![],
             weather: None,
@@ -1010,6 +1104,7 @@ impl State {
             found: Default::default(),
             github: vec![],
             update: Update::default(),
+            engines: vec![],
             wallpaper: None,
             wallpapers: vec![],
             model: Default::default(),
@@ -1021,6 +1116,7 @@ impl State {
             drafts: Default::default(),
             field: None,
             refused: None,
+            holding: vec![],
             results: vec![],
             clips: vec![],
             sort: Sort::All,
@@ -1035,6 +1131,7 @@ impl State {
             switch_move: None,
             renaming: None,
             peek: None,
+            disc: None,
             peek_at: None,
             monitor: 0,
             main: 0,
@@ -1044,6 +1141,7 @@ impl State {
             arke: None,
             setup: false,
             asked_at: 0,
+            chapter: 0,
         }
     }
     pub fn today(&self) -> Date {
@@ -1192,6 +1290,18 @@ impl State {
         if self.toast.as_ref().is_some_and(over) {
             self.toast = self.under.pop();
         }
+    }
+    /// The pointer is on what the pill says: its time begins again. `false`: it says nothing that runs out.
+    pub fn hold(&mut self, now: Instant) -> bool {
+        let pill = self.pill();
+        let (until, time) = match (&mut self.toast, &mut self.code) {
+            // The volume only comes over it for a moment.
+            (Some(t), _) if t.until > now && matches!(pill, Pill::Toast | Pill::Volume) => (&mut t.until, self.cfg.alerts.time(&t.note.aumid)),
+            (_, Some(c)) if pill == Pill::Code => (&mut c.until, self.cfg.alerts.time("")),
+            _ => return false,
+        };
+        *until = (*until).max(now + time);
+        true
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
@@ -1417,6 +1527,14 @@ mod tests {
         assert_eq!(shown(&st), Some(1));
         st.told(|t| t.until <= after(26));
         assert_eq!(shown(&st), None);
+        // Pointed at, a message has all of its time again, but none is made shorter.
+        st.tell(toast(5, 1));
+        let time = st.cfg.alerts.time("");
+        assert!(st.hold(now) && st.toast.as_ref().unwrap().until == now + time);
+        st.toast.as_mut().unwrap().until = after(90);
+        assert!(st.hold(now) && st.toast.as_ref().unwrap().until == after(90));
+        st.told(|_| true);
+        assert!(!st.hold(now), "nothing to wait for");
         // A screenshot is seen even while a long message is there.
         st.tell(toast(1, 60));
         st.shot = Some(Shot { id: 1, until: after(20), away: false, latest: true });

@@ -70,6 +70,15 @@ const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
+/// What opens when something that is being dragged rests on it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Rest {
+    App(String),
+    Window(isize),
+    /// The dock itself, to be pinned there.
+    Pin,
+}
+
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win || s.below(win) || s.own() == Some(win))
@@ -364,13 +373,16 @@ impl App {
         }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         let side = at.zip(hit.filter(|h| h.1 == Slot::Own)).and_then(|((x, y), _)| self.screens[n].side_of_own(x, y)).filter(|_| !self.shown.full);
-        win::cursor(match side {
+        let shape = match side {
             Some((0, _)) => IDC_SIZENS,
             Some((_, 0)) => IDC_SIZEWE,
             Some((a, b)) => if a == b { IDC_SIZENWSE } else { IDC_SIZENESW },
             None if hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).is_some_and(|s| s.0.role == Role::Field) => IDC_IBEAM,
             None => IDC_ARROW,
-        });
+        };
+        if !self.carries {
+            win::cursor(shape);
+        }
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
@@ -422,6 +434,7 @@ impl App {
                 }
             }
         }
+        self.hold_notice();
         self.unfold(hit, spot.as_ref().map(|s| &s.act));
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
     }
@@ -463,6 +476,14 @@ impl App {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
         };
+        if self.st.unrolled.is_some() {
+            let on_it = matches!(hit, Some((w, Slot::Bar(Island::Pill), _)) if self.index(w).map(|n| self.screens[n].m.id) == self.st.unrolled);
+            if on_it {
+                self.cancel(Tick::RollUp);
+            } else if !self.waiting(Tick::RollUp) {
+                self.after(Tick::RollUp, 260);
+            }
+        }
         if self.soft {
             let over_it = matches!(hit, Some((_, Slot::Pop, _)));
             match (&windows, self.panel()) {
@@ -478,12 +499,17 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
+        } else if self.shown.panel.is_none() && (matches!(spot, Some((Act::Open(What::Shot), _))) || self.cut_short(hit, spot.as_ref().map(|s| &s.0))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
+    }
+    /// Whether the pointer is on a notice that does not fit on the pill.
+    fn cut_short(&self, hit: Option<(isize, Slot, Option<Place>)>, act: Option<&Act>) -> bool {
+        let Some((w, Slot::Bar(Island::Pill), Some(_))) = hit else { return false };
+        act.is_some_and(|a| !matches!(a, Act::NoteDismiss(_))) && self.index(w).is_some_and(|n| crate::views::bar::cut_short(&self.st, &self.gfx.shared, self.screens[n].ctx))
     }
     pub fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
@@ -511,6 +537,11 @@ impl App {
         }
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
+        }
+        if self.shown.panel.is_none() && self.cut_short(self.hover, Some(&s.act)) {
+            self.st.unrolled = Some(mon);
+            self.dirty |= topic::PILL;
+            return;
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
@@ -928,7 +959,7 @@ impl App {
                     self.dirty |= topic::PEEK;
                 }
             }
-            Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Sheer => self.set(|c| c.look.tint = 0.95 - 0.65 * v),
             Slide::Told(app) => {
                 let secs = Alerts::SECONDS_MIN + ((Alerts::SECONDS_MAX - Alerts::SECONDS_MIN) as f32 * v).round() as u32;
                 self.set(|c| {
@@ -1027,6 +1058,9 @@ impl App {
     }
     fn host(&mut self, ids: Option<Vec<String>>) {
         if self.st.guests != ids {
+            if ids.is_none() {
+                self.hide_tip();
+            }
             self.st.guests = ids;
             self.windows();
         }
@@ -1297,6 +1331,7 @@ impl App {
         self.commit_field();
         self.st.field = f;
         self.st.refused = None;
+        self.st.holding.clear();
         let tell = matches!(f, Some(Field::Cut(_)));
         if keys::TELL.swap(tell, Relaxed) != tell {
             self.take_keys();
@@ -1422,6 +1457,11 @@ impl App {
                     Some(Field::Group) => self.leave_name(),
                     // The news close with their own button, not by accident.
                     _ if own && self.welcome().is_some_and(|(n, _)| crate::views::welcome::is_news(n)) => {}
+                    // Out of a tool to all of them.
+                    _ if own && self.st.tool.is_some() && self.welcome().is_none() => {
+                        self.st.tool = None;
+                        self.dirty |= topic::VIEW;
+                    },
                     _ if own => self.leave_window(),
                     _ => self.close(true),
                 }
@@ -1676,6 +1716,8 @@ impl App {
             Key::Home => toggle(self, What::Home),
             Key::Tasks => self.act(Act::Tasks, self.keyboard()),
             Key::Walls => self.act(Act::Walls, self.keyboard()),
+            Key::Pin => self.pin(),
+            Key::Read | Key::Snap => self.snap(if k == Key::Snap { crate::read::Ask::Shot } else { crate::read::Ask::Text }),
             Key::Quick => match self.panel() {
                 Some(What::Quick(q)) if q.column().is_some() => self.close(true),
                 _ => self.open(What::Quick(Quick::Main), Some(self.here()), None),
@@ -1693,8 +1735,19 @@ impl App {
                 }
             }
             Key::Peek(on) => self.peek_key(on),
+            Key::Tile(what, way) => self.tile_key(what, way),
+            Key::Float => self.tile_float(),
+            Key::Wheel(m) => self.wheel_key(m),
             // `message` has taken it already: seeing keys is no reason to leave a game.
             Key::Held(_) => {}
+            Key::Holding(k) => {
+                let now = Combo::in_turn(&self.st.holding, k);
+                if now.len() > self.st.holding.len() {
+                    self.st.refused = None;
+                }
+                self.st.holding = now;
+                self.dirty |= topic::VIEW;
+            }
             Key::Told(k) => {
                 let Some(Field::Cut(c)) = self.st.field else { return };
                 if k.0 == Combo::ESC {
@@ -1719,6 +1772,7 @@ impl App {
                 self.volume_shown();
             }
             Key::Switch(back) => {
+                self.wheel_yields();
                 if self.kept == Some(true) {
                     // Those groups were left open; this is another Alt+Tab.
                     self.end_switch();
@@ -2115,26 +2169,144 @@ impl App {
         }
     }
 
+    /// Files, text or a picture are at that pixel of the screens, from here or from another program. Resting on an app
+    /// opens it, and they can go on into its window.
+    pub fn carried(&mut self, at: (i32, i32)) {
+        let n = self.screen_at(at.0, at.1);
+        let here = n.and_then(|n| {
+            let s = &self.screens[n];
+            let (x, y) = s.point(at.0 - s.m.x, at.1 - s.m.y);
+            let (slot, place) = s.hit(x, y)?;
+            let wanted = match slot {
+                Slot::Bar(Island::Apps) => self.st.guests.is_none(),
+                Slot::Pop => matches!(self.panel(), Some(What::Windows(_))),
+                Slot::Sheet => self.panel() == Some(&What::Switcher),
+                _ => false,
+            };
+            wanted.then(|| (n, (x, y), place.and_then(|p| s.spot(slot, p)).map(|s| s.0.act.clone())))
+        });
+        let Some((n, p, act)) = here else { return self.carried_off() };
+        self.carries = true;
+        self.point(n, Some(p));
+        // Until Alt is released pointing only chooses, and one that stays open waits for more.
+        let to = act.and_then(|a| match a {
+            Act::App(id) => Some(Rest::App(id)),
+            Act::Window(h) => Some(Rest::Window(h)),
+            Act::Toggle(What::Start) if self.papers() => Some(Rest::Pin),
+            _ => None,
+        });
+        let to = to.filter(|_| self.panel() != Some(&What::Switcher) || self.kept.is_some());
+        // Of several windows the pictures are shown, which pointing does already.
+        let several = matches!(&to, Some(Rest::App(id)) if self.st.tasks.iter().any(|t| t.id == *id && t.windows.len() > 1));
+        let to = to.filter(|_| !several);
+        if matches!(to, Some(Rest::App(_) | Rest::Pin)) {
+            self.cancel(Tick::Tip);
+        }
+        if to != self.dwell {
+            self.cancel(Tick::Spring);
+            if let Some(a) = &to {
+                // To start something takes a little longer: one may only be passing by.
+                let closed = matches!(a, Rest::App(id) if !self.st.wins.iter().any(|w| self.st.owner.get(&w.hwnd) == Some(id)));
+                self.after(Tick::Spring, if closed { 1100 } else { 600 });
+            }
+            self.dwell = to;
+        }
+    }
+    /// It is no longer over anything of ours that opens.
+    pub fn carried_off(&mut self) {
+        self.cancel(Tick::Spring);
+        self.dwell = None;
+        if std::mem::take(&mut self.carries) {
+            if let Some(n) = self.hover.and_then(|h| self.index(h.0)) {
+                self.point(n, None);
+            }
+        }
+    }
+    /// It has rested there long enough. What was opened stays noted, so that it happens once.
+    pub fn spring(&mut self) {
+        if !keys::dragging() && !self.run.hands_off {
+            return self.carried_off();
+        }
+        match self.dwell.clone() {
+            Some(Rest::App(id)) => self.show(&id),
+            Some(Rest::Pin) => {
+                let on = self.hover.and_then(|(w, s, p)| Some((self.screens[self.index(w)?].m.id, self.screens[self.index(w)?].spot(s, p?)?.1)));
+                // The rest of the dock no longer opens anything: now it is about where it goes.
+                self.carried_off();
+                self.host(Some(self.brought.clone()));
+                if let Some((monitor, from)) = on {
+                    self.shown.tip = Some(Panel { what: What::Tip(tr("Let go to pin it here").into()), monitor, from });
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Some(Rest::Window(h)) => match self.st.switch.iter().position(|w| *w == h) {
+                Some(i) => {
+                    self.st.selected = i;
+                    self.take_switch();
+                }
+                None => {
+                    self.close(false);
+                    wins::activate(h);
+                }
+            },
+            _ => {}
+        }
+    }
+
     // Dragging from other programs.
+
+    /// Documents or folders are being dragged. They are on their way to an app, and get pinned only where no app is.
+    fn papers(&self) -> bool {
+        self.brought.iter().any(|b| vitral_core::tasks::is_paper(b))
+    }
+    /// They have been offered a place beside the start button, and the pointer is still there.
+    fn lodged(&mut self, n: usize, at: (i32, i32)) -> bool {
+        let Some(new) = self.st.guests.clone() else { return false };
+        let s = &self.screens[n];
+        let (x, y) = s.point(at.0, at.1);
+        let Some((slot @ Slot::Bar(Island::Apps), place)) = s.hit(x, y) else { return false };
+        let here = match place.and_then(|p| s.spot(slot, p)).map(|s| &s.0.act) {
+            // Not one that had been there already: that is an app like the others.
+            Some(Act::App(id)) => new.contains(id) && !self.st.pins().contains(id),
+            // The dock grew, and what was beside the start button may be under the pointer now.
+            _ => true,
+        };
+        if let (true, Some(id)) = (here, new.iter().find(|i| !self.st.pins().contains(i))) {
+            self.make_room(n, id, 0.0);
+        }
+        here
+    }
 
     pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
         let Some(n) = self.index(h) else { return };
+        if self.st.disc.is_some() {
+            return self.wheel_over(n, at);
+        }
         match at {
             Some((x, y)) => {
                 self.at_the_edge(n);
                 let pixel = (self.screens[n].m.x + x, self.screens[n].m.y + y);
-                self.bring(self.brought.clone(), pixel);
+                if !self.papers() {
+                    self.bring(self.brought.clone(), pixel);
+                } else if !self.lodged(n, (x, y)) {
+                    self.host(None);
+                }
+                self.carried(pixel);
                 let (x, y) = self.screens[n].point(x, y);
                 let on_pill = matches!(self.screens[n].hit(x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                if on_pill && self.keeps && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
                     }
                 }
-                self.cancel(Tick::Unhover);
+                // Those leave when the pointer does, as without anything in hand.
+                if !matches!(self.panel(), Some(What::Windows(_))) {
+                    self.cancel(Tick::Unhover);
+                }
             }
             None => {
+                self.carried_off();
                 self.host(None);
                 self.after(Tick::Unhover, 350)
             }
@@ -2142,6 +2314,15 @@ impl App {
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
         use vitral_core::stash::StashKind;
+        if self.st.disc.is_some() {
+            return self.wheel_drop();
+        }
+        self.carried_off();
+        self.hide_tip();
+        // Let go of too early, on the way to a window.
+        if matches!(self.panel(), Some(What::Switcher | What::Windows(_))) {
+            return self.after(Tick::Unhover, 350);
+        }
         if self.take_in() {
             // On the dock it is pinned, not kept.
         } else if !files.is_empty() {

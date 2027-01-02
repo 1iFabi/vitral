@@ -23,10 +23,12 @@ pub mod stained;
 pub mod stash;
 pub mod store;
 pub mod tasks;
+pub mod tiling;
 pub mod toast;
 pub mod tray_menu;
 pub mod usage;
 pub mod walls;
+pub mod wheel;
 pub mod widgets;
 
 pub use vitral_shapes::{color, geom, rect, Rect};

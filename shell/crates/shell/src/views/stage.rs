@@ -8,7 +8,7 @@ use crate::views;
 use vitral_compose::{Bitmap, Painter};
 use vitral_core::agents::Phase;
 use vitral_core::color::Color;
-use vitral_core::config::{Agents, Config, Cut, Glass, Hide, Island, Part};
+use vitral_core::config::{Agents, Config, Glass, Hide, Island, LightGlass, Part};
 use vitral_core::i18n::{spanish, tr};
 use vitral_core::{rect, Rect};
 use std::rc::Rc;
@@ -79,25 +79,8 @@ pub fn draw(ui: &mut Ui, p: Page, r: Rect) {
             let menu = Shown("menu", "win-menu", tr("Menu of the desktop and folders"), cfg.general.desktop_menu, |c| c.general.desktop_menu ^= true);
             kept(vec![files, peek, menu], ui)
         }
-        Page::Tools => {
-            let keys = |c| super::caps::combo(cfg.general.combo(c), "+");
-            let (copied, fan) = (keys(Cut::Clips), keys(Cut::Walls));
-            // It has nothing to show unless what is copied is remembered.
-            let turn = |c: &mut Config| {
-                let on = c.feeds.clipboard && c.general.clips_key;
-                (c.general.clips_key, c.feeds.clipboard) = (!on, c.feeds.clipboard || !on);
-            };
-            let clips = Shown("clips", "win-clips", &copied, cfg.feeds.clipboard && cfg.general.clips_key, turn);
-            let (key, turn): (_, fn(&mut Config)) =
-                if cfg.general.only { (cfg.general.search_key, |c| c.general.search_key ^= true) } else { (cfg.general.win_key, |c| c.general.win_key ^= true) };
-            let mut v = vec![Shown("start", "win-start", tr("Windows key"), key, turn), Shown("alttab", "win-alttab", "Alt+Tab", cfg.general.alt_tab, |c| c.general.alt_tab ^= true)];
-            if !cfg.general.only {
-                v.push(Shown("volume", "win-volume", tr("Volume keys"), cfg.general.media_keys, |c| c.general.media_keys ^= true));
-            }
-            v.push(Shown("fan", "", &fan, cfg.general.fan, |c| c.general.fan ^= true));
-            v.push(clips);
-            kept(v, ui)
-        }
+        // It has its own.
+        Page::Tools => {}
         // Lists, over all the room there is.
         Page::Keys | Page::Links => {}
         Page::Ai => {
@@ -136,10 +119,17 @@ fn wall(ui: &mut Ui, r: Rect) {
         None => ui.p.fill(r, ROUND, ui.c.well),
     }
 }
-/// What is behind the glass: the wallpaper out of focus, and where all of it is.
+/// Whether the glass is the clear liquid one, which leaves what is behind in focus.
+fn clear(st: &State) -> bool {
+    st.cfg.look.glass == Glass::Liquid && !st.cfg.look.frosted()
+}
+/// What is behind the glass: the wallpaper, out of focus or not, and where all of it is.
 struct Behind(Option<Rc<Bitmap>>, Rect);
 impl Behind {
     fn new(ui: &Ui, r: Rect) -> Behind {
+        if clear(ui.st) {
+            return Behind(sharp(ui), r);
+        }
         let small = ui.st.wallpaper.clone();
         let soft = small.as_ref().and_then(|b| ui.st.icon(&format!("{}{:p}", crate::icons::SOFT, Rc::as_ptr(b))));
         Behind(soft.or(small).filter(|_| ui.st.cfg.look.glass != Glass::Solid), r)
@@ -164,9 +154,22 @@ fn piece(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, behind: &Behi
     match &behind.0 {
         Some(b) => {
             p.image_in(b, behind.1, r, q, 1.0);
-            let more = if matches!(w, What::Island(_)) { 0.0 } else { 0.15 };
-            let tint = |c: Color| c.alpha((c.a + more).min(1.0));
-            p.fill_gradient(r, q, &[(0.0, tint(st.pal.tint.0)), (1.0, tint(st.pal.tint.1))], false);
+            let look = &st.cfg.look;
+            // The shader of clear liquid glass is not here: near enough, for a small picture.
+            let veil = match look.light(st.pal.dark) {
+                _ if !clear(st) => None,
+                _ if st.pal.dark => Some(st.pal.glass.mix(Color::BLACK, 0.7).alpha(0.4)),
+                Some(LightGlass::Strong) => Some(st.pal.glass.alpha(0.35)),
+                Some(LightGlass::Soft) => Some(st.pal.glass.alpha(0.2)),
+                _ => Some(Color::WHITE.alpha(0.3)),
+            };
+            // Nothing is held back here, so panels get the usual veil.
+            let pal = if matches!(w, What::Island(_)) { st.pal } else { st.pal.panel(false) };
+            let tint = veil.map_or(pal.tint, |v| (v, v));
+            p.fill_gradient(r, q, &[(0.0, tint.0), (1.0, tint.1)], false);
+            if look.glass == Glass::Liquid {
+                p.stroke(r, q, 2.0, Color::WHITE.alpha(if clear(st) { 0.4 } else { 0.2 }));
+            }
         }
         None => p.fill(r, q, st.pal.solid),
     }
