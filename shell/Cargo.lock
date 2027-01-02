@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "vitral-compose"
-version = "2.4.2"
+version = "2.5.0"
 dependencies = [
  "vitral-core",
  "vitral-motion",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "vitral-core"
-version = "2.4.2"
+version = "2.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -549,11 +549,11 @@ dependencies = [
 
 [[package]]
 name = "vitral-motion"
-version = "2.4.2"
+version = "2.5.0"
 
 [[package]]
 name = "vitral-platform"
-version = "2.4.2"
+version = "2.5.0"
 dependencies = [
  "serde_json",
  "vitral-core",
@@ -564,14 +564,14 @@ dependencies = [
 
 [[package]]
 name = "vitral-shapes"
-version = "2.4.2"
+version = "2.5.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "vitral-shell"
-version = "2.4.2"
+version = "2.5.0"
 dependencies = [
  "serde_json",
  "vitral-compose",
