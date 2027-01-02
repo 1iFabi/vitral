@@ -121,6 +121,11 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         e.to_string()
     })
 }
+/// The one before takes its place again, also where whoever looks for viruses has taken the new one away.
+fn back(exe: &Path, old: &Path) -> std::io::Result<()> {
+    std::fs::rename(exe, new(exe)).or_else(|e| if exe.exists() { Err(e) } else { Ok(()) })?;
+    std::fs::rename(old, exe)
+}
 /// Right after an update the program before it still watches over this one, and Windows keeps the file of whatever is running.
 fn make_room(old: &Path, time: Duration) {
     let since = Instant::now();
@@ -180,7 +185,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     }
     // Its guard may still be busy with the taskbar, so the file can be renamed but not deleted.
     let _ = std::fs::remove_file(new(&exe));
-    if std::fs::rename(&exe, new(&exe)).and_then(|_| std::fs::rename(&me, &exe)).is_ok() {
+    if back(&exe, &me).is_ok() {
         let mut m: Memory = store::load(&memory_file());
         m.failed = version.into();
         let _ = store::save(&memory_file(), &m);
@@ -213,6 +218,22 @@ mod tests {
         make_room(&old, Duration::from_secs(20));
         assert!(!old.exists());
         t.join().unwrap();
+    }
+    #[test]
+    fn the_one_before_comes_back_even_if_the_new_one_is_gone() {
+        let dir = std::env::temp_dir().join(format!("vitral-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("vitral-shell.exe");
+        for there in [true, false] {
+            std::fs::write(old(&exe), "the one before").unwrap();
+            let _ = std::fs::remove_file(&exe);
+            if there {
+                std::fs::write(&exe, "the new one").unwrap();
+            }
+            back(&exe, &old(&exe)).unwrap();
+            assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the one before");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
     /// Something that is not the program must leave the running one alone.
     #[test]

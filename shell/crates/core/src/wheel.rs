@@ -117,7 +117,9 @@ fn formats(e: &str) -> &'static [&'static str] {
     match kind(e) {
         Some(Kind::Picture) => &["jpg", "png", "webp", "avif", "tiff", "bmp"],
         Some(Kind::Sound) => &["mp3", "m4a", "wav", "flac", "ogg", "opus", "aiff", "wma"],
-        Some(Kind::Film | Kind::Gif) => &["mp4", "mov", "mkv", "webm", "avi", "wmv", "gif", "mp3"],
+        Some(Kind::Film) => &["mp4", "mov", "mkv", "webm", "avi", "wmv", "gif", "mp3"],
+        // It has no sound.
+        Some(Kind::Gif) => &["mp4", "mov", "mkv", "webm", "avi", "wmv"],
         Some(Kind::Words) => &["pdf", "docx", "odt", "rtf", "html", "md", "txt"],
         Some(Kind::Sheet) => &["xlsx", "pdf", "csv", "html"],
         Some(Kind::Pdf) => &["docx", "txt"],
@@ -201,7 +203,8 @@ pub fn ffmpeg(what: Do, e: &str) -> Option<(Vec<&'static str>, String)> {
                 "wma" => &["-vn -c:a wmav2 -b:a 192k"],
                 "mp4" => &[H264, "-movflags +faststart"],
                 "mov" | "mkv" => &[H264],
-                "webm" => &["-c:v libvpx-vp9 -crf 32 -b:v 0 -c:a libopus -b:a 128k"],
+                // A GIF has colours that it does not take.
+                "webm" => &["-c:v libvpx-vp9 -crf 32 -b:v 0 -pix_fmt yuv420p -c:a libopus -b:a 128k"],
                 "avi" => &["-c:v mpeg4 -q:v 3 -vf scale=trunc(iw/2)*2:trunc(ih/2)*2 -c:a libmp3lame -q:a 2"],
                 "wmv" => &["-c:v wmv2 -q:v 3 -vf scale=trunc(iw/2)*2:trunc(ih/2)*2 -c:a wmav2 -b:a 192k"],
                 "gif" => &["-an -loop 0 -vf fps=15,scale='min(640,iw)':-2:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"],
@@ -217,6 +220,8 @@ pub fn ffmpeg(what: Do, e: &str) -> Option<(Vec<&'static str>, String)> {
         ),
         Do::Clean => (&["-map 0 -map_metadata -1 -map_chapters -1 -c copy"], e),
         // It works at 192 kHz inside.
+        // That one knows no quality, only how much it may take.
+        Do::Level if e == "opus" => (&["-vn -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 48000 -b:a 160k"], e),
         Do::Level => (&["-vn -af loudnorm=I=-16:TP=-1.5:LRA=11 -ar 48000 -q:a 2"], e),
         _ => return None,
     };

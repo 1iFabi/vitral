@@ -171,6 +171,8 @@ pub struct Palette {
     pub tint: (Color, Color),
     /// What is behind is held back first, for letters to be read on it: see `panel`.
     pub held: bool,
+    /// How much of clear liquid glass its tint covers, 0–1: it looks through more than any other.
+    pub cover: f32,
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
     pub rim: Color,
@@ -207,6 +209,7 @@ impl Palette {
                 label,
                 tint: (surface.alpha(strength), surface.alpha(strength)),
                 held: false,
+                cover: 0.0,
                 solid: surface,
                 rim: Color::WHITE.alpha(0.3),
                 good: rgb(0x4ade80),
@@ -242,6 +245,7 @@ impl Palette {
                 label,
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(1.0))),
                 held: false,
+                cover: 0.0,
                 solid: Color::from_hsl(h, 0.16, 0.95),
                 rim: Color::WHITE.alpha(0.7),
                 good: rgb(0x16a34a),

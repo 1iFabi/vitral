@@ -300,9 +300,15 @@ impl Glass {
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        // Clear liquid glass takes its colour in the shader: only a stronger tint than the least covers it.
+        // Clear liquid glass takes its colour in the shader: only a stronger tint than the least covers it, and what one chose.
         let least = if p.dark { 0.3 } else { 0.566 };
-        let thin = |t: Color| if matches!(s.backdrop, Backdrop::Liquid(_, true)) { t.alpha(((t.a - least).max(0.0) / (0.95 - least)).powi(2).min(1.0)) } else { t };
+        let thin = |t: Color| {
+            if !matches!(s.backdrop, Backdrop::Liquid(_, true)) {
+                return t;
+            }
+            let a = ((t.a - least).max(0.0) / (0.95 - least)).powi(2).min(1.0);
+            t.alpha(a + (1.0 - a) * p.cover)
+        };
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(thin(p.tint.0)))?)?;
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(thin(p.tint.1)))?)?;
         self.tint.SetBrush(&tint)?;

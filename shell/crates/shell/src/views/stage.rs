@@ -167,6 +167,7 @@ fn piece(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, behind: &Behi
             let pal = if matches!(w, What::Island(_)) { st.pal } else { st.pal.panel(false) };
             let tint = veil.map_or(pal.tint, |v| (v, v));
             p.fill_gradient(r, q, &[(0.0, tint.0), (1.0, tint.1)], false);
+            p.fill(r, q, pal.tint.0.alpha(pal.cover));
             if look.glass == Glass::Liquid {
                 p.stroke(r, q, 2.0, Color::WHITE.alpha(if clear(st) { 0.4 } else { 0.2 }));
             }

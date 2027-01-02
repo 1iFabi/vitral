@@ -55,6 +55,10 @@ pub fn run(args: &[String]) -> Result<()> {
                 _ => Glass::Liquid,
             };
             st.cfg.look.set_glass(glass, g == "frosted");
+            // `sheer=0.5`: how much shows through it.
+            if let Some(v) = val("sheer").and_then(|v| v.parse().ok()) {
+                st.cfg.look.set_sheer(v);
+            }
             st.pal = st.cfg.look.palette(!has("light"), st.accent);
         }
         // `cover=picture.jpg`, `played=0.5` and `title=Slow_rivers` for the song.

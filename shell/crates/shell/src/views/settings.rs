@@ -178,6 +178,8 @@ struct Tile<'x> {
     name: &'x str,
     sub: &'x str,
     on: bool,
+    /// How much shows through it can be chosen, right there once it is the one.
+    sheer: bool,
     act: Act,
 }
 enum Pic {
@@ -488,6 +490,18 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         }
         room
     }
+    /// How much shows through the glass that is chosen, in the place of what it says about itself. Whether it is that one.
+    fn sheer(&mut self, t: &Tile, q: Rect, tall: f32) -> bool {
+        if !(t.on && t.sheer) {
+            return false;
+        }
+        let (v, c) = (self.ui.st.cfg.look.sheer(), self.ui.c);
+        let a = rect(q.x + 14.0, q.y + tall + 36.0, q.w - 28.0, 20.0);
+        self.ui.text(tr("Transparency"), a, 12.5, 400, c.dim);
+        self.ui.right(&format!("{:.0} %", v * 100.0), a, 12.5, 600, c.text);
+        self.ui.slider(rect(a.x, a.bottom() + 3.0, a.w, 22.0), v, None, tr("Transparency"), Slide::Sheer);
+        true
+    }
     /// Whether an island has something to choose, and whether that is still missing.
     fn options(&self, i: Island) -> Option<bool> {
         let st = self.ui.st;
@@ -656,7 +670,8 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
     }
     /// Choices side by side, each with what it looks like. `one`: only one of them can be on.
     fn tiles(&mut self, title: &str, one: bool, all: Vec<Tile>) {
-        let words: Vec<_> = std::iter::once(title).chain(all.iter().flat_map(|t| [t.name, t.sub])).collect();
+        let sheer = [tr("Transparency"), tr("How much of what is behind shows")].into_iter().filter(|_| all.iter().any(|t| t.sheer));
+        let words: Vec<_> = std::iter::once(title).chain(all.iter().flat_map(|t| [t.name, t.sub])).chain(sheer).collect();
         if !self.wanted(&words) {
             return;
         }
@@ -674,7 +689,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
             // Two of them would be giants.
             let w = (self.a.w - GAP * (most.min(all.len()) - 1) as f32) / most.min(all.len()) as f32;
             let sh = self.ui.p.shared();
-            let below = row.iter().map(|t| if t.sub.is_empty() { 0.0 } else { sh.measure(t.sub, 12.0, 400, Some(w - 28.0)).1 + 8.0 }).fold(0.0, f32::max);
+            let below = row.iter().map(|t| if t.sub.is_empty() { 0.0 } else { sh.measure(t.sub, 12.0, 400, Some(w - 28.0)).1 + 8.0 }).fold(if row.iter().any(|t| t.sheer) { SHEER } else { 0.0 }, f32::max);
             let tall = (w * 0.56).min(150.0);
             let r = self.a.cut_top(tall + 40.0 + below + GAP);
             if self.dry {
@@ -688,6 +703,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
                 s.detail = [title, t.sub].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(", ");
                 if !self.ui.p.sees(q) {
                     self.knobs(t, q, tall);
+                    self.sheer(t, q, tall);
                     continue;
                 }
                 let c = self.ui.c;
@@ -709,7 +725,9 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
                 let room = 48.0 + self.knobs(t, q, tall);
                 let name = if matches!(t.pic, Pic::Island(Island::Ai)) && room > 80.0 { tr("AI") } else { t.name };
                 self.ui.text(name, rect(q.x + 38.0, q.y + tall + 6.0, q.w - room, 28.0), 13.5, if t.on { 600 } else { 400 }, if off { c.dim } else { c.text });
-                self.ui.para(t.sub, rect(q.x + 14.0, q.y + tall + 38.0, w - 28.0, below), 12.0, c.faint);
+                if !self.sheer(t, q, tall) {
+                    self.ui.para(t.sub, rect(q.x + 14.0, q.y + tall + 38.0, w - 28.0, below), 12.0, c.faint);
+                }
             }
         }
     }
@@ -717,6 +735,8 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
 
 /// The two edges an island can be at, the one where it is lit.
 const EDGES: f32 = 64.0;
+/// The room [`List::sheer`] takes under the name of a tile.
+const SHEER: f32 = 52.0;
 fn edges(ui: &mut Ui, i: Island, r: Rect) {
     let low = ui.st.cfg.bar.below.contains(&i);
     let r = r.center(EDGES, 28.0);
@@ -977,10 +997,10 @@ fn look_rows(l: &mut List) {
         open(l);
     }
     l.section(tr("Colours"));
-    let theme = |pic, name, t: Theme| Tile { pic: Pic::Shown(pic), name, sub: "", on: cfg.look.theme == t, act: Act::Set(Rc::new(move |c| c.look.theme = t)) };
+    let theme = |pic, name, t: Theme| Tile { pic: Pic::Shown(pic), name, sub: "", on: cfg.look.theme == t, sheer: false, act: Act::Set(Rc::new(move |c| c.look.theme = t)) };
     l.tiles(tr("Theme"), true, vec![theme("dark", tr("Dark"), Theme::Dark), theme("light", tr("Light"), Theme::Light), theme("auto", tr("Like Windows"), Theme::Auto)]);
     accent(l);
-    let glass = |pic, name, sub, t: Glass, frosted: bool| Tile { pic: Pic::Shown(pic), name, sub, on: (cfg.look.glass, cfg.look.frosted()) == (t, frosted), act: Act::Set(Rc::new(move |c| c.look.set_glass(t, frosted))) };
+    let glass = |pic, name, sub, t: Glass, frosted: bool| Tile { pic: Pic::Shown(pic), name, sub, on: (cfg.look.glass, cfg.look.frosted()) == (t, frosted), sheer: t != Glass::Solid, act: Act::Set(Rc::new(move |c| c.look.set_glass(t, frosted))) };
     l.tiles(
         tr("Background"),
         true,
@@ -995,19 +1015,13 @@ fn look_rows(l: &mut List) {
     if cfg.look.light(st.pal.dark).is_some() {
         l.pick(tr("Colour of light glass"), tr("How much of your colour it shows in the light theme"), picks!(cfg.look.light, look.light; tr("White") => LightGlass::White, tr("Soft") => LightGlass::Soft, tr("Intense") => LightGlass::Strong));
     }
-    if cfg.look.sheer() {
-        if let Some(q) = l.row(tr("Transparency"), tr("How much of what is behind shows"), 230.0) {
-            let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-            l.ui.slider(r, (0.95 - cfg.look.tint) / 0.65, None, tr("Transparency"), Slide::Sheer);
-        }
-    }
     l.section(tr("Letters and size"));
     l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
     l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
     l.section(tr("Motion"));
     let style = |springy: bool, name, sub| {
         let to = if springy { MotionStyle::Springy } else { MotionStyle::Calm };
-        Tile { pic: Pic::Motion(springy), name, sub, on: cfg.look.style == to, act: Act::Set(Rc::new(move |c| c.look.style = to)) }
+        Tile { pic: Pic::Motion(springy), name, sub, on: cfg.look.style == to, sheer: false, act: Act::Set(Rc::new(move |c| c.look.style = to)) }
     };
     let all = vec![
         style(true, tr("Springy"), tr("Panels, menus and the music open with a bounce, icons hop when you open an app and screenshots fly into the pill.")),
@@ -1103,7 +1117,7 @@ fn islands_rows(l: &mut List) {
     let free = || Island::ALL.iter().copied().filter(|i| !i.fixed());
     let tile = |i: Island| {
         let on = cfg.bar.order.contains(&i);
-        Tile { pic: Pic::Island(i), name: island_name(i), sub: "", on, act: Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })) }
+        Tile { pic: Pic::Island(i), name: island_name(i), sub: "", on, sheer: false, act: Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })) }
     };
     l.tiles("", false, free().map(tile).collect());
     if l.find.is_some() {
@@ -1272,6 +1286,9 @@ fn alerts_rows(l: &mut List) {
     let quiet: Vec<Pick> = quiet.iter().map(|(name, on, set)| (name.as_str(), *on, set.clone())).collect();
     l.pick(tr("Do not disturb"), tr("The same as “Quiet” in the quick settings; new ones wait in the home panel"), &quiet);
     l.pictured(tr("Show in the pill"), tr("What other programs tell"), cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+    if cfg.alerts.in_pill {
+        l.toggle(tr("Without repeating them in Windows"), tr("Otherwise each one comes out twice: in the pill and at the bottom right"), cfg.alerts.once, |c| c.alerts.once ^= true);
+    }
     if cfg.feeds.clipboard && cfg.feeds.clipboard_pictures {
         l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
     } else {
@@ -1321,11 +1338,10 @@ fn alerts_rows(l: &mut List) {
             }
         }
     }
-    l.section("Windows");
     if st.notes_denied {
+        l.section("Windows");
         l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
     }
-    l.button(tr("Windows shows its own banners too"), tr("You can switch them off there"), tr("Open settings"), Act::Url("ms-settings:notifications".into()));
 }
 fn search_rows(l: &mut List) {
     let cfg = &l.ui.st.cfg;
@@ -1410,7 +1426,7 @@ fn tool_rows(l: &mut List, t: Tool) {
         }
         Tool::Tabs => {
             let now = cfg.general.alt_tab_style;
-            let tile = |pic, name, sub, s| Tile { pic: Pic::Shown(pic), name, sub, on: now == s, act: Act::Set(Rc::new(move |c| c.general.alt_tab_style = s)) };
+            let tile = |pic, name, sub, s| Tile { pic: Pic::Shown(pic), name, sub, on: now == s, sheer: false, act: Act::Set(Rc::new(move |c| c.general.alt_tab_style = s)) };
             let all = vec![
                 tile("alttab", tr("Side by side"), tr("All windows as pictures, the latest first"), SwitchStyle::Grid),
                 tile("alttab-live", tr("The real window"), tr("The chosen one is seen where it is, the others wait below"), SwitchStyle::Live),

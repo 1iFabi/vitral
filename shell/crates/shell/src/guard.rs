@@ -1,5 +1,5 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
-//! Windows taskbar comes back, and so does the banner of the Snipping Tool.
+//! Windows taskbar comes back, and so do the banners of its notifications.
 use vitral_platform::{notify, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -26,11 +26,20 @@ pub fn detach(pid: u32) {
     spawn("--watch", pid);
 }
 
+/// How many times in a row it has ended right after its start. What it starts, this guard too, gets it from it.
+const AGAIN: &str = "VITRAL_AGAIN";
+/// Which try the next one is, if there is to be one.
+fn again(code: u32, lived: i64, tries: u32) -> Option<u32> {
+    let crashed = code == PANIC || code >= 0xC000_0000;
+    let n = if lived > 60 { 0 } else { tries + 1 };
+    (crashed && n <= 3).then_some(n)
+}
+
 /// The guard itself.
 pub fn watch(pid: u32) {
     let code = unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            notify::hide_snips(false);
+            notify::hide_banners(|_| false);
             notify::silence(&[]);
             return taskbar::restore();
         };
@@ -45,18 +54,20 @@ pub fn watch(pid: u32) {
     };
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
-        notify::hide_snips(false);
+        notify::hide_banners(|_| false);
         notify::silence(&[]);
         taskbar::restore();
     }
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);
     taskbar::settle();
-    // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
+    // Come back after a crash, but not in circles, and not when somebody ended it on purpose. Right after the computer was
+    // turned on not everything it needs may be there yet, so that it gets a few more chances.
     let (code, lived) = code;
-    if (code == PANIC || code >= 0xC000_0000) && lived > 60 {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new(exe).spawn();
+    if let Some(n) = again(code, lived, std::env::var(AGAIN).ok().and_then(|n| n.parse().ok()).unwrap_or(0)) {
+        std::thread::sleep(second * 4 * n);
+        if let (false, Ok(exe)) = (running(), std::env::current_exe()) {
+            let _ = Command::new(exe).env(AGAIN, n.to_string()).spawn();
         }
         return;
     }
@@ -102,5 +113,17 @@ pub fn ended(pid: u32, time: Duration) -> bool {
         let gone = WaitForSingleObject(p, time.as_millis() as u32) == WAIT_OBJECT_0;
         let _ = CloseHandle(p);
         gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn comes_back_but_not_for_ever() {
+        let broken = 0xC000_0005;
+        assert_eq!((again(PANIC, 3600, 2), again(broken, 5, 0), again(broken, 5, 2), again(broken, 5, 3)), (Some(0), Some(1), Some(3), None));
+        // Ended well, or from the Task Manager.
+        assert_eq!((again(0, 5, 0), again(1, 3600, 0)), (None, None));
     }
 }

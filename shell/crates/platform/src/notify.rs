@@ -31,8 +31,8 @@ pub struct Note {
 pub enum Event {
     /// The apps that sent some lately, as id and name, the latest first.
     Senders(Vec<(String, String)>),
-    /// Windows does not let us read them.
-    Denied,
+    /// Whether Windows lets us read them.
+    Access(bool),
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
 }
@@ -60,27 +60,37 @@ fn senders() -> Vec<(String, String)> {
 
 /// What the ids of the Snipping Tool begin with.
 pub const SNIPPING: &str = "Microsoft.ScreenSketch_";
-/// While the pill offers the screenshots, the banner Windows shows for the same one stays away. A mark of our own beside
-/// the setting of Windows says that it was us, so that it can be given back whatever happens to this process.
-pub fn hide_snips(hide: bool) {
+/// The warnings of Windows itself, alarms, and calls of the phone: there is something to press in them.
+const KEPT: [&str; 3] = ["Windows.", "Microsoft.WindowsAlarms_", "Microsoft.YourPhone_"];
+/// What the pill shows, Windows need not show in its corner as well. It still plays its sound and keeps the notification
+/// in its list. A mark of our own beside the setting of Windows says that it was us, so that it can be given back whatever
+/// happens to this process.
+pub fn hide_banners(hide: impl Fn(&str) -> bool) {
+    hide_in(SETTINGS, hide);
+}
+// shortcut: only the ids without a backslash, a few old programs have their path as one; go through the keys below when somebody meets it.
+fn hide_in(settings: &str, hide: impl Fn(&str) -> bool) {
     const BANNER: &str = "ShowBanner";
     const OURS: &str = "HiddenByVitral";
-    let key = format!(r"{SETTINGS}\{SNIPPING}8wekyb3d8bbwe!App");
-    let shown = reg_u32(HKEY_CURRENT_USER, &key, BANNER) != Some(0);
-    let ours = reg_u32(HKEY_CURRENT_USER, &key, OURS).is_some();
-    match (hide, ours, shown) {
-        // With the mark first, a banner is never hidden without anybody knowing why.
-        (true, false, true) => {
-            if reg_set_u32(HKEY_CURRENT_USER, &key, OURS, 1).is_ok() {
-                let _ = reg_set_u32(HKEY_CURRENT_USER, &key, BANNER, 0);
+    // That one is known before its first notification.
+    for id in reg_keys(HKEY_CURRENT_USER, settings).into_iter().chain([format!("{SNIPPING}8wekyb3d8bbwe!App")]) {
+        let key = format!(r"{settings}\{id}");
+        let shown = reg_u32(HKEY_CURRENT_USER, &key, BANNER) != Some(0);
+        let ours = reg_u32(HKEY_CURRENT_USER, &key, OURS).is_some();
+        match (hide(&id) && !KEPT.iter().any(|k| id.starts_with(k)), ours, shown) {
+            // With the mark first, a banner is never hidden without anybody knowing why.
+            (true, false, true) => {
+                if reg_set_u32(HKEY_CURRENT_USER, &key, OURS, 1).is_ok() {
+                    let _ = reg_set_u32(HKEY_CURRENT_USER, &key, BANNER, 0);
+                }
             }
+            (false, true, false) => {
+                reg_delete(HKEY_CURRENT_USER, &key, BANNER);
+                reg_delete(HKEY_CURRENT_USER, &key, OURS);
+            }
+            // Hidden or shown by the user, in the settings of Windows: that stays.
+            _ => {}
         }
-        (false, true, false) => {
-            reg_delete(HKEY_CURRENT_USER, &key, BANNER);
-            reg_delete(HKEY_CURRENT_USER, &key, OURS);
-        }
-        // Hidden or shown by the user, in the settings of Windows: that stays.
-        _ => {}
     }
 }
 
@@ -234,11 +244,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
         post(Event::Senders(senders()));
-        let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
+        let Ok(l) = UserNotificationListener::Current() else { return post(Event::Access(false)) };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
-        if !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join())) {
-            post(Event::Denied);
-        }
+        let mut open = allowed(l.GetAccessStatus()) || allowed(l.RequestAccessAsync().and_then(|a| a.join()));
+        post(Event::Access(open));
         let (mut told, mut shown) = (Told::default(), Vec::<Note>::new());
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
@@ -262,7 +271,12 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
             }
-            if !allowed(l.GetAccessStatus()) {
+            let yes = allowed(l.GetAccessStatus());
+            if yes != open {
+                open = yes;
+                post(Event::Access(open));
+            }
+            if !open {
                 continue;
             }
             let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { continue };
@@ -306,6 +320,33 @@ mod tests {
     }
     fn ids(v: &[Note]) -> Vec<u32> {
         v.iter().map(|n| n.id).collect()
+    }
+    #[test]
+    fn a_hidden_banner_comes_back() {
+        let root = format!(r"Software\VitralTestBanner{}", std::process::id());
+        let key = |id: &str| format!(r"{root}\{id}");
+        let banner = |id: &str| reg_u32(HKEY_CURRENT_USER, &key(id), "ShowBanner");
+        let all = || ["chat", "muted", "off", "Windows.Defender.SecurityCenter"].map(banner);
+        for id in ["chat", "muted", "Windows.Defender.SecurityCenter"] {
+            reg_set_u32(HKEY_CURRENT_USER, &key(id), "x", 1).unwrap();
+        }
+        reg_set_u32(HKEY_CURRENT_USER, &key("off"), "ShowBanner", 0).unwrap();
+        hide_in(&root, |id| id != "muted");
+        let hidden = all();
+        hide_in(&root, |id| id != "muted");
+        let again = all();
+        hide_in(&root, |_| false);
+        let back = all();
+        // Wanted back by the user, in the settings of Windows: not hidden once more.
+        hide_in(&root, |id| id == "chat");
+        reg_set_u32(HKEY_CURRENT_USER, &key("chat"), "ShowBanner", 1).unwrap();
+        hide_in(&root, |id| id == "chat");
+        let wanted = banner("chat");
+        crate::util::reg_delete_tree(HKEY_CURRENT_USER, &root);
+        assert_eq!(hidden, [Some(0), None, Some(0), None]);
+        assert_eq!(again, hidden);
+        assert_eq!(back, [None, None, Some(0), None], "what the user had hidden stays hidden");
+        assert_eq!(wanted, Some(1));
     }
     #[test]
     fn a_silenced_app_gets_its_sound_back() {

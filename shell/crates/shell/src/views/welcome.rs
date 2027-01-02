@@ -539,7 +539,7 @@ fn news(ui: &mut Ui, step: u8) {
     if step == LAST_NEWS {
         let all = [
             (tr("Extract and compress with a right click"), tr("On the files of the desktop and of your folders, without another program.")),
-            (tr("Glass as clear as you like"), tr("On Frosted, Live and Wallpaper glass: Settings > Appearance.")),
+            (tr("Glass as clear as you like"), tr("Liquid, Frosted, Live and Wallpaper, each with its own: Settings > Appearance.")),
             (tr("When your AI is back"), tr("In how long or at what time, as you prefer: Settings > AI limits.")),
             (tr("Pin an app by dragging it"), tr("Drag its shortcut to the dock, wait until it tells you, and let go.")),
             (tr("Shortcuts of your own"), tr("The wallpapers now open with Win+Shift+W. Change it in Settings > Shortcuts.")),

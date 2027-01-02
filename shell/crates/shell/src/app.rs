@@ -1782,11 +1782,12 @@ impl App {
         self.look_around();
     }
 
-    /// A screenshot goes to the pill, as a picture or as a message, and then Windows need not show it in its corner as well.
-    fn hide_snips(&self) {
+    /// What goes to the pill, a screenshot too, Windows need not show in its corner as well.
+    fn hide_banners(&self) {
         if !self.run.trial && !self.run.hands_off {
-            let a = &self.st.cfg.alerts;
-            notify::hide_snips(self.offers_shots() || a.in_pill && !a.muted.iter().any(|m| m.starts_with(notify::SNIPPING)));
+            let (a, shots) = (&self.st.cfg.alerts, self.offers_shots());
+            let told = a.in_pill && a.once && !self.st.notes_denied;
+            notify::hide_banners(|id| shots && id.starts_with(notify::SNIPPING) || told && !a.muted.iter().any(|m| m == id));
         }
     }
     /// Show the keys of a shortcut. Not a reason to paint anything else, so it does not go through `dirty`.
@@ -1823,7 +1824,7 @@ impl App {
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
         self.take_keys();
-        self.hide_snips();
+        self.hide_banners();
         self.own_sounds();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
@@ -2631,11 +2632,18 @@ impl App {
 
     fn notes(&mut self, e: notify::Event) {
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Access(yes) => {
+                self.st.notes_denied = !yes;
+                self.hide_banners();
+            }
             notify::Event::Senders(v) => self.st.senders = v,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                // Windows knows a program only since its first one.
+                if !new.is_empty() {
+                    self.hide_banners();
+                }
                 // One that was read elsewhere in the meantime does not come back.
                 self.st.under.retain(|t| t.note.id == 0 || self.st.notes.iter().any(|n| n.id == t.note.id));
                 // Pictures of people go when their messages do.
@@ -3025,8 +3033,8 @@ impl App {
         if !self.offers_shots() {
             self.drop_shot();
         }
-        if (was.alerts.shots, was.alerts.in_pill, &was.alerts.muted, &was.feeds) != (now.alerts.shots, now.alerts.in_pill, &now.alerts.muted, &now.feeds) {
-            self.hide_snips();
+        if (was.alerts.shots, was.alerts.in_pill, was.alerts.once, &was.alerts.muted, &was.feeds) != (now.alerts.shots, now.alerts.in_pill, now.alerts.once, &now.alerts.muted, &now.feeds) {
+            self.hide_banners();
         }
         if was.alerts.sounds != now.alerts.sounds {
             self.own_sounds();
@@ -3121,7 +3129,7 @@ impl App {
         tray::stop();
         self.screens.clear();
         if !self.run.trial && !self.run.hands_off {
-            notify::hide_snips(false);
+            notify::hide_banners(|_| false);
             notify::silence(&[]);
         }
         if !self.run.trial {

@@ -391,7 +391,17 @@ fn one(what: Do, path: &str, office: Office) -> Result<Done, Stop> {
             let mut d = match who {
                 By::Word | By::Excel => {
                     let to = free(path, end);
-                    match office::convert(if who == By::Word { office::App::Word } else { office::App::Excel }, path, &to, LIMIT) {
+                    // A PDF that Word was once stopped with it asks about for ever, unseen. It knows it by its path.
+                    let copy = (who == By::Word && e == "pdf").then(|| scratch("pdf"));
+                    if let Some(c) = &copy {
+                        fs::copy(path, c).map_err(text)?;
+                    }
+                    let from = copy.as_ref().map_or(path.into(), |c| c.to_string_lossy());
+                    let r = office::convert(if who == By::Word { office::App::Word } else { office::App::Excel }, &from, &to, LIMIT);
+                    if let Some(c) = &copy {
+                        let _ = fs::remove_file(c);
+                    }
+                    match r {
                         Ok(()) if Path::new(&to).is_file() => Done { files: vec![to], note: "" },
                         // Installed, but of no use: then as if it were not.
                         Err(office::Trouble::Absent) => return one(what, path, Office::default()),
@@ -624,7 +634,13 @@ fn ffmpeg(what: Do, path: &str, e: &str) -> Result<String, Stop> {
     if !out.status.success() {
         let _ = fs::remove_file(&to);
         let said = String::from_utf8_lossy(&out.stderr);
-        return Err(said.lines().rfind(|l| !l.trim().is_empty()).unwrap_or(tr("The file is damaged")).into());
+        // Its own words are for those who write programs.
+        return Err(match said.lines().rfind(|l| !l.trim().is_empty()) {
+            _ if said.contains("does not contain any stream") => tr("It has no sound"),
+            _ if said.contains("Invalid data found when processing input") || said.contains("moov atom not found") || said.contains("End of file") => tr("The file is damaged, or not what its name says"),
+            l => l.unwrap_or(tr("The file is damaged")),
+        }
+        .into());
     }
     Ok(smaller(what, path, to)?)
 }
@@ -874,15 +890,44 @@ mod tests {
         let d = folder("all");
         let make = |args: &str, name: &str| {
             let to = d.join(name).to_str().unwrap().to_string();
-            let ok = Command::new(&exe).args(["-hide_banner", "-loglevel", "error", "-y"]).args(args.split(' ')).arg(&to).stdin(Stdio::null()).output().unwrap();
+            let ok = Command::new(&exe).creation_flags(CREATE_NO_WINDOW.0).args(["-hide_banner", "-loglevel", "error", "-y"]).args(args.split(' ')).arg(&to).stdin(Stdio::null()).output().unwrap();
             assert!(ok.status.success(), "{name}: {ok:?}");
             to
         };
-        let film = make("-f lavfi -i testsrc=s=321x241:d=1 -f lavfi -i sine=d=1 -shortest -crf 0 -pix_fmt yuv444p", "película.mp4");
-        let sound = make("-f lavfi -i sine=d=3", "canción.wav");
-        let photo = make("-f lavfi -i testsrc=s=3001x1501,noise=alls=40 -frames:v 1", "foto.png");
+        let film = "-f lavfi -i testsrc=s=321x241:d=1 -f lavfi -i sine=d=1 -shortest";
+        let even = "-f lavfi -i testsrc=s=320x240:d=1 -f lavfi -i sine=d=1 -shortest";
+        let photo = "-f lavfi -i testsrc=s=3001x1501,noise=alls=40 -frames:v 1";
+        // From every ending there is, as other programs write it.
+        let mut from = vec![make(&format!("{film} -crf 0 -pix_fmt yuv444p"), "película.mp4"), make(&format!("{even} -c:v wmv2 -c:a wmav2"), "película.wmv"), make("-f lavfi -i testsrc=s=321x241:d=1", "película.gif")];
+        from.extend(["m4v", "mov", "mkv", "webm", "avi"].map(|e| make(even, &format!("película.{e}"))));
+        from.extend(["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "aif", "aiff", "wma"].map(|e| make("-f lavfi -i sine=d=3 -metadata title=Ñandú -ac 2 -ar 48000", &format!("canción.{e}"))));
+        from.extend(["png", "jpg", "jpeg", "webp", "tif", "tiff", "avif", "bmp"].map(|e| make(photo, &format!("foto.{e}"))));
+        // A song with its cover, which is a film to FFmpeg.
+        let cover = ["canción.mp3", "foto.jpg"].map(|n| d.join(n).to_str().unwrap().to_string());
+        from.extend(["mp3", "m4a", "flac"].map(|e| {
+            let to = d.join(format!("carátula.{e}")).to_str().unwrap().to_string();
+            let o = Command::new(&exe).creation_flags(CREATE_NO_WINDOW.0).args(["-v", "error", "-y", "-i", &cover[0], "-i", &cover[1], "-map", "0:a", "-map", "1:v", "-c:v", "mjpeg", "-vf", "scale=300:-2", "-disposition:v:0", "attached_pic", &to]).output().unwrap();
+            assert!(o.status.success(), "{e}: {o:?}");
+            to
+        }));
+        // Of these Windows makes its own, in another folder.
+        from.extend(std::env::var("VITRAL_MORE").ok().and_then(|m| fs::read_dir(m).ok()).into_iter().flatten().flatten().map(|f| {
+            let to = d.join(f.file_name());
+            fs::copy(f.path(), &to).unwrap();
+            to.to_str().unwrap().to_string()
+        }));
+        let only = std::env::var("VITRAL_ONLY").unwrap_or_default();
+        from.retain(|f| f.contains(&only));
+        let long = |p: &str| {
+            let o = Command::new(&exe).creation_flags(CREATE_NO_WINDOW.0).args(["-hide_banner", "-i", p, "-map", "0", "-c", "copy", "-f", "null", "-"]).output().unwrap();
+            let s = String::from_utf8_lossy(&o.stderr).into_owned();
+            let t = s.rsplit("time=").next().and_then(|t| t.get(6..11)).and_then(|t| t.parse::<f32>().ok());
+            t.unwrap_or(0.0)
+        };
         let mut wrong = vec![];
-        for f in [&film, &sound, &photo] {
+        for f in &from {
+            let (still, was) = (wheel::ending(f), long(f));
+            let still = ["png", "jpg", "jpeg", "webp", "tif", "tiff", "avif", "bmp", "heic", "heif"].contains(&&*still);
             for o in [Mode::Convert, Mode::Tools].into_iter().flat_map(|m| wheel::offers(m, &[wheel::ending(f)])).filter(|o| *o != Do::Zip) {
                 // On a thread like the one it has in the program.
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -891,17 +936,46 @@ mod tests {
                 match rx.recv().unwrap() {
                     Ok(p) if size(&p) > 0 => {
                         // What was made can be read.
-                        let r = Command::new(&exe).args(["-v", "error", "-i", &p, "-f", "null", "-"]).output().unwrap();
-                        eprintln!("{o:?}: {} {}", name_of(&p), size(&p));
-                        if !r.status.success() {
-                            wrong.push(format!("{o:?}: {}", String::from_utf8_lossy(&r.stderr)));
+                        let r = Command::new(&exe).creation_flags(CREATE_NO_WINDOW.0).args(["-v", "error", "-i", &p, "-f", "null", "-"]).output().unwrap();
+                        let is = long(&p);
+                        eprintln!("{} {o:?}: {} {} {was} s, {is} s", name_of(f), name_of(&p), size(&p));
+                        if !still && (is - was).abs() > 0.35 {
+                            wrong.push(format!("{} {o:?}: {was} s became {is} s", name_of(f)));
+                        }
+                        if !r.status.success() || !r.stderr.is_empty() {
+                            wrong.push(format!("{} {o:?}: {}", name_of(f), String::from_utf8_lossy(&r.stderr)));
                         }
                     }
                     Ok(p) => wrong.push(format!("{o:?}: {p} is empty")),
+                    // These were made small.
+                    Err(Stop::Said(s)) if o == Do::Compress && s == "It cannot get any smaller" => {}
                     Err(e) => wrong.push(format!("{o:?} of {}: {e:?}", name_of(f))),
                 }
             }
         }
+        // What cannot work says why, in words for everybody, and leaves nothing behind.
+        let mute = make("-f lavfi -i testsrc=s=320x240:d=1", "muda.mp4");
+        let bad: Vec<String> = ["mal.mp4", "mal.mp3", "mal.png", "mal.webp", "mal.gif"].map(|n| d.join(n).to_str().unwrap().to_string()).into();
+        bad.iter().for_each(|p| fs::write(p, "nothing of the kind").unwrap());
+        let many = || fs::read_dir(&d).unwrap().count();
+        let before = many();
+        let (f, tx) = (bad.clone(), std::sync::mpsc::channel());
+        thread("wheel", move || {
+            let says = |p: &str, o| match one(o, p, Office::default()) {
+                Err(Stop::Said(s)) => s,
+                r => format!("{r:?}"),
+            };
+            let mut all = vec![format!("muda.mp4: {}", says(&mute, Do::Convert("mp3")))];
+            for p in &f {
+                all.extend(wheel::offers(Mode::Convert, &[wheel::ending(p)]).into_iter().map(|o| format!("{} {o:?}: {}", name_of(p), says(p, o))));
+            }
+            tx.0.send(all).unwrap();
+        });
+        let said = tx.1.recv().unwrap();
+        eprintln!("{}", said.join("\n"));
+        assert!(said[0].ends_with("It has no sound"), "{}", said[0]);
+        wrong.extend(said[1..].iter().filter(|s| !s.contains("The file is damaged")).cloned());
+        assert_eq!(many(), before);
         let _ = fs::remove_dir_all(d);
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
@@ -952,7 +1026,7 @@ mod tests {
         }
         assert_eq!((here().len(), there().len()), (4, 4));
         // One that is running stays, and says so.
-        let mut c = Command::new(exe(Engine::FFmpeg)).args(["-v", "error", "-re", "-f", "lavfi", "-i", "sine", "-t", "20", "-f", "null", "-"]).stdin(Stdio::null()).spawn().unwrap();
+        let mut c = Command::new(exe(Engine::FFmpeg)).creation_flags(CREATE_NO_WINDOW.0).args(["-v", "error", "-re", "-f", "lavfi", "-i", "sine", "-t", "20", "-f", "null", "-"]).stdin(Stdio::null()).spawn().unwrap();
         assert!(remove(Engine::FFmpeg).unwrap_err().contains("being used") && ready(Engine::FFmpeg));
         c.kill().unwrap();
         c.wait().unwrap();
@@ -1022,7 +1096,7 @@ mod tests {
         let d = folder("office");
         for (app, from, exe) in [(office::App::Word, "compleja.docx", "WINWORD.EXE"), (office::App::Excel, "libro.xlsx", "EXCEL.EXE")] {
             let running = || {
-                let o = Command::new("tasklist").args(["/fi", &format!("imagename eq {exe}"), "/nh", "/fo", "csv"]).output().unwrap();
+                let o = Command::new("tasklist").creation_flags(CREATE_NO_WINDOW.0).args(["/fi", &format!("imagename eq {exe}"), "/nh", "/fo", "csv"]).output().unwrap();
                 String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.contains(exe)).map(|l| l.split(',').nth(1).unwrap().to_string()).collect::<Vec<_>>()
             };
             let (before, to) = (running(), d.join("x.pdf"));

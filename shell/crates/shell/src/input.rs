@@ -959,7 +959,7 @@ impl App {
                     self.dirty |= topic::PEEK;
                 }
             }
-            Slide::Sheer => self.set(|c| c.look.tint = 0.95 - 0.65 * v),
+            Slide::Sheer => self.set(|c| c.look.set_sheer(v)),
             Slide::Told(app) => {
                 let secs = Alerts::SECONDS_MIN + ((Alerts::SECONDS_MAX - Alerts::SECONDS_MIN) as f32 * v).round() as u32;
                 self.set(|c| {
