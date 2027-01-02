@@ -24,7 +24,10 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+use serde_json::json;
+use windows::core::HSTRING;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::Shell::StrCmpLogicalW;
 
 /// What is there only while the wheel is.
 #[derive(Default)]
@@ -284,13 +287,13 @@ fn work(link: &Link, what: Do, files: &[String]) {
     let office = installed();
     let who = |f: &String| wheel::by(what, &wheel::ending(f), office);
     let waits = |f: &String| matches!(who(f), By::Engine(e) if !ready(e));
-    let long = |f: &&String| !waits(f) && (matches!(who(f), By::Word | By::Excel) || what != Do::Zip && matches!(&*wheel::ending(f), "pdf") || what != Do::Zip && wheel::film(&wheel::ending(f)));
+    let long = |f: &&String| !waits(f) && (matches!(who(f), By::Word | By::Excel) || what != Do::Zip && wheel::ending(f) == "pdf" && who(f) != By::Engine(Engine::PdfCraft) || what != Do::Zip && wheel::film(&wheel::ending(f)));
     if let Some(f) = files.iter().find(long) {
         link.send(Msg::Made(tr("Working on it").into(), if files.len() == 1 { name_of(f) } else { named(files) }, None));
     }
-    // A large archive takes its time, a small one is there before anybody could read this.
+    // A large archive or PDF takes its time, a small one is there before anybody could read this.
     let (_done, wait) = mpsc::channel::<()>();
-    if matches!(what, Do::Zip | Do::Unzip) {
+    if matches!(what, Do::Zip | Do::Unzip) || files.iter().any(|f| !waits(f) && who(f) == By::Engine(Engine::PdfCraft)) {
         let (link, name) = (link.clone(), named(files));
         thread("slow", move || {
             if wait.recv_timeout(Duration::from_millis(900)) == Err(mpsc::RecvTimeoutError::Timeout) {
@@ -299,14 +302,21 @@ fn work(link: &Link, what: Do, files: &[String]) {
         });
     }
     let (mut made, mut note, mut wrong, mut needs, mut later) = (vec![], "", None, vec![], vec![]);
-    if what == Do::Zip {
-        match zip_up(files) {
+    // Of these one thing is made of all.
+    let (whole, each): (Vec<String>, Vec<String>) = files.iter().cloned().partition(|f| matches!(what, Do::Zip | Do::Join) || what == Do::Convert("pdf") && wheel::picture(&wheel::ending(f)));
+    if !whole.is_empty() {
+        match if what == Do::Zip { zip_up(&whole).map_err(Stop::Said) } else { bound(what, &whole) } {
             Ok(p) => made.push(p),
-            Err(e) => wrong = Some((named(files), e)),
+            Err(Stop::Said(e)) => wrong = Some(whole.iter().find_map(|f| Some((name_of(f), unfit(what, f)?))).unwrap_or((named(&whole), e))),
+            Err(Stop::Needs(e)) => {
+                needs.push(e);
+                later = whole;
+            }
         }
-    } else {
+    }
+    if !each.is_empty() {
         let mut sets = vec![];
-        for f in files {
+        for f in &each {
             // One part of an archive brings the others along.
             if let Some((set, _)) = archive::volume(f).filter(|_| what == Do::Unzip) {
                 if sets.contains(&set) {
@@ -385,6 +395,8 @@ fn one(what: Do, path: &str, office: Office) -> Result<Done, Stop> {
             }
         }
         By::Engine(Engine::FFmpeg) => only(ffmpeg(what, path, &e)?),
+        By::Engine(Engine::PdfCraft) if e != "pdf" => only(bound(what, &[path.into()])?),
+        By::Engine(Engine::PdfCraft) if !matches!(what, Do::Convert("docx" | "pptx")) => paper(what, path),
         who => {
             let Do::Convert(end) = what else { return Err(tr("Nothing for this").into()) };
             let scan = e == "pdf" && !read_pdf(path, true)?.is_empty();
@@ -433,7 +445,7 @@ fn one(what: Do, path: &str, office: Office) -> Result<Done, Stop> {
                     d
                 }
                 By::Engine(Engine::GridCraft) => sheets(path, path, end)?,
-                By::Engine(Engine::PdfCraft) => rebuilt(path)?,
+                By::Engine(Engine::PdfCraft) => paper(what, path)?,
                 _ => {
                     let to = free(path, end);
                     craft(Engine::WordCraft, &["convert", path, &to], &[&to])?;
@@ -499,7 +511,7 @@ fn steps<T>(s: &str, f: impl FnOnce(&str) -> T) -> Result<T, Stop> {
 }
 /// `from` is read, and what is made is called after `path`.
 fn sheets(from: &str, path: &str, end: &str) -> Result<Done, Stop> {
-    use serde_json::{json, Value};
+    use serde_json::Value;
     let e = wheel::ending(from);
     // What begins with 0 is a number there.
     let note = if matches!(&*e, "csv" | "tsv") && wheel::has_codes(&String::from_utf8_lossy(&fs::read(from).map_err(text)?)) { tr("Codes like 007 became numbers, without their zeros") } else { "" };
@@ -538,15 +550,113 @@ fn sheets(from: &str, path: &str, end: &str) -> Result<Done, Stop> {
     }
     Ok(Done { files: to, note })
 }
-/// A PDF as a document, by somebody who is not Word.
-fn rebuilt(path: &str) -> Result<Done, Stop> {
-    let to = free(path, "docx");
-    let s = serde_json::json!([{ "tool": "doc_open", "args": { "path": path } }, { "tool": "doc_export_office", "args": { "doc": 1, "path": to } }]);
-    steps(&s.to_string(), |f| craft(Engine::PdfCraft, &["run", "--script", f], &[&to]))?.map_err(|e| match (locked(path), e) {
-        (Some(why), Stop::Said(_)) => why.into(),
-        (_, e) => e,
-    })?;
-    Ok(Done { files: vec![to], note: tr("Made without Word: look it over, something may have moved") })
+/// All that PdfCraft does with a PDF.
+fn paper(what: Do, path: &str) -> Result<Done, Stop> {
+    let end = if let Do::Convert(f) = what { f } else { "pdf" };
+    let pages = matches!(end, "jpg" | "png");
+    let to = free(path, if pages { "" } else { end });
+    let mut s = vec![json!({ "tool": "doc_open", "args": { "path": path } })];
+    match what {
+        Do::Compress => s.push(json!({ "tool": "doc_reduce", "args": { "doc": 1, "path": to } })),
+        Do::Clean => s.extend([json!({ "tool": "doc_remove_hidden", "args": { "doc": 1, "categories": ["metadata", "private-data"] } }), json!({ "tool": "doc_save", "args": { "doc": 1, "path": to } })]),
+        _ if pages => s.push(json!({ "tool": "doc_export_images", "args": { "doc": 1, "folder": to, "format": if end == "jpg" { "jpeg" } else { end }, "dpi": 150 } })),
+        _ => s.push(json!({ "tool": "doc_export_office", "args": { "doc": 1, "path": to } })),
+    }
+    if pages && ready(Engine::PdfCraft) {
+        fs::create_dir(&to).map_err(text)?;
+    }
+    let refused = || locked(path).map(Stop::from);
+    if let Err(e) = told(json!(s), &to) {
+        if pages && matches!(e, Stop::Said(_)) {
+            let _ = fs::remove_dir_all(&to);
+        }
+        return Err(if matches!(e, Stop::Said(_)) { refused().unwrap_or(e) } else { e });
+    }
+    // It writes nothing that would not be smaller.
+    if what == Do::Compress && !Path::new(&to).exists() {
+        return Err(refused().unwrap_or(tr("It cannot get any smaller").into()));
+    }
+    let note = match end {
+        "docx" => tr("Made without Word: look it over, something may have moved"),
+        "pptx" => tr("Look it over: the words can be edited, but the design changes"),
+        _ => "",
+    };
+    Ok(Done { files: vec![if pages { leaves(path, to, end).map_err(text)? } else { to }], note })
+}
+/// The pages that were drawn into a folder, called after the PDF and their number. A single one needs no folder.
+fn leaves(path: &str, dir: String, end: &str) -> io::Result<String> {
+    let all = fs::read_dir(&dir)?.map(|f| f.map(|f| f.path())).collect::<io::Result<Vec<_>>>()?;
+    if let [one] = &all[..] {
+        let to = free(path, end);
+        fs::rename(one, &to)?;
+        fs::remove_dir(&dir)?;
+        return Ok(to);
+    }
+    for f in &all {
+        let name = f.file_name().unwrap_or_default().to_string_lossy();
+        if let Some((stem, n)) = name.rsplit_once("_page_") {
+            fs::rename(f, f.with_file_name(format!("{stem} {n}")))?;
+        }
+    }
+    Ok(dir)
+}
+/// PDFs one after the other, or pictures as the pages of a new one. In the order of their names, as the explorer shows
+/// them: dragged, the one under the pointer comes first.
+fn bound(what: Do, files: &[String]) -> Result<String, Stop> {
+    if !ready(Engine::PdfCraft) {
+        return Err(Stop::Needs(Engine::PdfCraft));
+    }
+    let mut files = files.to_vec();
+    files.sort_by(|a, b| unsafe { StrCmpLogicalW(&HSTRING::from(a.as_str()), &HSTRING::from(b.as_str())) }.cmp(&0));
+    let (to, mut half) = (free(&files[0], "pdf"), vec![]);
+    let mut all = || {
+        if what == Do::Join {
+            return told(json!([{ "tool": "doc_combine", "args": { "paths": files, "out": to } }]), &to);
+        }
+        for f in &mut files {
+            // These it does not know.
+            if matches!(&*wheel::ending(f), "webp" | "heic" | "heif" | "avif") {
+                *f = as_jpg(f)?;
+                half.push(f.clone());
+            }
+        }
+        // At 300 dots an inch a photo is about as large as a sheet of paper.
+        told(json!([{ "tool": "doc_create", "args": { "from": "images", "paths": files, "dpi": 300 } }, { "tool": "doc_save", "args": { "doc": 1, "path": to } }]), &to)
+    };
+    let r = all();
+    half.iter().for_each(|h| drop(fs::remove_file(h)));
+    r.map(|()| to)
+}
+/// The picture as a JPEG, for a moment.
+fn as_jpg(path: &str) -> Result<String, Stop> {
+    let to = scratch("jpg");
+    if os::image::convert(path, &to, "jpg", 0, 0.92).is_ok() {
+        return Ok(to.to_string_lossy().into());
+    }
+    let _ = fs::remove_file(&to);
+    // What FFmpeg makes lies beside what it is given.
+    let (e, copy) = (wheel::ending(path), scratch(&wheel::ending(path)));
+    fs::copy(path, &copy).map_err(text)?;
+    let r = ffmpeg(Do::Convert("jpg"), &copy.to_string_lossy(), &e);
+    let _ = fs::remove_file(copy);
+    r
+}
+/// PdfCraft takes these steps, and `to` is what comes of them.
+fn told(s: serde_json::Value, to: &str) -> Result<(), Stop> {
+    steps(&s.to_string(), |f| craft(Engine::PdfCraft, &["run", "--script", f], &[to]))?.map(drop)
+}
+/// Why all of them could not become one because of this one.
+fn unfit(what: Do, path: &str) -> Option<String> {
+    match what {
+        Do::Join => locked(path).map(String::from).or_else(|| read_pdf(path, true).err()),
+        Do::Convert(_) => {
+            let to = scratch("jpg");
+            let r = os::image::convert(path, &to, "jpg", 64, 0.5);
+            let _ = fs::remove_file(to);
+            r.err().map(|_| tr("The file is damaged, or not what its name says").into())
+        }
+        _ => None,
+    }
 }
 /// Why nobody could open it. Office keeps a file with a password in a box of the old kind, which says so; a PDF may also
 /// be one that everybody can read and nobody may take anything from.
@@ -1075,7 +1185,7 @@ mod tests {
                     let left = fs::read_dir(&d).unwrap().count() - 1;
                     let same = was(&f) == was(&mine);
                     let (ok, said) = match &r {
-                        Ok(d) => (left == d.files.len() && d.files.iter().all(|f| size(f) > 0), format!("{} {}", d.files.iter().map(|f| format!("{} ({})", name_of(f), size(f))).collect::<Vec<_>>().join(", "), d.note)),
+                        Ok(d) => (left == d.files.len() && d.files.iter().all(|f| size(f) > 0 || Path::new(f).is_dir()), format!("{} {}", d.files.iter().map(|f| format!("{} ({})", name_of(f), size(f))).collect::<Vec<_>>().join(", "), d.note)),
                         // Nothing half made is left.
                         Err(e) => (left == 0 && odd(&f), format!("{e:?}")),
                     };
@@ -1087,6 +1197,77 @@ mod tests {
         out.sort_by_key(|l| l[13..].to_string());
         eprintln!("{}", out.join("\n"));
         assert!(!out.iter().any(|l| l.starts_with("BAD")));
+    }
+    /// PDFs made smaller, cleaned and joined, and photos made into one. `VITRAL_DOCS`: PDFs, some with "clave" or "falso" in
+    /// their name; `VITRAL_MORE`: pictures. `VITRAL_HOME` has the programs, `VITRAL_EXE` is this program itself.
+    #[test]
+    #[ignore = "needs documents"]
+    fn papers_and_photos() {
+        let d = folder("papeles ñ");
+        let take = |var: &str| {
+            let mut all: Vec<String> = fs::read_dir(std::env::var(var).unwrap()).unwrap().flatten().filter(|f| f.path().is_file()).map(|f| {
+                let to = d.join(f.file_name());
+                fs::copy(f.path(), &to).unwrap();
+                to.to_str().unwrap().to_string()
+            }).collect();
+            all.sort();
+            all
+        };
+        let mut pdfs = take("VITRAL_DOCS");
+        pdfs.retain(|f| wheel::ending(f) == "pdf");
+        let photos = take("VITRAL_MORE");
+        let (link, rx) = Link::new(0);
+        let go = |what: Do, files: &[String]| {
+            let before = fs::read_dir(&d).unwrap().count();
+            let (l, f, (tx, over)) = (link.clone(), files.to_vec(), mpsc::channel());
+            thread("wheel", move || {
+                work(&l, what, &f);
+                tx.send(()).unwrap();
+            });
+            over.recv().unwrap();
+            let (mut made, mut said) = (None, vec![]);
+            for m in rx.try_iter() {
+                match m {
+                    Msg::Made(t, b, p) => {
+                        said.push(format!("{t} | {b}"));
+                        made = p.or(made);
+                    }
+                    Msg::Failed(t, b) => said.push(format!("{t} | {b}")),
+                    Msg::Fetch(e, ..) => said.push(format!("needs {e:?}")),
+                    _ => {}
+                }
+            }
+            let new = fs::read_dir(&d).unwrap().count() - before;
+            assert_eq!(new, made.iter().len(), "{what:?} {files:?}: {said:?}");
+            eprintln!("{what:?} {}: {}", named(files), said.join(" // "));
+            (made, said.join(" "))
+        };
+        let good: Vec<String> = pdfs.iter().filter(|f| !["clave", "falso", "restringido", "permisos"].iter().any(|o| name_of(f).starts_with(o))).cloned().collect();
+        for f in &pdfs {
+            for what in [Do::Compress, Do::Clean, Do::Convert("png"), Do::Convert("jpg"), Do::Convert("pptx")] {
+                let (made, said) = go(what, std::slice::from_ref(f));
+                assert!(made.is_some() == good.contains(f) || said.contains("any smaller") || f.contains("cortado"), "{said}");
+            }
+        }
+        // By their names, whatever the order they come in.
+        let (made, _) = go(Do::Join, &good.iter().rev().cloned().collect::<Vec<_>>());
+        assert!(made.unwrap().starts_with(good[0].trim_end_matches(".pdf")));
+        for bad in pdfs.iter().filter(|f| !good.contains(f)) {
+            let (made, said) = go(Do::Join, &[good[0].clone(), bad.clone()]);
+            assert!(made.is_none() && said.contains(&name_of(bad)), "{said}");
+        }
+        for f in &photos {
+            assert!(go(Do::Convert("pdf"), std::slice::from_ref(f)).0.is_some());
+        }
+        let to = go(Do::Convert("pdf"), &photos).0.unwrap();
+        go(Do::Compress, &[to.clone()]);
+        let broken = d.join("rota.jpg").to_str().unwrap().to_string();
+        fs::write(&broken, "nothing of the kind").unwrap();
+        assert!(go(Do::Convert("pdf"), &[photos[0].clone(), broken]).1.contains("rota.jpg"));
+        if let Ok(keep) = std::env::var("VITRAL_KEEP") {
+            fs::copy(to, Path::new(&keep).join("fotos-vitral.pdf")).unwrap();
+        }
+        let _ = fs::remove_dir_all(d);
     }
     /// It must not stay behind, whatever happens to it. Start another Word or Excel before: that one has to survive.
     #[test]

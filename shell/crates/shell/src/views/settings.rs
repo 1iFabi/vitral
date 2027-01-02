@@ -1380,7 +1380,7 @@ fn engine_rows(l: &mut List) {
             Engine::FFmpeg => tr("Films, sound and pictures"),
             Engine::WordCraft => tr("Text documents"),
             Engine::GridCraft => tr("Spreadsheets"),
-            Engine::PdfCraft => tr("From PDF to Word, if Word is not installed"),
+            Engine::PdfCraft => tr("PDF: smaller, joined, and into pictures, PowerPoint or Word"),
         };
         if l.ui.st.engines.contains(&e) {
             l.button(e.name(), &format!("{what} · {}", bytes(crate::wheel::room(e))), tr("Remove"), Act::Unfetch(e));

@@ -20,6 +20,8 @@ pub enum Do {
     Clean,
     /// Bring a sound to the usual loudness.
     Level,
+    /// Several into one.
+    Join,
     Zip,
     Unzip,
     Share,
@@ -110,19 +112,22 @@ pub fn packed(e: &str) -> bool {
 pub fn squeezed(e: &str) -> bool {
     matches!(e, "gz" | "bz2" | "xz" | "tgz" | "tbz2" | "txz")
 }
+pub fn picture(e: &str) -> bool {
+    matches!(kind(e), Some(Kind::Picture))
+}
 pub fn film(e: &str) -> bool {
     matches!(kind(e), Some(Kind::Film))
 }
 fn formats(e: &str) -> &'static [&'static str] {
     match kind(e) {
-        Some(Kind::Picture) => &["jpg", "png", "webp", "avif", "tiff", "bmp"],
+        Some(Kind::Picture) => &["jpg", "png", "webp", "avif", "tiff", "bmp", "pdf"],
         Some(Kind::Sound) => &["mp3", "m4a", "wav", "flac", "ogg", "opus", "aiff", "wma"],
         Some(Kind::Film) => &["mp4", "mov", "mkv", "webm", "avi", "wmv", "gif", "mp3"],
         // It has no sound.
         Some(Kind::Gif) => &["mp4", "mov", "mkv", "webm", "avi", "wmv"],
         Some(Kind::Words) => &["pdf", "docx", "odt", "rtf", "html", "md", "txt"],
         Some(Kind::Sheet) => &["xlsx", "pdf", "csv", "html"],
-        Some(Kind::Pdf) => &["docx", "txt"],
+        Some(Kind::Pdf) => &["docx", "pptx", "txt", "jpg", "png"],
         None => &[],
     }
 }
@@ -130,6 +135,7 @@ fn tools(e: &str) -> &'static [Do] {
     match e {
         "jpg" | "jpeg" | "png" => &[Do::Compress, Do::Clean],
         "webp" => &[Do::Compress],
+        "pdf" => &[Do::Compress, Do::Clean, Do::Join],
         e if packed(e) => &[Do::Unzip],
         e => match kind(e) {
             Some(Kind::Sound) => &[Do::Level, Do::Clean],
@@ -168,8 +174,9 @@ pub fn by(what: Do, e: &str, office: Office) -> By {
     match what {
         Do::Convert(f) => match kind(e) {
             Some(Kind::Picture) if matches!(f, "jpg" | "png" | "tiff" | "bmp") => By::Windows,
+            Some(Kind::Picture) if f == "pdf" => By::Engine(Engine::PdfCraft),
             Some(Kind::Pdf) if f == "txt" => By::Windows,
-            Some(Kind::Pdf) => if office.word { By::Word } else { By::Engine(Engine::PdfCraft) },
+            Some(Kind::Pdf) => if office.word && f == "docx" { By::Word } else { By::Engine(Engine::PdfCraft) },
             Some(Kind::Words) if office.word && !plain_text && matches!(f, "pdf" | "docx" | "odt" | "rtf") => By::Word,
             Some(Kind::Words) => By::Engine(Engine::WordCraft),
             Some(Kind::Sheet) if office.excel && !plain_text && matches!(f, "pdf" | "xlsx") => By::Excel,
@@ -177,6 +184,8 @@ pub fn by(what: Do, e: &str, office: Office) -> By {
             _ => By::Engine(Engine::FFmpeg),
         },
         Do::Compress | Do::Clean if matches!(e, "jpg" | "jpeg" | "png") => By::Windows,
+        Do::Compress | Do::Clean if e == "pdf" => By::Engine(Engine::PdfCraft),
+        Do::Join => By::Engine(Engine::PdfCraft),
         Do::Compress | Do::Clean | Do::Level => By::Engine(Engine::FFmpeg),
         _ => By::Windows,
     }
@@ -435,14 +444,15 @@ mod tests {
     }
     #[test]
     fn only_what_fits_all_of_them() {
-        assert_eq!(formats_for("jpeg"), ["png", "webp", "avif", "tiff", "bmp"]);
-        assert_eq!(formats_for("jpg png"), ["webp", "avif", "tiff", "bmp"]);
+        assert_eq!(formats_for("jpeg"), ["png", "webp", "avif", "tiff", "bmp", "pdf"]);
+        assert_eq!(formats_for("jpg png"), ["webp", "avif", "tiff", "bmp", "pdf"]);
         assert_eq!(formats_for("mp4 mov"), ["mkv", "webm", "avi", "wmv", "gif", "mp3"]);
         assert!(formats_for("jpg mp3").is_empty() && formats_for("exe").is_empty());
         assert_eq!(formats_for("htm"), ["pdf", "docx", "odt", "rtf", "md", "txt"]);
         assert_eq!(formats_for("docx xlsx"), ["pdf", "html"]);
-        assert_eq!(formats_for("pdf"), ["docx", "txt"]);
+        assert_eq!(formats_for("pdf"), ["docx", "pptx", "txt", "jpg", "png"]);
         assert_eq!(formats_for("docx pdf"), ["txt"]);
+        assert_eq!(offers(Mode::Tools, &ends("pdf")), [Do::Compress, Do::Clean, Do::Join, Do::Zip]);
         // A folder has no ending.
         assert!(offers(Mode::Convert, &["jpg".into(), String::new()]).is_empty());
         assert_eq!(offers(Mode::Tools, &ends("png webp")), [Do::Compress, Do::Zip]);
@@ -470,6 +480,7 @@ mod tests {
         // It would read these in its own way, and the rest it does no better.
         assert_eq!([to("md", "pdf", all), to("csv", "xlsx", all), to("docx", "txt", all), to("xlsx", "csv", all)], [Engine::WordCraft, Engine::GridCraft, Engine::WordCraft, Engine::GridCraft].map(By::Engine));
         assert_eq!([to("pdf", "txt", none), to("png", "jpg", none), by(Do::Zip, "docx", none)], [By::Windows; 3]);
+        assert_eq!([to("pdf", "pptx", all), to("pdf", "jpg", all), to("heic", "pdf", all), by(Do::Compress, "pdf", all), by(Do::Join, "pdf", all)], [By::Engine(Engine::PdfCraft); 5]);
         assert_eq!([to("png", "webp", all), by(Do::Level, "mp3", all)], [By::Engine(Engine::FFmpeg); 2]);
     }
     #[test]

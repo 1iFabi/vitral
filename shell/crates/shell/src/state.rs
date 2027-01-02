@@ -708,7 +708,9 @@ impl Disc {
         let mut ends: Vec<String> = files.iter().map(|f| if std::path::Path::new(f).is_dir() { String::new() } else { vitral_core::wheel::ending(f) }).collect();
         ends.sort();
         ends.dedup();
-        Disc { mode, offers: vitral_core::wheel::offers(mode, &ends), files, ends, hot: None, turn: 0.0, here, office }
+        let mut offers = vitral_core::wheel::offers(mode, &ends);
+        offers.retain(|o| *o != Do::Join || files.len() > 1);
+        Disc { mode, offers, files, ends, hot: None, turn: 0.0, here, office }
     }
     /// What has to be downloaded first.
     pub fn fetches(&self, o: Do) -> Vec<Engine> {

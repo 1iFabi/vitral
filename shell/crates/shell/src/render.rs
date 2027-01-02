@@ -481,7 +481,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-fetch" => What::Menu(Menu::Fetch(vec![vitral_core::wheel::Engine::WordCraft, vitral_core::wheel::Engine::GridCraft], vitral_core::wheel::Do::Zip, vec![])),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         // For a film, a photo with the colour on its way, tools, many of them, documents, and a program nothing can be done with.
-        "wheel" | "wheel-hot" | "wheel-tools" | "wheel-actions" | "wheel-none" | "wheel-words" | "wheel-pdf" => {
+        "wheel" | "wheel-hot" | "wheel-tools" | "wheel-actions" | "wheel-none" | "wheel-words" | "wheel-pdf" | "wheel-pdfs" => {
             use vitral_core::wheel::Mode;
             let (mode, file) = match name {
                 "wheel-hot" => (Mode::Convert, "photo.jpg"),
@@ -490,12 +490,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "wheel-none" => (Mode::Convert, "program.exe"),
                 "wheel-words" => (Mode::Convert, "letter.docx"),
                 "wheel-pdf" => (Mode::Convert, "letter.pdf"),
+                "wheel-pdfs" => (Mode::Tools, "a.pdf;b.pdf"),
                 _ => (Mode::Convert, "film.mov"),
             };
             // Real files show their picture, and then nothing has to be fetched.
             let real = std::env::var("VITRAL_FILES").ok();
             let here = if real.is_some() { vitral_core::wheel::Engine::ALL.to_vec() } else { vec![] };
-            let files = real.map_or(vec![file.into()], |f| f.split(';').map(String::from).collect());
+            let files = real.unwrap_or(file.into()).split(';').map(String::from).collect();
             let mut d = Disc::new(mode, files, here, Default::default());
             (d.hot, d.turn) = if name == "wheel" || name == "wheel-none" { (None, 0.0) } else { (Some(1), 1.0) };
             st.disc = Some(d);

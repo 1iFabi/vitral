@@ -1202,7 +1202,9 @@ What Windows cannot convert is done by free programs: FFmpeg, from gyan.dev, and
 Films, sound and pictures = Videos, sonido e imágenes
 Text documents = Documentos de texto
 Spreadsheets = Planillas
-From PDF to Word, if Word is not installed = De PDF a Word, si no está Word
+PDF: smaller, joined, and into pictures, PowerPoint or Word = PDF: achicar, unir y pasar a imágenes, PowerPoint o Word
+Join = Unir
+Look it over: the words can be edited, but the design changes = Revísala: el texto se puede editar, pero el diseño cambia
 {} MB when it is needed = {} MB cuando haga falta
 Keep a window on top = Ventana siempre encima
 {} keeps the window in front over all the others, with a bright edge. Again, and it lets go. = {} deja la ventana que usas encima de todas las demás, con un borde de luz. Otra vez, y la suelta.
