@@ -68,6 +68,54 @@ const PAGES: &[(&str, &str, char, &str)] = &[
     ("For developers", "ms-settings:developers", g::CODE, "programador desarrollador modo developer mode developpeur"),
 ];
 
+/// Tasks of the old Control Panel that Windows 11 has a page for, by how their id starts: the same in every language.
+/// The others stay as they are, since their page would lack what the task is about.
+const MOVED: &[(&str, &[&str])] = &[
+    ("ms-settings:appsfeatures", &["040873CB", "A3C2D653", "8766D9F4", "98CCA0B9"]),
+    ("ms-settings:windowsupdate-history", &["A7160DE5"]),
+    ("ms-settings:storagesense", &["AACA901F"]),
+    ("ms-settings:defaultapps", &["ABB4509D"]),
+    ("ms-settings:startupapps", &["E4B554C8"]),
+    ("ms-settings:easeofaccess", &["EE439E7E", "C3915CF9", "AD312C84", "EF462183", "7ABBE8E6"]),
+    ("ms-settings:easeofaccess-keyboard", &["7B086E4E", "B3C577FA", "1A0593CC", "E5A79670", "08E0BCF8", "73C9C58C"]),
+    ("ms-settings:easeofaccess-mouse", &["EE3E6FA5", "7238DF62"]),
+    ("ms-settings:easeofaccess-mousepointer", &["53440D79", "265DF4DF"]),
+    ("ms-settings:easeofaccess-narrator", &["B57D7134", "DB5EC38C", "D048311B"]),
+    ("ms-settings:easeofaccess-magnifier", &["3D8638E3", "9C945AFD"]),
+    ("ms-settings:easeofaccess-audio", &["C3F521C1"]),
+    ("ms-settings:easeofaccess-highcontrast", &["3A0EF024"]),
+    ("ms-settings:easeofaccess-visualeffects", &["54692DB7", "0374B07C"]),
+    ("ms-settings:multitasking", &["CE4F7091"]),
+    ("ms-settings:bluetooth", &["DAF32862", "D3D71B01", "0D2EC3D1", "1515BA81"]),
+    ("ms-settings:printers", &["CF081448", "5DE5B491"]),
+    ("ms-settings:mousetouchpad", &["4DE175B5", "7613CE69", "6AE88B06", "7EB05C8F"]),
+    ("ms-settings:autoplay", &["4F9B0706", "E6243488", "6565D6E8"]),
+    ("ms-settings:dateandtime", &["141D98AD", "1F7C24AC", "03ED382E", "D58D0F32"]),
+    ("ms-settings:regionlanguage", &["7B083C74", "50DF4F13", "AF43E35C"]),
+    ("ms-settings:fonts", &["D1AF7F5F", "96BC4455"]),
+    ("ms-settings:taskbar", &["FE777427", "09BF6A57", "16C327FA", "2B6FE85A"]),
+    ("ms-settings:powersleep", &["80A74F0F", "17266CB8", "E7A08F5A"]),
+    ("ms-settings:cortana-windowssearch", &["D4690CFE"]),
+    ("ms-settings:sound", &["37E2F32E", "96DF8B78"]),
+    ("ms-settings:sound-devices", &["5D611F64"]),
+    ("ms-settings:about", &["87454AD9", "9AF7F177", "B0A7A618", "231A4A2D", "1845AA13"]),
+    ("ms-settings:remotedesktop", &["728047C0"]),
+    ("ms-settings:otherusers", &["33C29E1D", "63A7F0F7", "392226F2", "181A6367"]),
+    ("ms-settings:yourinfo", &["DED00988"]),
+    ("windowsdefender:", &["1A4635EC", "F2E71049"]),
+    ("ms-settings:network", &["EDB046FF", "BD256B65"]),
+    ("ms-settings:network-proxy", &["B7622F10"]),
+    ("ms-settings:network-vpn", &["7171F741"]),
+    ("ms-settings:network-dialup", &["8E21794E", "9B802EF5"]),
+    ("ms-settings:network-advancedsettings", &["5530E8CC", "9EF86966"]),
+    ("ms-settings:troubleshoot", &["36FB1658", "3911D4F8", "5902614C", "B896819B", "B123B0AB", "895607E0", "955E7FFD", "87842A7E", "F025B6FD", "BEC9E135", "F3F491FD", "567F539A"]),
+];
+/// The page of Windows 11 that took over a task of the Control Panel.
+fn moved(id: &str) -> Option<&'static str> {
+    let start = id.rsplit('{').next()?.get(..8)?;
+    MOVED.iter().find(|(_, ids)| ids.contains(&start)).map(|(url, _)| *url)
+}
+
 /// How well a page answers to words that are not its name. Below an app whose name starts like that.
 fn meant(query: &str, words: &str) -> Option<i32> {
     let fold = |s: &str| s.chars().map(search::fold).collect::<String>();
@@ -231,7 +279,16 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         for (id, name) in &st.controls {
             // They are whole sentences: only the start of a word counts.
             if let Some(s) = search::score(q, name).filter(|s| *s > 400) {
-                v.push(hit(name, tr("Windows settings"), IconRef::Glyph(g::TOOLS), "Windows", Act::Control(id.clone()), s - 140));
+                let s = s - 140;
+                let Some(url) = moved(id) else {
+                    v.push(hit(name, tr("Control Panel"), IconRef::Glyph(g::TOOLS), "Windows", Act::Control(id.clone()), s));
+                    continue;
+                };
+                // Many tasks lead to one page: it is shown once.
+                match v.iter_mut().find(|h| matches!(&h.act, Act::Url(u) if u == url)) {
+                    Some(h) => h.score = h.score.max(s),
+                    None => v.push(hit(name, tr("Windows settings"), IconRef::Glyph(g::SETTINGS), "Windows", Act::Url(url.into()), s)),
+                }
             }
         }
     }
@@ -385,6 +442,13 @@ mod tests {
         assert_eq!(first("resolucion"), "Display");
         assert_eq!(first("contraseña pin"), "Sign-in options");
         assert!(results(&st, "desinstalar").iter().any(|h| matches!(&h.act, Act::Control(id) if id == "{1}")));
+        // What Windows 11 has a page for goes there, once; the rest still opens the old window.
+        st.controls = ["{040873CB-404A-49FE-A254-A9BB9CEFAEA5}", "{98CCA0B9-CF6C-4FFD-98E1-87BFEDDD4D21}"].map(|id| (id.to_string(), "Desinstalar un programa".to_string())).to_vec();
+        st.controls.push(("{1A0593CC-3C1C-4CB7-BBB0-00E54E706D3C}".into(), "Omitir presiones de tecla repetidas".into()));
+        let v = results(&st, "desinstalar");
+        assert_eq!(v.iter().filter(|h| matches!(&h.act, Act::Url(u) if u == "ms-settings:appsfeatures")).count(), 1);
+        assert!(!v.iter().any(|h| matches!(h.act, Act::Control(_))));
+        assert!(matches!(&results(&st, "omitir presiones")[0].act, Act::Url(u) if u == "ms-settings:easeofaccess-keyboard"));
         assert_eq!((meant("de un", "de un"), meant("xyz", "red")), (None, None));
     }
     #[test]

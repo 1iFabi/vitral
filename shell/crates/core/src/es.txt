@@ -43,6 +43,7 @@ All done = Todo listo
 Write down what you must not forget = Anota lo que no se te puede olvidar
 Windows is not sharing notifications = Windows no comparte las notificaciones
 Allow access in Windows settings = Permite el acceso en la configuración de Windows
+Control Panel = Panel de control
 Open settings = Abrir configuración
 No notifications = Sin notificaciones
 Enjoy the quiet = Disfruta la calma
