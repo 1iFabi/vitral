@@ -2955,9 +2955,9 @@ impl App {
         match a {
             Answer::Newest(r) => (u.release, u.looked) = (Some(r), Some(util::local_now())),
             Answer::Nothing => u.looked = Some(util::local_now()),
-            Answer::Silence => {
+            Answer::Silence(why) => {
                 if asked {
-                    u.stage = Stage::Failed(tr("GitHub does not answer").into());
+                    u.stage = Stage::Failed(why.into());
                 }
                 self.later(Tick::Update, 30 * 60_000);
             }

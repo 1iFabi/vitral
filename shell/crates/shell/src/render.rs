@@ -295,7 +295,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(name != "updated");
             match name {
                 "updating" => st.update.stage = Stage::Fetching(0.46),
-                "stuck" => st.update.stage = Stage::Failed(tr("What arrived is not what was published").into()),
+                "stuck" => st.update.stage = Stage::Failed(tr("GitHub could not be reached. Look at your internet, or whether an antivirus or a VPN is in the way").into()),
                 _ => {}
             }
             What::Update

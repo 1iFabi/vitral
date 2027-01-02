@@ -19,7 +19,8 @@ pub enum Answer {
     Newest(Release),
     /// There is no release, or none this program could use.
     Nothing,
-    Silence,
+    /// Why not, in words for the user.
+    Silence(&'static str),
 }
 
 /// What is remembered between two runs.
@@ -50,17 +51,40 @@ fn gh(args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
+/// GitHub counts the questions of a whole connection, 60 in an hour, and those of others on it too.
+fn busy(said: &str) -> bool {
+    matches!(said, "HTTP 403" | "HTTP 429")
+}
+fn why(said: &str) -> &'static str {
+    if busy(said) {
+        tr("GitHub asks to wait: too many questions came from your connection. Try again in an hour")
+    } else if said.starts_with("HTTP") {
+        tr("GitHub has a problem right now. Try again later")
+    } else {
+        tr("GitHub could not be reached. Look at your internet, or whether an antivirus or a VPN is in the way")
+    }
+}
+
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
         let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
+        let ask = || web::get(&format!("https://api.github.com/{path}"));
+        let first = match ask() {
+            // A short cut is over by then.
+            Err(e) if !web::missing(&e) && !busy(&e.message()) => {
+                std::thread::sleep(Duration::from_secs(3));
+                ask()
+            }
+            r => r,
+        };
+        let text = match first {
             Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
             r => r.map(Some),
         };
         link.send(Msg::Release(match text {
             Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
-            Err(_) => Answer::Silence,
+            Err(e) => Answer::Silence(why(&e.message())),
         }));
     });
 }
@@ -196,6 +220,14 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn says_what_is_wrong() {
+        assert!(why("HTTP 403").contains("wait") && why("HTTP 429").contains("wait"));
+        assert!(why("HTTP 503").contains("has a problem"));
+        // For real, from a place that is not there.
+        let e = web::get("https://nobody.invalid/").unwrap_err();
+        assert!(why(&e.message()).contains("could not be reached"), "{e:?}");
+    }
     #[test]
     fn names_of_the_files() {
         let exe = Path::new(r"C:\Some.folder\vitral-shell.exe");
