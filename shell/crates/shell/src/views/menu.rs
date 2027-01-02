@@ -132,7 +132,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Items {
         }
         Menu::Off(what) => {
             let act = match what.clone() {
-                Off::Island(x) => Act::Set(std::rc::Rc::new(move |c| c.bar.order.retain(|i| *i != x))),
+                Off::Island(x) => {
+                    let window = st.cfg.bar.with_window.is_some() && crate::layout::with_window(st, monitor);
+                    Act::Set(std::rc::Rc::new(move |c| c.bar.put(x, window, false)))
+                }
                 Off::Part(p) => Act::Set(std::rc::Rc::new(move |c| c.bar.show(p, false))),
                 Off::Tray(key) => super::quick::toggle_pin(st, &key),
             };

@@ -475,7 +475,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
             return 0.0;
         }
         let mut room = 0.0;
-        if self.ui.st.cfg.general.replace_taskbar {
+        if self.ui.st.cfg.general.replace_taskbar && !self.ui.st.isles_window {
             room += EDGES;
             edges(self.ui, i, rect(q.right() - EDGES - 6.0, q.y + tall + 4.0, EDGES, 32.0));
         }
@@ -605,20 +605,23 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
-        let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
+        self.choose(title, sub, items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect());
+    }
+    fn choose(&mut self, title: &str, sub: &str, items: Vec<(String, bool, Act)>) {
+        let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let (w, room) = (w * items.len() as f32, self.width() - 2.0 * ROW_PAD);
-        self.also = items.iter().map(|i| i.0).collect::<Vec<_>>().join(" ");
+        self.also = items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(" ");
         // Beside the title if all words fit there, else under it.
         let r = if w + self.ui.p.measure(title, 13.5, 400) + 22.0 <= room && (sub.is_empty() || w <= room * 0.62) {
             let Some(q) = self.row(title, sub, w) else { return };
             rect(q.right() - w, q.cy() - 17.0, w, 34.0)
         } else {
-            let words: f32 = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600) + 13.0).sum();
+            let words: f32 = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600) + 13.0).sum();
             let more = if words + 6.0 > room { 40.0 } else { 0.0 };
             let Some(q) = self.tall(title, sub, 0.0, 40.0 + more).map(|r| r.inset(ROW_PAD, 0.0)) else { return };
             rect(q.x, q.bottom() - 46.0 - more, q.w, 34.0 + more)
         };
-        let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
+        let v = items;
         let from = self.ui.out.spots.len();
         // Too many words for one line: two of them.
         let lines = v.chunks(if r.h > 34.0 { v.len().div_ceil(2) } else { v.len() });
@@ -1039,27 +1042,24 @@ fn bar_rows(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Position"));
     l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+    // Beside the taskbar of Windows there is no dock.
+    if cfg.general.replace_taskbar {
+        let sub = match cfg.bar.hide {
+            Hide::Never => tr("It is always at the bottom. The islands at the top do not change."),
+            Hide::Covered => tr("It leaves when a window reaches it, and comes back when you touch the lower edge. The islands at the top do not change."),
+            Hide::Always => tr("It only comes out when you touch the lower edge. The islands at the top do not change."),
+        };
+        l.pick(tr("When is the dock seen?"), sub, picks!(cfg.bar.hide, bar.hide; tr("Always") => Hide::Never, tr("If nothing covers it") => Hide::Covered, tr("When you point there") => Hide::Always));
+        if cfg.bar.hide == Hide::Never {
+            l.under(|l| l.toggle(tr("Windows end above the dock"), tr("Without it the dock lies on a maximised window"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true));
+        }
+    }
     l.parent(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true, |l| {
         l.pick(
             tr("Open apps"),
             tr("On the bar of each screen"),
             picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
         );
-    });
-    l.pick(
-        tr("Hide by itself"),
-        tr("Touch the edge of the screen to bring it back"),
-        picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-    );
-    l.under(|l| match cfg.bar.hide {
-        Hide::Never if !cfg.general.replace_taskbar => l.pick(
-            tr("Over a maximised window"),
-            tr("They come back with the Windows taskbar, or at the upper edge if that one is always there."),
-            picks!(cfg.bar.maximised, bar.maximised; tr("They leave") => Maximised::Aside, tr("It begins below") => Maximised::Below),
-        ),
-        Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-        Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-        Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
     });
     l.section(tr("Apps"));
     if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
@@ -1083,6 +1083,47 @@ fn bar_rows(l: &mut List) {
 }
 fn islands_rows(l: &mut List) {
     let cfg = &l.ui.st.cfg;
+    let (dock, window) = (cfg.general.replace_taskbar, l.ui.st.isles_window);
+    l.section(tr("Which ones, and where"));
+    let sub = if window { tr("What you choose here only counts while a window is maximised.") } else { tr("On the desktop the islands at the top are always seen, whatever the dock does.") };
+    l.choose(tr("Situation"), sub, vec![(tr("On the desktop").into(), !window, Act::Isles(false)), (tr("With a maximised window").into(), window, Act::Isles(true))]);
+    if window || l.find.is_some() {
+        let title = tr("Where are the islands?");
+        if dock {
+            let sub = match cfg.bar.stand {
+                Stand::Top => tr("Over the window, where they can cover its tabs. A quick pull down with the mouse sends them to the dock."),
+                Stand::Dock if cfg.bar.hide == Hide::Never => tr("They go down and leave the top free. A quick pull up with the mouse sends them to the top."),
+                Stand::Dock => tr("They come and go with the dock. A quick pull up with the mouse sends them to the top."),
+                Stand::Hidden => tr("No island is seen over the window. The one in the middle comes out for a moment for the volume, notices and codes."),
+            };
+            l.pick(title, sub, picks!(cfg.bar.stand, bar.stand; tr("At the top") => Stand::Top, tr("Beside the dock") => Stand::Dock, tr("Out of sight") => Stand::Hidden));
+        } else {
+            let sub = match cfg.bar.maximised {
+                Maximised::Below => tr("The window begins below them."),
+                Maximised::Aside => tr("No island is seen over the window. The one in the middle comes out for a moment for the volume, notices and codes."),
+            };
+            l.pick(title, sub, picks!(cfg.bar.maximised, bar.maximised; tr("At the top") => Maximised::Below, tr("Out of sight") => Maximised::Aside));
+        }
+    }
+    let none = window && if dock { cfg.bar.stand == Stand::Hidden } else { cfg.bar.maximised == Maximised::Aside };
+    l.across();
+    let free = || Island::ALL.iter().copied().filter(|i| !i.fixed());
+    // Beside the taskbar of Windows they are the same on both until something is chosen.
+    let same = !dock && cfg.bar.with_window.is_none();
+    let tile = |i: Island| {
+        let on = cfg.bar.seen(i, window && !same);
+        let name = if i == Island::Pill { tr("Music") } else { island_name(i) };
+        let put = move |c: &mut Config| {
+            if window && same {
+                c.bar.with_window = Some(Island::ALL.iter().copied().filter(|i| c.bar.seen(*i, false)).collect());
+            }
+            c.bar.put(i, window, !on)
+        };
+        Tile { pic: Pic::Island(i), name, sub: "", on, sheer: false, act: Act::Set(Rc::new(put)) }
+    };
+    if !none {
+        l.tiles(tr("Which ones are seen?"), false, window.then_some(Island::Pill).into_iter().chain(free()).map(tile).collect());
+    }
     l.section(tr("Arrangement"));
     if cfg.general.replace_taskbar {
         l.note(tr("Take an island with the mouse and leave it where you want it: at the top, or at the bottom beside the apps. The arrows of each one do the same."));
@@ -1112,14 +1153,6 @@ fn islands_rows(l: &mut List) {
     l.parts(Island::Apps, "", &[Part::Desktop, Part::Bin]);
     let status = l.lit(&[Part::Hidden, Part::Weather, Part::Notifications, Part::Network, Part::Bluetooth, Part::Sound, Part::Battery, Part::Quick]);
     l.dots(Island::Status, "", status, Some((tr("Tray icons"), Act::Open(What::Quick(Quick::Tray(false))))));
-    // The last of the page: what belongs to one of them is behind its own gear.
-    l.section(tr("If you want them"));
-    let free = || Island::ALL.iter().copied().filter(|i| !i.fixed());
-    let tile = |i: Island| {
-        let on = cfg.bar.order.contains(&i);
-        Tile { pic: Pic::Island(i), name: island_name(i), sub: "", on, sheer: false, act: Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })) }
-    };
-    l.tiles("", false, free().map(tile).collect());
     if l.find.is_some() {
         // Whoever looks for it finds it as a row.
         for i in free().filter(|i| cfg.bar.order.contains(i)) {

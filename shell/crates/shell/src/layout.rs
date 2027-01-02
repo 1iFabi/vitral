@@ -3,7 +3,7 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use vitral_compose::painter::Shared;
-use vitral_core::config::{Balance, End, Hide, Island, Maximised, Place};
+use vitral_core::config::{Balance, End, Hide, Island, Maximised, Place, Stand};
 use vitral_core::layout::{fit_apps, side_by_side};
 use vitral_core::{rect, Rect};
 
@@ -43,9 +43,57 @@ pub enum Mode {
 fn wide(st: &State, monitor: isize) -> bool {
     st.wide.contains(&monitor) && !st.model.get()
 }
+/// The islands at the top and the dock come and go each on their own there.
+pub fn split(st: &State, monitor: isize) -> bool {
+    monitor == st.main && st.cfg.general.replace_taskbar && !st.cfg.general.only
+}
+/// Where the islands of that screen are while it has a maximised window.
+fn stand(st: &State, monitor: isize) -> Option<Stand> {
+    (split(st, monitor) && wide(st, monitor)).then(|| match st.cfg.bar.stand {
+        Stand::Top if st.kept_low.contains(&monitor) => Stand::Dock,
+        s => s,
+    })
+}
+/// They belong to its upper edge, and leave its buttons free.
+pub fn over(st: &State, monitor: isize) -> bool {
+    stand(st, monitor).is_some_and(|s| s != Stand::Dock)
+}
+/// What that edge of a screen has is not wanted now, whatever the windows do.
+pub fn hidden(st: &State, monitor: isize, edge: Edge) -> bool {
+    if edge == Edge::Top && split(st, monitor) {
+        stand(st, monitor) == Some(Stand::Hidden)
+    } else {
+        st.cfg.general.replace_taskbar && st.cfg.bar.hide == Hide::Always || aside(st, monitor)
+    }
+}
+/// A maximised window has sent them down.
+fn sunk(st: &State, monitor: isize) -> bool {
+    wide(st, monitor) && !over(st, monitor)
+}
+/// Which way a swipe would send the islands of that screen now: `true` is down.
+pub fn swipe(st: &State, monitor: isize) -> Option<bool> {
+    match stand(st, monitor).filter(|_| !st.kept_low.contains(&monitor))? {
+        Stand::Top => Some(true),
+        Stand::Dock => Some(false),
+        Stand::Hidden => None,
+    }
+}
+/// Whether the pointer went by `dx` and `dy` in that time the way a swipe does, and not as if it carried something.
+pub fn swiped(dx: f32, dy: f32, time: std::time::Duration, down: bool) -> bool {
+    (if down { dy } else { -dy }) >= SWIPE && dy.abs() > 1.5 * dx.abs() && time <= SWIPE_TIME
+}
+/// Whether that screen has the islands chosen for a maximised window. Beside the taskbar of Windows they are the same
+/// until something was chosen.
+pub fn with_window(st: &State, monitor: isize) -> bool {
+    monitor == st.main && (st.cfg.general.replace_taskbar || st.cfg.bar.with_window.is_some()) && wide(st, monitor)
+}
+/// What the places of a row are kept under. Over a window they have their own, so the desktop stays as it was.
+fn kept_as(st: &State, monitor: isize, mode: Mode) -> &'static str {
+    if mode == Mode::Top && over(st, monitor) { "over" } else { mode.name() }
+}
 /// Whether the islands of that screen can be carried from one edge to the other.
 pub fn both(st: &State, monitor: isize) -> bool {
-    monitor == st.main && st.cfg.general.replace_taskbar && !st.cfg.general.only && !wide(st, monitor)
+    split(st, monitor) && !wide(st, monitor)
 }
 /// The strip of a screen that belongs to the bar, if there is one: its edge and how high it is.
 pub fn strip(st: &State, monitor: isize) -> Option<(Edge, f32)> {
@@ -60,12 +108,12 @@ pub fn strip(st: &State, monitor: isize) -> Option<(Edge, f32)> {
 /// Whether the bar keeps maximised windows off its strip.
 pub fn reserves(st: &State) -> bool {
     let b = &st.cfg.bar;
-    b.hide == Hide::Never && if st.cfg.general.replace_taskbar { b.reserve_space } else { b.maximised == Maximised::Below }
+    if st.cfg.general.replace_taskbar { b.hide == Hide::Never && b.reserve_space } else { b.maximised == Maximised::Below }
 }
 /// Whether islands stand at the top of that screen whenever no window is maximised.
 pub fn islands_at_top(st: &State, monitor: isize) -> bool {
     let (b, g) = (&st.cfg.bar, &st.cfg.general);
-    monitor == st.main && !g.only && b.hide == Hide::Never && (!g.replace_taskbar || b.order.iter().any(|i| *i != Island::Apps && !b.below.contains(i)))
+    monitor == st.main && !g.only && (!g.replace_taskbar || b.order.iter().any(|i| *i != Island::Apps && b.seen(*i, false) && !b.below.contains(i)))
 }
 /// How much of that screen, from its upper and its lower edge, windows side by side leave to the islands.
 pub fn taken(st: &State, monitor: isize) -> (f32, f32) {
@@ -76,21 +124,12 @@ pub fn taken(st: &State, monitor: isize) -> (f32, f32) {
     (high, low)
 }
 /// The islands at the top leave, because a maximised window has its buttons there.
-pub fn aside(st: &State, monitor: isize) -> bool {
-    let b = &st.cfg.bar;
-    b.hide == Hide::Never && b.maximised == Maximised::Aside && wide(st, monitor) && strip(st, monitor).is_some_and(|s| s.0 == Edge::Top)
-}
-/// They are on top of a maximised window, and leave its buttons free.
-pub fn on_window(st: &State, monitor: isize) -> bool {
-    wide(st, monitor) && !reserves(st) && strip(st, monitor).is_some_and(|s| s.0 == Edge::Top)
-}
-/// They stand on the taskbar of Windows then, and come and go with it: how high that is.
-pub fn lift(st: &State, monitor: isize) -> Option<f32> {
-    st.win_bar.map(|b| b.0).filter(|_| on_window(st, monitor))
+fn aside(st: &State, monitor: isize) -> bool {
+    st.cfg.bar.maximised == Maximised::Aside && wide(st, monitor) && strip(st, monitor).is_some_and(|s| s.0 == Edge::Top)
 }
 /// Where a row ends.
 fn end(st: &State, ctx: Ctx) -> f32 {
-    ctx.w - if on_window(st, ctx.monitor) && lift(st, ctx.monitor).is_none() { BUTTONS } else { SIDE }
+    ctx.w - if over(st, ctx.monitor) { BUTTONS } else { SIDE }
 }
 /// Which edge an island is at.
 pub fn edge(st: &State, ctx: Ctx, i: Island) -> Edge {
@@ -100,10 +139,9 @@ pub fn edge(st: &State, ctx: Ctx, i: Island) -> Edge {
     };
     match () {
         _ if i == Island::Apps || ctx.monitor != st.main => Edge::Bottom,
-        _ if lift(st, ctx.monitor).is_some() => Edge::Bottom,
         // The lower edge belongs to the bar of Windows.
-        _ if !st.cfg.general.replace_taskbar => Edge::Top,
-        _ if low || wide(st, ctx.monitor) => Edge::Bottom,
+        _ if !st.cfg.general.replace_taskbar || over(st, ctx.monitor) => Edge::Top,
+        _ if low || sunk(st, ctx.monitor) => Edge::Bottom,
         _ => Edge::Top,
     }
 }
@@ -111,23 +149,28 @@ pub fn edge(st: &State, ctx: Ctx, i: Island) -> Edge {
 fn low(st: &State, monitor: isize) -> Mode {
     match () {
         _ if monitor != st.main => Mode::Second,
-        _ if wide(st, monitor) && st.cfg.bar.below.is_empty() => Mode::Strip,
+        _ if sunk(st, monitor) && st.cfg.bar.below.is_empty() => Mode::Strip,
         _ => Mode::Foot,
     }
 }
 /// The row an island stands in.
 pub fn mode(st: &State, ctx: Ctx, i: Island) -> Mode {
-    // On the taskbar of Windows it is the same row, only lower.
-    if edge(st, ctx, i) == Edge::Top || i != Island::Apps && lift(st, ctx.monitor).is_some() {
+    if edge(st, ctx, i) == Edge::Top {
         Mode::Top
     } else {
         low(st, ctx.monitor)
     }
 }
-/// Whether it is in that row: over a maximised window only the most important join those that are always there.
+/// Whether it is in that row: the main screen has what was chosen for it, the others only the most important.
 fn belongs(st: &State, ctx: Ctx, i: Island, m: Mode) -> bool {
-    let always = m == Mode::Top || m == Mode::Foot && (st.cfg.bar.below.contains(&i) || st.carried.is_some_and(|c| c.0 == i));
-    i != Island::Apps && mode(st, ctx, i) == m && (always || matches!(i, Island::Pill | Island::Clock | Island::Status | Island::Discord))
+    let wanted = match i {
+        _ if ctx.monitor != st.main => matches!(i, Island::Pill | Island::Clock | Island::Status | Island::Discord),
+        _ if st.carried.is_some_and(|c| c.0 == i) => true,
+        // Without the music it still comes with what there is to tell.
+        Island::Pill => st.cfg.bar.seen(i, with_window(st, ctx.monitor)) || !matches!(st.pill(), crate::state::Pill::Media | crate::state::Pill::Idle),
+        _ => st.cfg.bar.seen(i, with_window(st, ctx.monitor)),
+    };
+    i != Island::Apps && mode(st, ctx, i) == m && wanted
 }
 /// Which edge something at that height belongs to.
 pub fn edge_at(ctx: Ctx, y: f32) -> Edge {
@@ -173,6 +216,9 @@ const LEAST_APPS: usize = 6;
 const REACH: f32 = 48.0;
 /// One on the pointer is in its row up to this far from it.
 const PULL: f32 = 24.0;
+/// A swipe is at least this long, more than an island is high, and takes no longer than that.
+const SWIPE: f32 = 40.0;
+const SWIPE_TIME: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The edge an island on the pointer belongs to, with its middle at that height, and its top unless the row has it.
 /// The row lets go of it little by little, so nothing jumps.
@@ -241,9 +287,6 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>) -> V
     if let Some(w) = bar::line_width(st, sh).filter(|_| held.is_none()) {
         make_room(&mut all, w, *ctx, mode(st, *ctx, Island::Pill), end(st, *ctx));
     }
-    if let Some(up) = lift(st, ctx.monitor) {
-        all.iter_mut().for_each(|(_, r)| r.y = ctx.h - up - GAP - r.h);
-    }
     all
 }
 /// The music takes up to `w` for a line of the song, as far as there is nothing beside it: no other island moves.
@@ -285,7 +328,13 @@ fn wishes(st: &State, sh: &Shared, ctx: Ctx, mode: Mode, here: impl Fn(&Island) 
             let split = at.or(order.iter().position(|i| *i == Island::Status)).unwrap_or(order.len());
             (order[..split].to_vec(), at.map(|_| Island::Clock), order[split..].iter().copied().filter(|i| *i != Island::Clock).collect())
         }
-        Mode::Strip => (vec![Island::Pill], None, vec![Island::Discord, Island::Clock, Island::Status]),
+        Mode::Strip => {
+            // Those that were chosen stand further in than the usual ones.
+            let order: Vec<_> = order.iter().copied().filter(&here).collect();
+            let split = order.iter().position(|i| matches!(i, Island::Clock | Island::Status)).unwrap_or(order.len());
+            let more = |v: &[Island]| v.iter().copied().filter(|i| !matches!(i, Island::Pill | Island::Clock | Island::Status | Island::Discord)).collect::<Vec<_>>();
+            (more(&order[..split]).into_iter().chain([Island::Pill]).collect(), None, more(&order[split..]).into_iter().chain([Island::Discord, Island::Clock, Island::Status]).collect())
+        }
         Mode::Foot => {
             // The middle belongs to the apps, and the clock to the very end.
             let order: Vec<_> = order.iter().copied().filter(|i| *i != Island::Apps).collect();
@@ -297,7 +346,8 @@ fn wishes(st: &State, sh: &Shared, ctx: Ctx, mode: Mode, here: impl Fn(&Island) 
         Mode::Second => (vec![Island::Pill], None, vec![Island::Status, Island::Clock]),
     };
     // What nobody has moved keeps its usual order behind what was.
-    let kept = st.cfg.bar.places.get(mode.name()).map_or(&[][..], |v| v);
+    let places = &st.cfg.bar.places;
+    let kept = places.get(kept_as(st, ctx.monitor, mode)).or(places.get(mode.name())).map_or(&[][..], |v| v);
     let of = |end: End, usual: &[Island]| {
         let put: Vec<_> = kept.iter().filter(|p| p.end == end).map(|p| (p.island, p.gap)).collect();
         let rest = usual.iter().filter(|i| !kept.iter().any(|p| p.island == **i)).map(|i| (*i, 0.0));
@@ -375,7 +425,7 @@ fn line(st: &State, sh: &Shared, ctx: &mut Ctx, held: Option<&Held>, mode: Mode)
     let half = ctx.w / 2.0;
     let on_left = |w: &(Island, f32, (f32, f32))| w.1 + w.2 .0 / 2.0 < half;
     let side = |want: &[(Island, f32, (f32, f32))], l: bool| SIDE + want.iter().filter(|w| on_left(w) == l).map(|w| w.2 .0 + GAP).sum::<f32>();
-    if mode == Mode::Foot {
+    if mode == Mode::Foot || mode == Mode::Strip && st.cfg.bar.with_window.is_some() {
         // Rather some apps than every island.
         let least = bar::dock_width(st, st.tasks_on(ctx.monitor).len().min(LEAST_APPS));
         loop {
@@ -476,11 +526,19 @@ pub fn free(all: &[(Island, Rect)], ctx: Ctx, mode: Mode) -> (Vec<(f32, f32)>, f
 /// kinds in it, those put there and those sent there: the other kind keeps what it has.
 pub fn keep(st: &State, all: &[(Island, Rect)], ctx: Ctx, mode: Mode, island: Island) -> (String, Vec<Place>) {
     let put = |i: Island| st.cfg.bar.below.contains(&i);
-    if mode != Mode::Foot || !wide(st, ctx.monitor) {
-        return (mode.name().into(), places(all, ctx, mode));
+    if mode != Mode::Foot || !sunk(st, ctx.monitor) {
+        let name = kept_as(st, ctx.monitor, mode);
+        return (name.into(), and_hidden(st, name, all, places(all, ctx, mode)));
     }
     let same: Vec<_> = all.iter().filter(|p| put(p.0) == put(island)).copied().collect();
-    (if put(island) { Mode::Foot } else { Mode::Strip }.name().into(), places(&same, ctx, mode))
+    let name = if put(island) { Mode::Foot } else { Mode::Strip }.name();
+    (name.into(), and_hidden(st, name, all, places(&same, ctx, mode)))
+}
+/// Those of the bar that are not seen now keep the place they had.
+fn and_hidden(st: &State, name: &str, all: &[(Island, Rect)], mut v: Vec<Place>) -> Vec<Place> {
+    let old = st.cfg.bar.places.get(name).into_iter().flatten();
+    v.extend(old.filter(|p| st.cfg.bar.order.contains(&p.island) && !all.iter().any(|a| a.0 == p.island)).copied());
+    v
 }
 /// How to remember that they are there.
 pub fn places(all: &[(Island, Rect)], ctx: Ctx, mode: Mode) -> Vec<Place> {
@@ -719,7 +777,10 @@ mod tests {
             assert_eq!((taken(&st, 1), taken(&st, 2)), ((HEAD, 0.0), (0.0, 0.0)));
         }
         st.cfg.bar.hide = Hide::Always;
-        assert_eq!(taken(&st, 1), (0.0, 0.0));
+        assert_eq!(taken(&st, 1), (HEAD, 0.0), "that is for the dock alone");
+        st.cfg.general.replace_taskbar = true;
+        assert_eq!((taken(&st, 1), taken(&st, 2)), ((HEAD, 0.0), (0.0, 0.0)));
+        st.cfg.general.replace_taskbar = false;
         (st.cfg.bar.hide, st.cfg.general.only) = (Hide::Never, true);
         assert_eq!(taken(&st, 1), (0.0, 0.0));
     }
@@ -734,9 +795,8 @@ mod tests {
             let all = islands(&st, &sh, &mut ctx, None);
             assert!(!all.is_empty() && all.iter().all(|p| p.1.bottom() < 200.0), "{all:?}");
         }
-        // Over a maximised window they leave, and those called back do not lie on its buttons.
-        assert!(aside(&st, 1) && !reserves(&st) && !aside(&st, 2));
-        assert!(islands(&st, &sh, &mut ctx, None).iter().all(|p| p.1.right() <= 1920.0 - BUTTONS));
+        // Over a maximised window they leave.
+        assert!(aside(&st, 1) && hidden(&st, 1, Edge::Top) && !reserves(&st) && !aside(&st, 2));
         // Or it begins below them.
         st.cfg.bar.maximised = Maximised::Below;
         assert!(reserves(&st) && !aside(&st, 1) && islands(&st, &sh, &mut ctx, None).iter().any(|p| p.1.right() > 1920.0 - BUTTONS));
@@ -749,16 +809,7 @@ mod tests {
         (st.cfg.general.only, st.cfg.general.replace_taskbar) = (false, true);
         assert_eq!(strip(&st, 1), Some((Edge::Bottom, STRIP)));
         st.cfg.bar.maximised = Maximised::Aside;
-        assert!(!aside(&st, 1) && !on_window(&st, 1));
-        // One that hides itself takes them along: the same row, right above it.
-        st.cfg.general.replace_taskbar = false;
-        (st.main, st.wide, st.win_bar) = (1, vec![], Some((48.0, false)));
-        let top = islands(&st, &sh, &mut ctx, None);
-        assert!(top.iter().all(|p| p.1.bottom() < 200.0));
-        st.wide = vec![1];
-        let low = islands(&st, &sh, &mut ctx, None);
-        assert!(aside(&st, 1) && low.len() == top.len() && low.iter().all(|p| p.1.bottom() == 1080.0 - 48.0 - GAP), "{low:?}");
-        assert_eq!(low.iter().map(|p| p.0).collect::<Vec<_>>(), top.iter().map(|p| p.0).collect::<Vec<_>>());
+        assert!(!aside(&st, 1));
     }
     #[test]
     fn a_window_is_pulled_by_its_sides() {
@@ -799,6 +850,104 @@ mod tests {
         ctx.monitor = 2;
         let at = places(&st, &mut ctx);
         assert!(at(Island::Clock).unwrap().right() == 2542.0 && at(Island::Status).is_none());
+    }
+    #[test]
+    fn a_swipe_sends_them_up_and_down_over_a_maximised_window() {
+        let sh = Gfx::fonts().unwrap();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let desk = islands(&st, &sh, &mut ctx, None);
+        st.wide = vec![1];
+        let sent = islands(&st, &sh, &mut ctx, None);
+        assert_eq!((swipe(&st, 1), swipe(&st, 2)), (Some(false), None));
+        st.cfg.bar.stand = Stand::Top;
+        let now = islands(&st, &sh, &mut ctx, None);
+        let kinds = |v: &[(Island, Rect)]| {
+            let mut k: Vec<_> = v.iter().map(|p| p.0 as u8).collect();
+            k.sort();
+            k
+        };
+        // The same ones at the top and beside the apps, whatever was chosen: a swipe makes none come or go.
+        assert!(kinds(&now) == kinds(&sent) && now.iter().all(|p| p.0 == Island::Apps || p.1.y == TOP && p.1.right() <= 1920.0 - BUTTONS), "{now:?}");
+        assert!(!both(&st, 1) && swipe(&st, 1) == Some(true) && swipe(&st, 2).is_none());
+        // Those that stand beside the apps on the desktop go up with the others.
+        st.cfg.bar.below = vec![Island::Pill];
+        assert!(places(&st, &mut ctx)(Island::Pill).unwrap().y == TOP);
+        st.cfg.bar.below.clear();
+        // Moved there, the desktop keeps its own places.
+        let moved = Held { island: Island::Clock, monitor: 1, x: 300.0, y: None, was: now.iter().map(|p| (p.0, p.1.x)).collect(), down: true };
+        let (name, list) = keep(&st, &islands(&st, &sh, &mut ctx, Some(&moved)), ctx, Mode::Top, Island::Clock);
+        assert_eq!(name, "over");
+        st.cfg.bar.places.insert(name, list);
+        assert!((places(&st, &mut ctx)(Island::Clock).unwrap().x - 300.0).abs() < 1.0);
+        st.cfg.bar.stand = Stand::Dock;
+        assert!(islands(&st, &sh, &mut ctx, None) == sent && !both(&st, 1) && swipe(&st, 1) == Some(false));
+        st.wide.clear();
+        assert!(islands(&st, &sh, &mut ctx, None) == desk && swipe(&st, 1).is_none());
+        // Windows side by side and the taskbar of Windows have their own rules. What the dock does is not one.
+        (st.wide, st.cfg.bar.stand, st.kept_low) = (vec![1], Stand::Top, vec![1]);
+        assert!(islands(&st, &sh, &mut ctx, None) == sent && swipe(&st, 1).is_none());
+        st.kept_low.clear();
+        for hide in Hide::ALL {
+            st.cfg.bar.hide = *hide;
+            assert!(over(&st, 1) && swipe(&st, 1) == Some(true), "{hide:?}");
+        }
+        st.cfg.general.replace_taskbar = false;
+        assert!(!over(&st, 1) && aside(&st, 1) && swipe(&st, 1).is_none());
+    }
+    #[test]
+    fn what_hides_the_dock_leaves_the_islands_alone() {
+        let (_, mut st) = screen(1920.0, 1080.0);
+        let all = |st: &State| [(1, Edge::Top), (1, Edge::Bottom), (2, Edge::Bottom)].map(|(m, e)| hidden(st, m, e));
+        st.cfg.bar.hide = Hide::Always;
+        for s in Stand::ALL {
+            st.cfg.bar.stand = *s;
+            st.wide.clear();
+            assert_eq!(all(&st), [false, true, true], "the desktop keeps its islands");
+            st.wide = vec![1];
+            assert_eq!(all(&st), [*s == Stand::Hidden, true, true]);
+        }
+        st.cfg.bar.hide = Hide::Never;
+        assert_eq!(all(&st), [true, false, false]);
+        // Beside the taskbar of Windows there is no dock to hide.
+        (st.cfg.bar.hide, st.cfg.general.replace_taskbar) = (Hide::Always, false);
+        st.cfg.bar.maximised = Maximised::Below;
+        assert_eq!(all(&st), [false; 3]);
+    }
+    #[test]
+    fn a_maximised_window_has_the_islands_chosen_for_it() {
+        let usual = [Island::Pill, Island::Clock, Island::Status, Island::Apps];
+        for (w, h) in [(2560.0, 1440.0), (1920.0, 1080.0), (1366.0, 768.0), (1024.0, 700.0)] {
+            for below in [vec![], vec![Island::Pill]] {
+                let (mut ctx, mut st) = screen(w, h);
+                st.cfg.bar.below = below;
+                let desk = islands(&st, &Gfx::fonts().unwrap(), &mut ctx, None);
+                for i in Island::ALL {
+                    st.cfg.bar.put(*i, true, matches!(i, Island::User | Island::Cpu | Island::Clock | Island::Pill));
+                }
+                assert_eq!(islands(&st, &Gfx::fonts().unwrap(), &mut ctx, None), desk, "the desktop stays");
+                st.wide = vec![1];
+                for top in [Stand::Dock, Stand::Top] {
+                    st.cfg.bar.stand = top;
+                    let at = places(&st, &mut ctx);
+                    assert!(usual.iter().all(|i| at(*i).is_some()) && at(Island::Gear).is_none() && ctx.apps > 0, "{w} {top:?}");
+                    assert!(w < 1900.0 || at(Island::User).is_some() && at(Island::Cpu).is_some() && ctx.apps >= LEAST_APPS, "{w} {top:?} {}", ctx.apps);
+                }
+                // The music can stay away, but not what there is to tell.
+                st.cfg.bar.put(Island::Pill, true, false);
+                assert!(places(&st, &mut ctx)(Island::Pill).is_none());
+                st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+                assert!(places(&st, &mut ctx)(Island::Pill).is_some());
+            }
+        }
+    }
+    #[test]
+    fn a_swipe_is_quick_and_upright() {
+        let ms = std::time::Duration::from_millis;
+        assert!(swiped(0.0, 60.0, ms(120), true) && swiped(-20.0, -300.0, ms(250), false));
+        // The wrong way, a click that slipped, something carried, and one that goes sideways.
+        for (dx, dy, t) in [(0.0, -60.0, 120), (3.0, 12.0, 90), (0.0, 400.0, 700), (200.0, 60.0, 120)] {
+            assert!(!swiped(dx, dy, ms(t), true), "{dx} {dy} {t}");
+        }
     }
     #[test]
     fn all_of_it_can_be_at_the_bottom() {

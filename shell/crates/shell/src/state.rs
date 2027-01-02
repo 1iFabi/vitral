@@ -535,6 +535,8 @@ pub enum Act {
     SongTab(SongTab),
     /// The page of a tool in the settings, or all of them.
     Tool(Option<Tool>),
+    /// In the settings: the islands with a maximised window, or those of the desktop.
+    Isles(bool),
     /// Stop the music in so many minutes; 0: after this song; `None`: not at all.
     Sleep(Option<u64>),
     HeardClear,
@@ -806,8 +808,8 @@ pub struct State {
     pub chord_desk: bool,
     /// Screens with a maximised window.
     pub wide: Vec<isize>,
-    /// The taskbar of Windows on the main screen, if it hides itself: how high it is, and whether it is out.
-    pub win_bar: Option<(f32, bool)>,
+    /// Those of them where the islands go down whatever was chosen: windows side by side, or our own settings.
+    pub kept_low: Vec<isize>,
     /// Where on the wheel of colours the pointer was last, and whether the number is shown.
     pub wheel: (f32, f32),
     pub hex: bool,
@@ -853,6 +855,8 @@ pub struct State {
     pub song_tab: SongTab,
     /// The one whose page is open on `Page::Tools`.
     pub tool: Option<Tool>,
+    /// The islands with a maximised window are being chosen, not those of the desktop.
+    pub isles_window: bool,
     pub spotify: Spotify,
     pub discord: Discord,
     /// Where the screens are, in the order in which Discord counts them.
@@ -1039,7 +1043,7 @@ impl State {
             chord: Default::default(),
             chord_desk: false,
             wide: vec![],
-            win_bar: None,
+            kept_low: vec![],
             wheel: (0.0, 0.0),
             hex: false,
             wheel_pic: RefCell::default(),
@@ -1070,6 +1074,7 @@ impl State {
             asking: false,
             song_tab: SongTab::Next,
             tool: None,
+            isles_window: false,
             spotify: Spotify::default(),
             discord: Discord::default(),
             loose: None,

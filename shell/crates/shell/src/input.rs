@@ -8,7 +8,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use vitral_core::config::{Alerts, Bar, Combo, Island, Kind, SwitchStyle};
+use vitral_core::config::{Alerts, Bar, Combo, Island, Kind, Stand, SwitchStyle};
 use vitral_core::edit::{Move, TextBox};
 use vitral_core::i18n::tr;
 use vitral_core::layout::{drop_index, move_item};
@@ -117,13 +117,9 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) || !self.at_edge(&self.screens[n]) {
+        let s = &self.screens[n];
+        if s.side.low == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&s.m.id) || !self.at_edge(s) {
             return;
-        }
-        if crate::layout::strip(&self.st, self.screens[n].m.id).is_some_and(|s| s.0 == crate::layout::Edge::Top) {
-            // The tabs of a browser are there too: it takes a moment longer, and meanwhile clicks go to the window.
-            self.screens[n].called(true);
-            return self.after(Tick::Reveal, 300);
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
         self.screens[n].touched(self.motion, x);
@@ -151,7 +147,10 @@ impl App {
                 // Already on its way somewhere, so it is not being held down.
                 if self.waiting(Tick::Loose) {
                     self.cancel(Tick::Loose);
-                    self.hint(n, tr("Hold it down for a moment to move it"));
+                    // It may become a swipe, which needs no holding.
+                    if crate::layout::swipe(&self.st, self.screens[n].m.id).is_none() {
+                        self.hint(n, tr("Hold it down for a moment to move it"));
+                    }
                 }
             }
         }
@@ -570,6 +569,7 @@ impl App {
         // That window goes when it is carried to another screen, and the pointer would be lost with it.
         let h = self.holder(n, h);
         let (x, y) = self.screens[n].point(x, y);
+        self.pressed = (button == Button::Left).then(|| (Instant::now(), x, y));
         self.point(n, Some((x, y)));
         self.hide_tip();
         self.show_focus(None);
@@ -742,6 +742,16 @@ impl App {
         }
     }
 
+    /// Whether what ends here was a swipe over the islands, and which way it sends them.
+    fn swiped(&self, n: usize, grab: &Grab, x: f32, y: f32) -> Option<bool> {
+        match grab {
+            Grab::Bare { .. } | Grab::Island(..) => {}
+            Grab::Press { slot: slot @ Slot::Bar(i), button: Button::Left, .. } if *i != Island::Apps && self.is_island(n, *slot) => {}
+            _ => return None,
+        }
+        let (at, px, py) = self.pressed?;
+        crate::layout::swipe(&self.st, self.screens[n].m.id).filter(|down| crate::layout::swiped(x - px, y - py, at.elapsed(), *down))
+    }
     fn release(&mut self, h: isize, button: Button, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
         let h = self.holder(n, h);
@@ -753,9 +763,11 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         self.fasten();
+        let swiped = self.swiped(n, &grab, x, y);
         match grab {
+            Grab::Island(_, _, was) if swiped.is_some() => self.put_back(*was),
             Grab::Bare { island, .. } => self.squeeze(n, Slot::Bar(island), false),
-            Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button && swiped.is_none() => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(x, y);
@@ -839,6 +851,10 @@ impl App {
                 }
             }
             _ => {}
+        }
+        if let Some(down) = swiped {
+            self.set(|c| c.bar.stand = if down { Stand::Dock } else { Stand::Top });
+            self.dirty |= topic::VIEW;
         }
         // What was pressed may have taken the bar off this screen.
         if let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) {

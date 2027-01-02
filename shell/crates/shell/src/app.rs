@@ -2,7 +2,8 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::layout::Edge;
+use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Sides, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -267,7 +268,7 @@ pub struct App {
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
     reached: Vec<isize>,
-    /// The screen where the pointer called the bar back.
+    /// The screen where the pointer called the dock back.
     pub revealed: Option<isize>,
     pub game: bool,
     visible: bool,
@@ -282,6 +283,8 @@ pub struct App {
     pub tray_click: Option<(usize, Instant)>,
     /// The last click on what lies on the desktop.
     pub tapped: Option<Instant>,
+    /// When and where the left button went down last, in units of that screen.
+    pub pressed: Option<(Instant, f32, f32)>,
     /// The song whose words are shown or asked for, and the words of those before.
     song: String,
     songs: HashMap<String, Vec<vitral_core::lyrics::Line>>,
@@ -441,6 +444,7 @@ impl App {
             failed: 0,
             tray_click: None,
             tapped: None,
+            pressed: None,
             song: String::new(),
             songs: HashMap::new(),
             sung: None,
@@ -655,7 +659,7 @@ impl App {
 
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
+        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side.here());
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             Some(What::Graphics) => Some(Island::Cpu),
@@ -852,8 +856,7 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                self.screens.iter_mut().for_each(|s| s.called(false));
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.side.low != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -1169,7 +1172,7 @@ impl App {
     }
     /// Let the icon of an app feel something, wherever it can be seen.
     pub fn poke(&mut self, id: &str, p: Poke) {
-        for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
+        for s in self.screens.iter_mut().filter(|s| s.side.shows(Island::Apps)) {
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
     }
@@ -2052,9 +2055,10 @@ impl App {
         let full = full.filter(|m| self.screen(*m).and_then(|s| s.own()).is_some_and(|h| !win::minimised(h)));
         let g = &self.st.cfg.general;
         let tiled = |m| g.tiles && g.tiles_top && g.replace_taskbar && self.tiles.on(m, &self.st.wins);
-        let wide: Vec<isize> = self.screens.iter().map(|s| s.m.id).filter(|m| full == Some(*m) || tiled(*m) || self.st.wins.iter().any(|w| w.monitor == *m && !w.minimized && wins::maximised(w.hwnd) && !self.behind(w))).collect();
-        if wide != self.st.wide {
-            self.st.wide = wide;
+        let low: Vec<isize> = self.screens.iter().map(|s| s.m.id).filter(|m| full == Some(*m) || tiled(*m)).collect();
+        let wide: Vec<isize> = self.screens.iter().map(|s| s.m.id).filter(|m| low.contains(m) || self.st.wins.iter().any(|w| w.monitor == *m && !w.minimized && wins::maximised(w.hwnd) && !self.behind(w))).collect();
+        if (&wide, &low) != (&self.st.wide, &self.st.kept_low) {
+            (self.st.wide, self.st.kept_low) = (wide, low);
             self.dirty |= topic::VIEW;
         }
         let hides = self.st.sheet.as_ref().is_some_and(|(n, o)| self.st.wins.iter().take(*n).any(|w| w.monitor == o.monitor && !w.minimized && wins::maximised(w.hwnd)))
@@ -2063,17 +2067,10 @@ impl App {
             self.st.sheet_covered = hides;
             self.dirty |= topic::VIEW;
         }
-        let g = &self.st.cfg.general;
-        let main = self.screens.iter().find(|s| s.m.id == self.st.main).filter(|_| !g.replace_taskbar && !g.only);
-        let win_bar = main.and_then(|s| taskbar::hiding(s.m.id).map(|(h, out)| (h as f32 / s.scale, out)));
-        if win_bar.map(|b| b.0) != self.st.win_bar.map(|b| b.0) {
-            self.dirty |= topic::VIEW;
-        }
-        self.st.win_bar = win_bar;
         for s in &self.screens {
             let area = crate::layout::strip(&self.st, s.m.id).map(|t| s.area(t));
             let reaches = |w: &wins::Win| !w.minimized && area.is_some_and(|a| wins::reaches(w.hwnd, s.m.id, a)) && !self.behind(w);
-            if self.st.cfg.bar.hide == Hide::Covered && (full == Some(s.m.id) || self.st.wins.iter().any(reaches)) || crate::layout::aside(&self.st, s.m.id) {
+            if self.st.cfg.general.replace_taskbar && self.st.cfg.bar.hide == Hide::Covered && (full == Some(s.m.id) || self.st.wins.iter().any(reaches)) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -2102,10 +2099,6 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
-        let main = self.st.main;
-        if self.revealed.is_none() && win_bar.is_some_and(|b| b.1) && crate::layout::lift(&self.st, main).is_some() && self.screens.iter().any(|s| s.m.id == main && self.near(s)) {
-            self.revealed = Some(main);
-        }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
@@ -2126,12 +2119,15 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id);
-            let edge = crate::layout::strip(&self.st, id).map(|s| s.0).filter(|_| crate::layout::lift(&self.st, id).is_none());
+            let edge = crate::layout::strip(&self.st, id).map(|s| s.0);
             self.screens[n].keep_off(full, edge);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let split = crate::layout::split(&self.st, id);
+            // A window that reaches the dock is no matter of the islands at the top.
+            let reached = self.reached.contains(&id);
+            let away = |st: &State, e: Edge| full || crate::layout::hidden(st, id, e) || reached && !(split && e == Edge::Top);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if !full && s.side.low == Side::Here && self.revealed.is_none() && away(&self.st, Edge::Bottom) && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
@@ -2142,13 +2138,21 @@ impl App {
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot));
             // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
-            let side = Side::of(Scene {
-                away,
-                revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+            let pointed = s.side.of(Island::Pill) == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            // What is open belongs to the edge it was opened from, and an island on the pointer may go to either.
+            let from = self.shown.panel.as_ref().or(self.shown.menu.as_ref()).map(|p| p.from).filter(|r| *r != Rect::default());
+            let held = self.shown.held.as_ref().is_some_and(|h| h.monitor == id);
+            let mine = |e: Edge| !split || from.is_none_or(|r| crate::layout::edge_at(s.ctx, r.cy()) == e);
+            let used = panel == Some(false) && !shot || panel.is_none() && menu;
+            let middle = panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id);
+            let news = pointed || shot || self.news(full);
+            let side = Sides::new(&self.st, s.ctx, |e| {
+                if e == Edge::Top && id == self.st.main && crate::layout::hidden(&self.st, id, e) {
+                    // Nothing calls an island over that window, and the pill only comes out for a moment with its news.
+                    return Side::of(Scene { away: true, news, middle: middle || panel.is_some() || menu, ..Default::default() });
+                }
+                let revealed = self.revealed == Some(id) && !(split && e == Edge::Top);
+                Side::of(Scene { away: away(&self.st, e), revealed, used: used && mine(e) || held, middle, news })
             });
             if self.screens[n].stale(full || self.st.wide.contains(&id)) {
                 self.dirty |= topic::SONG;
@@ -2181,37 +2185,23 @@ impl App {
             util::cursor()
         }
     }
-    /// How far the pointer is from the edge the bar is at, if it is on that screen.
-    pub fn depth(&self, s: &Overlay) -> Option<i32> {
-        let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if crate::layout::edge_at(s.ctx, (y - s.m.y) as f32 / s.scale) == crate::layout::Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
-    }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
         (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
+    /// The pointer touches the edge that brings the dock back.
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        // The taskbar of Windows is called there, and the islands come along.
-        crate::layout::lift(&self.st, s.m.id).is_none() && self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && self.on_our_side(s)
+        self.within(s, (6.0 * s.scale).max(4.0))
     }
     fn near(&self, s: &Overlay) -> bool {
-        let far = match crate::layout::strip(&self.st, s.m.id) {
-            // The tabs of the window begin right there.
-            Some((crate::layout::Edge::Top, h)) => h + crate::layout::lift(&self.st, s.m.id).unwrap_or(0.0),
-            _ => 80.0,
-        };
-        self.depth(s).is_some_and(|d| (d as f32) < far * s.scale) && self.on_our_side(s)
+        self.within(s, 80.0 * s.scale)
     }
-    /// Beside the taskbar of Windows the lower edge is not ours, nor is the corner with the buttons of the window.
-    fn on_our_side(&self, s: &Overlay) -> bool {
+    /// Beside the taskbar of Windows the lower edge is not ours.
+    fn within(&self, s: &Overlay, far: f32) -> bool {
         let (x, y) = self.pointer();
-        let (x, y) = s.point(x - s.m.x, y - s.m.y);
-        match crate::layout::strip(&self.st, s.m.id) {
-            _ if crate::layout::lift(&self.st, s.m.id).is_some() => crate::layout::edge_at(s.ctx, y) == crate::layout::Edge::Bottom,
-            Some((crate::layout::Edge::Top, _)) => crate::layout::edge_at(s.ctx, y) == crate::layout::Edge::Top && x < s.ctx.w - crate::layout::BUTTONS,
-            strip => strip.is_some(),
-        }
+        let ours = crate::layout::strip(&self.st, s.m.id).is_some_and(|s| s.0 == Edge::Bottom);
+        ours && util::monitor_at(x, y) == s.m.id && ((s.m.y + s.m.h - y) as f32) <= far
     }
 
     fn power(&mut self) {
@@ -2360,7 +2350,7 @@ impl App {
         }
         if let What::Settings(p) = what {
             self.page = p;
-            self.st.tool = None;
+            (self.st.tool, self.st.isles_window) = (None, false);
             self.st.drafts.remove(&Field::Setting);
             if !matches!(self.shown.window, Some(Panel { what: What::Settings(_), .. })) {
                 self.prepare(&what);
@@ -3316,7 +3306,7 @@ mod tests {
                 a.st.wins.retain(|w| w.title.starts_with("Vitral test "));
                 assert_eq!(a.st.wins.first().map(|w| (w.title.as_str(), w.monitor)), Some((name, main)), "it is in front, on the main screen");
                 a.look_around();
-                (a.covered.contains(&main), a.st.wide.contains(&main), a.reached.contains(&main), a.screens[n].side)
+                (a.covered.contains(&main), a.st.wide.contains(&main), a.reached.contains(&main), a.screens[n].side.top)
             };
             // Beside the taskbar of Windows, where the islands leave the top to a maximised window.
             a.st.cfg.general.replace_taskbar = false;
@@ -3327,10 +3317,10 @@ mod tests {
             let alone = look(&mut a, "Vitral test game");
             let small = form("Vitral test window", "$f.StartPosition = 'Manual'; $f.Location = '300,300'");
             let over = look(&mut a, "Vitral test window");
-            a.st.cfg.bar.hide = Hide::Covered;
+            (a.st.cfg.bar.hide, a.st.cfg.general.replace_taskbar) = (Hide::Covered, true);
             a.look_around();
             let in_the_way = a.reached.contains(&main);
-            a.st.cfg.bar.hide = Hide::Never;
+            (a.st.cfg.bar.hide, a.st.cfg.general.replace_taskbar) = (Hide::Never, false);
             drop(small);
             let _large = form("Vitral test large", "$f.StartPosition = 'Manual'; $f.Location = '300,300'; $f.WindowState = 'Maximized'");
             let large = look(&mut a, "Vitral test large");
@@ -3628,6 +3618,149 @@ mod tests {
             run(&mut a, 600);
             assert_eq!((clock(&a), &a.st.cfg.bar), (there, &bar), "as before");
             a.leave();
+        }
+    }
+
+    /// The real mouse swipes the islands away from a maximised window and back, clicks one and carries one. It takes the
+    /// pointer for about a minute. Run it alone, with `VITRAL_HOME` at an empty folder.
+    #[test]
+    #[ignore = "needs a desktop and its mouse"]
+    fn the_islands_are_swiped_off_a_maximised_window() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        std::env::var("VITRAL_HOME").expect("a folder of its own");
+        struct Form(std::process::Child);
+        impl Drop for Form {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+            }
+        }
+        unsafe {
+            // As the program itself does: the mouse is moved in real pixels.
+            let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            RoInitialize(RO_INIT_SINGLETHREADED).unwrap();
+            let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let mut a = App::new(Run { trial: true, hands_off: true, ..Default::default() }).unwrap();
+            let run = |a: &mut App, ms: u64| {
+                let end = Instant::now() + Duration::from_millis(ms);
+                loop {
+                    let _ = PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), WM_NULL, Default::default(), Default::default());
+                    a.turn();
+                    if Instant::now() >= end {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            };
+            use std::os::windows::process::CommandExt;
+            let code = "Add-Type -A System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = 'Vitral test swipe'; $f.BackColor = 'SteelBlue'; $f.StartPosition = 'Manual'; $f.Location = '300,300'; $f.WindowState = 'Maximized'; $f.Add_Shown({ $f.Activate() }); [void]$f.ShowDialog()";
+            let _form = Form(std::process::Command::new("powershell").args(["-NoProfile", "-Command", code]).creation_flags(0x0800_0000).spawn().unwrap());
+            let main = a.st.main;
+            let n = a.screens.iter().position(|s| s.m.id == main).unwrap();
+            let (m, k) = ((a.screens[n].m.x, a.screens[n].m.y, a.screens[n].m.w, a.screens[n].m.h), a.screens[n].scale);
+            a.set(|c| c.bar.stand = vitral_core::config::Stand::Top);
+            let end = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < end && a.st.wins.first().is_none_or(|w| w.title != "Vitral test swipe") {
+                run(&mut a, 200);
+                a.windows();
+                if let Some(w) = a.st.wins.iter().skip(1).find(|w| w.title == "Vitral test swipe") {
+                    wins::activate(w.hwnd);
+                }
+            }
+            let form = a.st.wins.first().filter(|w| w.title == "Vitral test swipe" && w.monitor == main).expect("it is in front, on the main screen").hwnd;
+            a.look_around();
+            run(&mut a, 900);
+            let button = |f| SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32);
+            let root = |x: i32, y: i32| GetAncestor(WindowFromPoint(windows::Win32::Foundation::POINT { x, y }), GA_ROOT);
+            let clock = |a: &App| a.screens[n].island(Island::Clock).expect("the clock is there");
+            // From the clock by so many units, in so many milliseconds; whether they are down after it.
+            let pull = |a: &mut App, dx: f32, dy: f32, ms: u64| {
+                let r = clock(a);
+                let (x, y) = (m.0 as f32 + r.cx() * k, m.1 as f32 + r.cy() * k);
+                let _ = SetCursorPos(x as i32, y as i32);
+                run(a, 60);
+                let mut pid = 0;
+                GetWindowThreadProcessId(root(x as i32, y as i32), Some(&mut pid));
+                assert_eq!(pid, std::process::id(), "something else lies on the island");
+                button(MOUSEEVENTF_LEFTDOWN);
+                let from = Instant::now();
+                loop {
+                    let t = (from.elapsed().as_secs_f32() * 1000.0 / ms as f32).min(1.0);
+                    let _ = SetCursorPos((x + dx * k * t) as i32, (y + dy * k * t) as i32);
+                    run(a, 5);
+                    if t >= 1.0 {
+                        break;
+                    }
+                }
+                button(MOUSEEVENTF_LEFTUP);
+                run(a, 450);
+                a.st.cfg.bar.stand == vitral_core::config::Stand::Dock
+            };
+            let photo = |name: &str| {
+                let Ok(to) = std::env::var("VITRAL_PICTURE") else { return };
+                let (w, h) = (m.2, m.3);
+                let code = format!("Add-Type -A System.Drawing; $b = New-Object Drawing.Bitmap {w},{h}; [Drawing.Graphics]::FromImage($b).CopyFromScreen({},{},0,0,$b.Size); $b.Save('{to}/{name}.png')", m.0, m.1);
+                let _ = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &code]).creation_flags(0x0800_0000).status();
+            };
+            let free = || (1..=3).all(|i| root(m.0 + m.2 - ((i * 46 - 23) as f32 * k) as i32, m.1 + 14).0 as isize == form);
+            assert!(clock(&a).y < 60.0 && free(), "they are at the top, and the buttons of the window are free");
+            photo("arriba");
+            let count = a.screens[n].bar.len();
+            let (mut wrong, mut table) = (vec![], String::new());
+            for locked in [false, true] {
+                a.set(|c| c.bar.locked = locked);
+                for i in 0..10 {
+                    let (dy, ms) = [(60.0, 60), (90.0, 120), (150.0, 150), (300.0, 200), (500.0, 220)][i % 5];
+                    if !pull(&mut a, dy * 0.2, dy, ms) || clock(&a).y < 200.0 {
+                        wrong.push(format!("down {locked} {dy} {ms}"));
+                        a.set(|c| c.bar.stand = vitral_core::config::Stand::Dock);
+                        run(&mut a, 450);
+                    }
+                    if (locked, i) == (false, 0) {
+                        run(&mut a, 600);
+                        photo("abajo");
+                        println!("{count} at the top, {} at the bottom, {} apps", a.screens[n].bar.len(), a.screens[n].ctx.apps);
+                        assert_eq!(a.screens[n].bar.len(), count, "the same ones came down");
+                        // The pointer at the upper edge does not bring them back.
+                        let _ = SetCursorPos(m.0 + m.2 / 2, m.1);
+                        run(&mut a, 900);
+                        assert!(a.st.cfg.bar.stand == vitral_core::config::Stand::Dock && clock(&a).y > 200.0 && free());
+                    }
+                    if pull(&mut a, -dy * 0.2, -dy, ms) || clock(&a).y > 60.0 {
+                        wrong.push(format!("up {locked} {dy} {ms}"));
+                        a.set(|c| c.bar.stand = vitral_core::config::Stand::Top);
+                        run(&mut a, 450);
+                    }
+                }
+                let bar = a.st.cfg.bar.clone();
+                for i in 0..10 {
+                    // A click, also one that slips a little.
+                    if pull(&mut a, 0.0, (i % 4) as f32 * 2.0, 40) {
+                        wrong.push(format!("click {locked} {i}"));
+                    }
+                    a.close(false);
+                    a.set(|c| c.bar = bar.clone());
+                    // Carried, a little way and sideways.
+                    let (dx, dy, ms) = [(0.0, 90.0, 500), (150.0, 30.0, 200), (-120.0, 60.0, 450), (60.0, 200.0, 600), (-200.0, 90.0, 250)][i % 5];
+                    if pull(&mut a, dx, dy, ms) {
+                        wrong.push(format!("carried {locked} {dx} {dy} {ms}"));
+                    }
+                    a.set(|c| c.bar = bar.clone());
+                    run(&mut a, 200);
+                }
+            }
+            for dy in [20.0, 30.0, 40.0, 50.0, 80.0] {
+                for ms in [60, 150, 250, 290, 350] {
+                    let down = pull(&mut a, 0.0, dy, ms);
+                    table += &format!("{dy} units in {ms} ms: {}\n", if down { "swipe" } else { "-" });
+                    a.close(false);
+                    a.set(|c| c.bar.stand = vitral_core::config::Stand::Top);
+                    run(&mut a, 250);
+                }
+            }
+            a.leave();
+            println!("{table}wrong: {wrong:?}");
+            assert!(wrong.is_empty(), "{wrong:?}");
         }
     }
 

@@ -559,6 +559,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.tool = [Tool::Start, Tool::Tabs, Tool::Tiles, Tool::Pin, Tool::Snap, Tool::Wheel, Tool::Clips, Tool::Walls, Tool::Volume, Tool::Tasks].into_iter().find(|t| p.ends_with(&format!("{t:?}").to_lowercase()));
                 What::Settings(Page::Tools)
             }
+            // The other half of that page.
+            Some(("settings", "islands-window")) => {
+                st.isles_window = true;
+                What::Settings(Page::Islands)
+            }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("island", i)) => What::Island(island(i)?),
             Some(("widget", i)) => What::Widget(island(i)?),

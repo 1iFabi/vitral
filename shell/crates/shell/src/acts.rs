@@ -235,6 +235,10 @@ impl App {
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
             }
+            Act::Isles(window) => {
+                self.st.isles_window = window;
+                self.dirty |= topic::VIEW;
+            }
             Act::SpotifyIn => self.link_spotify(),
             Act::SpotifyOut => {
                 let _ = self.to.spotify.send(vitral_platform::spotify::Cmd::Unlink);

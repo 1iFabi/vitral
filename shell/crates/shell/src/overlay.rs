@@ -49,7 +49,7 @@ pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Switcher | What::Peek | What::Wheel)
 }
 
-/// How much of the bar a screen shows.
+/// How much of the bar an edge shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Here,
@@ -88,6 +88,34 @@ impl Side {
             Side::Pill => i == Island::Pill,
             Side::Panel | Side::Gone => false,
         }
+    }
+}
+
+/// What a screen shows of the bar: what is at the top and what is beside the apps come and go each on their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sides {
+    pub top: Side,
+    pub low: Side,
+    /// The islands at the lower edge, a bit for each.
+    lows: u32,
+}
+impl Sides {
+    pub fn new(st: &State, ctx: Ctx, of: impl Fn(Edge) -> Side) -> Sides {
+        let lows = Island::ALL.iter().filter(|i| layout::edge(st, ctx, **i) == Edge::Bottom).fold(0, |v, i| v | 1 << *i as u32);
+        Sides { top: of(Edge::Top), low: of(Edge::Bottom), lows }
+    }
+    /// The one an island belongs to.
+    pub fn of(self, i: Island) -> Side {
+        if self.lows >> i as u32 & 1 == 1 { self.low } else { self.top }
+    }
+    pub fn shows(self, i: Island) -> bool {
+        self.of(i).shows(i)
+    }
+    pub fn here(self) -> bool {
+        self.top == Side::Here || self.low == Side::Here
+    }
+    fn gone(self) -> bool {
+        self.top == Side::Gone && self.low == Side::Gone
     }
 }
 
@@ -251,17 +279,15 @@ pub struct Overlay {
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
-    pub side: Side,
+    pub side: Sides,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
-    /// The edge that brings the bar back.
+    /// The edge that belongs to the bar. The lower one brings the dock back.
     edge: Option<Edge>,
-    /// It has been touched just now, and clicks go through until it is known what for.
-    called: bool,
     hide_at: Option<Instant>,
 }
 
@@ -329,12 +355,11 @@ impl Overlay {
             shot_flight: None,
             held: None,
             region: vec![],
-            side: Side::Here,
+            side: Sides { top: Side::Here, low: Side::Here, lows: 0 },
             alone: false,
             unseen: false,
             kept_off: false,
             edge: layout::strip(st, m.id).map(|s| s.0),
-            called: false,
             hide_at: None,
         };
         win::visible(show, true);
@@ -1086,14 +1111,10 @@ impl Overlay {
     fn mask(&mut self) {
         let k = self.scale;
         let mut v: Vec<_> = vec![];
-        if self.side != Side::Here && !self.kept_off && !self.called {
-            // A thread at the edge brings the bar back.
+        if !self.kept_off && self.edge == Some(Edge::Bottom) && self.side.low != Side::Here {
+            // A thread at the edge brings the dock back.
             let strip = (2.0 * k).round().max(2.0) as i32;
-            match self.edge {
-                Some(Edge::Bottom) => v.push((0, self.m.h - strip, self.m.w, self.m.h, 0)),
-                Some(Edge::Top) => v.push((0, 0, self.m.w - (layout::BUTTONS * k) as i32, strip, 0)),
-                None => {}
-            }
+            v.push((0, self.m.h - strip, self.m.w, self.m.h, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
         for r in resting {
@@ -1203,10 +1224,6 @@ impl Overlay {
     }
     /// Where the islands would stand if this one were let go now, for both rows: what one leaves behind keeps its gaps.
     pub fn settled(&self, st: &State, held: &layout::Held) -> Vec<(String, Vec<vitral_core::config::Place>)> {
-        if layout::on_window(st, self.m.id) {
-            // Pushed aside by the buttons of the window: that is not where they belong.
-            return vec![];
-        }
         let mut ctx = self.ctx;
         let mode = layout::mode(st, ctx, held.island);
         let mut all = layout::islands(st, &self.gfx.shared, &mut ctx, Some(&layout::Held { down: true, y: None, ..held.clone() }));
@@ -1219,7 +1236,8 @@ impl Overlay {
     }
     /// Where all stand now, if the bar has chosen that itself.
     pub fn frozen(&self, st: &State, held: &layout::Held) -> Option<Vec<(String, Vec<vitral_core::config::Place>)>> {
-        layout::balanced(st, layout::mode(st, self.ctx, held.island)).then(|| self.settled(st, held)).filter(|p| !p.is_empty())
+        // Over a window it is only for there, and the desktop keeps its symmetry.
+        (layout::balanced(st, layout::mode(st, self.ctx, held.island)) && !layout::over(st, self.m.id)).then(|| self.settled(st, held)).filter(|p| !p.is_empty())
     }
     /// Where the music would be if it were not wider for a line of its song.
     pub fn music_at_rest(&self, st: &State) -> Option<Rect> {
@@ -1299,24 +1317,26 @@ impl Overlay {
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
-    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>) {
+    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Sides, from: Option<f32>) {
         let was = std::mem::replace(&mut self.side, side);
         if was == side {
             return;
         }
         if side.shows(Island::Pill) {
-            let alone = side == Side::Pill;
+            let alone = side.of(Island::Pill) == Side::Pill;
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
-        if side == Side::Gone {
+        // One that changes edges at the same time leaves and comes as that is drawn.
+        let stays = |i: Island| self.island(i).is_none_or(|r| layout::edge_at(self.ctx, r.cy()) == layout::edge(st, self.ctx, i));
+        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i) && stays(i)));
+        if side.gone() {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
                 win::raise(self.input);
             }
-        } else if was == Side::Gone {
+        } else if was.gone() {
             self.wake();
         }
         self.mask();
@@ -1329,26 +1349,20 @@ impl Overlay {
         win::raise(self.input);
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
-    /// `edge`: the one that calls the bar.
+    /// `edge`: the one of the bar.
     pub fn keep_off(&mut self, on: bool, edge: Option<Edge>) {
         if (self.kept_off, self.edge) != (on, edge) {
             (self.kept_off, self.edge) = (on, edge);
             self.mask();
         }
     }
-    /// The edge was touched, and whether the pointer stays there is still to be seen.
-    pub fn called(&mut self, on: bool) {
-        if std::mem::replace(&mut self.called, on) != on {
-            self.mask();
-        }
-    }
     /// The pointer touches the edge where the bar is hidden: answer at once.
     pub fn touched(&mut self, motion: Motion, x: f32) {
         let time = motion.bloom();
-        if time.is_zero() || self.side == Side::Here {
+        if time.is_zero() || self.side.low == Side::Here {
             return;
         }
-        if self.side == Side::Gone {
+        if self.side.gone() {
             self.wake();
             self.hide_at = Some(Instant::now() + time);
         }
@@ -1510,7 +1524,7 @@ impl Overlay {
         next
     }
     pub fn raise(&self) {
-        if self.side != Side::Gone {
+        if !self.side.gone() {
             win::raise(self.show);
             win::raise(self.input);
         } else if !self.kept_off {
@@ -1664,5 +1678,8 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+        // The dock is away, the clock at the top stays, and the music beside the apps comes out for its news.
+        let s = Sides { top: Side::Here, low: Side::Pill, lows: 1 << Island::Apps as u32 | 1 << Island::Pill as u32 };
+        assert!(s.shows(Island::Clock) && s.shows(Island::Pill) && !s.shows(Island::Apps) && s.here() && !s.gone());
     }
 }

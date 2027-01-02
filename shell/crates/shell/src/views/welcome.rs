@@ -348,9 +348,9 @@ fn page(ui: &mut Ui, step: u8) {
             say(ui, &mut a, tr("The islands are small capsules, each with one fact. Press the ones you want, or none."), c.text);
             let cfg = &st.cfg;
             let all = islands().map(|i| {
-                let on = cfg.bar.order.contains(&i);
+                let on = cfg.bar.seen(i, false);
                 let (pic, what) = island(i);
-                Tile(pic, super::settings::island_name(i), what, on, set(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) }))
+                Tile(pic, super::settings::island_name(i), what, on, set(move |c| c.bar.put(i, false, !on)))
             });
             rows(ui, right, 1.88, false, all.collect());
         }
@@ -432,7 +432,7 @@ fn page(ui: &mut Ui, step: u8) {
                     _ => all.extend(ask(st, n).map(|q| (n, q.name, if q.replaces { if q.on { "Vitral" } else { "Windows" } } else { yes(q.on) }.to_string(), q.on))),
                 }
             }
-            let many = islands().filter(|i| st.cfg.bar.order.contains(i)).count();
+            let many = islands().filter(|i| st.cfg.bar.seen(*i, false)).count();
             if there.contains(&14) {
                 all.push((14, tr("Islands on the bar"), many.to_string(), many > 0));
             }

@@ -22,13 +22,18 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
-    /// When the bar leaves by itself.
+    /// When the dock leaves by itself, and with it what stands beside the apps. The islands at the top do not care.
     Hide { Never, Covered, Always }
 );
 choice!(
     /// Beside the taskbar of Windows the islands are at the top, where a maximised window has its buttons. `Aside`: they
-    /// leave until the edge is touched. `Below`: the window begins below them.
+    /// leave. `Below`: the window begins below them.
     Maximised { Aside, Below }
+);
+choice!(
+    /// Where the islands of the main screen are while a window is maximised there, in the place of the taskbar of Windows.
+    /// `Hidden`: nowhere, only the pill comes out for its news.
+    Stand { Dock, Top, Hidden }
 );
 choice!(
     /// Which limit of an account stands for all of them.
@@ -357,11 +362,19 @@ pub struct Bar {
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
 
+    /// Only in the place of the taskbar of Windows.
     pub hide: Hide,
-    /// Only while the bar never hides.
+    /// Only while the dock never hides.
     pub reserve_space: bool,
-    /// Only beside the taskbar of Windows, and while the bar never hides.
+    /// Only beside the taskbar of Windows.
     pub maximised: Maximised,
+    /// A swipe changes it, too.
+    pub stand: Stand,
+    /// The islands of the main screen while a window is maximised there. Without a choice the most important ones, and those
+    /// that stand beside the apps anyway.
+    pub with_window: Option<Vec<Island>>,
+    /// Those of `order` that are only seen then.
+    pub not_on_desktop: Vec<Island>,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -386,6 +399,37 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Whether an island is wanted on the desktop, or with a maximised window.
+    pub fn seen(&self, i: Island, window: bool) -> bool {
+        let usual = || matches!(i, Island::Pill | Island::Clock | Island::Discord) || self.below.contains(&i);
+        match i {
+            Island::Apps | Island::Status => true,
+            _ if !self.order.contains(&i) => false,
+            _ if window => self.with_window.as_ref().map_or_else(usual, |v| v.contains(&i)),
+            _ => !self.not_on_desktop.contains(&i),
+        }
+    }
+    /// Put an island on one of the two, or take it off. Until something was chosen for windows, the desktop speaks for both.
+    pub fn put(&mut self, i: Island, window: bool, on: bool) {
+        if window && self.with_window.is_none() {
+            self.with_window = Some(self.order.iter().copied().filter(|x| self.seen(*x, true)).collect());
+        }
+        let mut other = self.with_window.is_some() && self.seen(i, !window);
+        if let Some(v) = self.with_window.as_mut().filter(|_| window) {
+            v.retain(|x| *x != i);
+            v.extend(on.then_some(i));
+        }
+        if !self.order.contains(&i) && on {
+            self.order.push(i);
+            other = false;
+        }
+        if !on && !other && !i.fixed() {
+            self.order.retain(|x| *x != i);
+        }
+        let desktop = if window { other } else { on };
+        self.not_on_desktop.retain(|x| *x != i);
+        self.not_on_desktop.extend((!desktop && self.order.contains(&i) && !i.fixed()).then_some(i));
+    }
     pub fn has(&self, p: Part) -> bool {
         !self.without.contains(&p)
     }
@@ -711,6 +755,9 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             maximised: Maximised::Aside,
+            stand: Stand::Dock,
+            with_window: None,
+            not_on_desktop: vec![],
             icon_size: 28.0,
             magnify: true,
             middle_click_closes: false,
@@ -855,6 +902,13 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        if let Some(v) = &mut self.bar.with_window {
+            seen.clear();
+            v.retain(|i| seen.insert(*i));
+        }
+        // What is seen nowhere is not on the bar, and nobody could bring it back.
+        let (order, window) = (&self.bar.order, &self.bar.with_window);
+        self.bar.not_on_desktop.retain(|i| !i.fixed() && order.contains(i) && window.as_ref().is_some_and(|v| v.contains(i)));
         self.general.keys.retain(|_, k| k.refused().is_none());
         if Cut::ALL.iter().any(|c| self.general.refused(*c, self.general.combo(*c)).is_some()) {
             // Written by hand: one shortcut for two things.
@@ -898,6 +952,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_desktop_and_a_maximised_window_have_their_own_islands() {
+        let mut c = Config::default();
+        let on = |c: &Config, w: bool| Island::ALL.iter().copied().filter(|i| c.bar.seen(*i, w)).collect::<Vec<_>>();
+        // Without a choice it is as it always was, and the desktop speaks for both.
+        assert!(c.bar.seen(Island::Clock, true) && !c.bar.seen(Island::User, true) && c.bar.seen(Island::User, false));
+        c.bar.put(Island::Clock, false, false);
+        assert!(!c.bar.seen(Island::Clock, true) && c.bar.with_window.is_none() && !c.bar.order.contains(&Island::Clock));
+        c.bar.put(Island::Clock, false, true);
+        let (desk, mut window) = (on(&c, false), on(&c, true));
+        // One that is only there with a window, and then nowhere.
+        c.bar.put(Island::Disk, true, true);
+        window.push(Island::Disk);
+        assert!(on(&c, false) == desk && window.iter().all(|i| c.bar.seen(*i, true)) && on(&c, true).len() == window.len());
+        c.repair();
+        assert!(on(&c, false) == desk && c == Config::parse(&toml::to_string(&c).unwrap()));
+        c.bar.put(Island::Disk, true, false);
+        assert!(!c.bar.order.contains(&Island::Disk) && c.bar.not_on_desktop.is_empty() && on(&c, false) == desk);
+        // Each on its own from then on.
+        c.bar.put(Island::Clock, false, false);
+        assert!(c.bar.seen(Island::Clock, true) && !c.bar.seen(Island::Clock, false));
+        c.bar.put(Island::Clock, false, true);
+        c.bar.put(Island::Clock, true, false);
+        c.bar.put(Island::Pill, true, false);
+        assert!(on(&c, false) == desk && !c.bar.seen(Island::Clock, true) && !c.bar.seen(Island::Pill, true) && c.bar.seen(Island::Status, true));
+    }
     #[test]
     fn frosted_glass_is_the_early_liquid_one() {
         // Whoever had chosen the glass of before keeps it.
