@@ -519,17 +519,18 @@ pub fn above(ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let y = if edge_at(ctx, from.cy()) == Edge::Bottom { from.y.min(ctx.h - FOOT - bar::STRIP_H) - gap - s.1 } else { from.bottom().max(TOP + bar::H) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
-/// Quick settings: `pieces` one under the other, always in the same order, and `tools` in a row after them.
+/// Quick settings: `pieces` one under the other, always in the same order, and the `rows` after them, each side by side.
 /// They hang from `from`, on its side of the screen. The one that is `open` gets no more height than the others leave.
-pub fn column(ctx: Ctx, from: Rect, pieces: &[(f32, f32)], tools: &[(f32, f32)], open: Option<usize>) -> Vec<Rect> {
+pub fn column(ctx: Ctx, from: Rect, pieces: &[(f32, f32)], rows: &[&[(f32, f32)]], open: Option<usize>) -> Vec<Rect> {
     let bottom = edge_at(ctx, from.cy()) == Edge::Bottom;
     let (top, foot) = if bottom { (MARGIN, from.y.min(ctx.h - FOOT - bar::STRIP_H) - GAP) } else { (from.bottom().max(TOP + bar::H) + GAP, ctx.h - MARGIN) };
     let mut heights: Vec<f32> = pieces.iter().map(|p| p.1).collect();
-    let row = tools.iter().fold(0.0, |h: f32, t| h.max(t.1));
-    let all = |h: &[f32]| h.iter().sum::<f32>() + GAP * h.len() as f32 + row;
+    let high = |row: &[(f32, f32)]| row.iter().fold(0.0, |h: f32, t| h.max(t.1));
+    let last: f32 = rows.iter().map(|r| high(r) + GAP).sum::<f32>() - GAP;
+    let all = |h: &[f32]| h.iter().sum::<f32>() + GAP * h.len() as f32 + last;
     if let Some(i) = open {
         let others = all(&heights) - heights[i];
-        heights[i] = heights[i].min((foot - top - others).max(row));
+        heights[i] = heights[i].min((foot - top - others).max(44.0));
     }
     let mut y = if bottom { (foot - all(&heights)).max(MARGIN) } else { top };
     let place = |w: f32| if from.cx() * 2.0 > ctx.w { from.right() - w } else { from.x }.clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
@@ -538,10 +539,13 @@ pub fn column(ctx: Ctx, from: Rect, pieces: &[(f32, f32)], tools: &[(f32, f32)],
         out.push(rect(place(p.0), y, p.0, h));
         y += h + GAP;
     }
-    let mut x = place(tools.iter().map(|t| t.0).sum::<f32>() + GAP * tools.len().saturating_sub(1) as f32);
-    for t in tools {
-        out.push(rect(x, y, t.0, t.1));
-        x += t.0 + GAP;
+    for row in rows {
+        let mut x = place(row.iter().map(|t| t.0).sum::<f32>() + GAP * row.len().saturating_sub(1) as f32);
+        for t in *row {
+            out.push(rect(x, y, t.0, t.1));
+            x += t.0 + GAP;
+        }
+        y += high(row) + GAP;
     }
     out
 }
@@ -608,16 +612,18 @@ mod tests {
         for (w, h) in [(1920.0, 1080.0), (1280.0, 620.0)] {
             let ctx = Ctx { apps: 0, monitor: 1, w, h };
             for from in [rect(w - 300.0, 10.0, 280.0, 36.0), rect(w - 300.0, h - 48.0, 280.0, 40.0), rect(18.0, 10.0, 280.0, 36.0)] {
-                let shut = column(ctx, from, &[(262.0, 44.0); 5], &[(46.0, 46.0); 4], None);
+                let rows: [&[(f32, f32)]; 2] = [&[(127.0, 44.0); 2], &[(46.0, 46.0); 4]];
+                let shut = column(ctx, from, &[(262.0, 44.0); 5], &rows, None);
                 for open in 0..5 {
                     // Far more than there is room for.
                     let mut pieces = [(262.0, 44.0); 5];
                     pieces[open] = (400.0, 3000.0);
-                    let all = column(ctx, from, &pieces, &[(46.0, 46.0); 4], Some(open));
-                    assert_eq!(all.len(), 9);
+                    let all = column(ctx, from, &pieces, &rows, Some(open));
+                    assert_eq!(all.len(), 11);
                     assert!(all[open].h > 200.0, "{:?}", all[open]);
                     assert!(all[..6].windows(2).all(|p| p[1].y >= p[0].bottom() + GAP - 0.1));
-                    assert!(all[5..].windows(2).all(|p| p[1].x >= p[0].right() + GAP - 0.1 && p[1].y == p[0].y));
+                    assert!(all[7].y >= all[5].bottom() + GAP - 0.1);
+                    assert!([&all[5..7], &all[7..]].iter().all(|r| r.windows(2).all(|p| p[1].x >= p[0].right() + GAP - 0.1 && p[1].y == p[0].y)));
                     assert!(all.iter().chain(&shut).all(|r| r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN + 0.1));
                     // The bar stays free.
                     assert!(all.iter().chain(&shut).all(|r| r.bottom() <= from.y || r.y >= from.bottom()));

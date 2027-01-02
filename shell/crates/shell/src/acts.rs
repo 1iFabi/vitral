@@ -191,6 +191,14 @@ impl App {
             Act::MuteApp(exe, on) => self.mute_app(exe, on),
             Act::Mode(m) => self.set_mode(m),
             Act::Plan(id) => self.set_plan(id),
+            // Windows says when it is so.
+            Act::Saver(on) if power::set_saver(on) => {}
+            Act::Saver(_) => self.open_url("ms-settings:powersleep".into()),
+            Act::Night(on) if power::set_night(on) => {
+                self.st.night = power::night();
+                self.dirty |= topic::POWER;
+            }
+            Act::Night(_) => self.open_url("ms-settings:nightlight".into()),
 
             Act::Tray(i) => self.click_tray(i, at),
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),

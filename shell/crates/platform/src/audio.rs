@@ -36,6 +36,8 @@ pub struct Sound {
     pub sessions: Vec<Session>,
     /// Whether the microphone in use is muted; `None` without one.
     pub mic: Option<bool>,
+    /// Goes up each time somebody else changes the volume: the touchpad, a headset, another program.
+    pub others: u32,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -68,10 +70,17 @@ unsafe trait IPolicyConfig: IUnknown {
 }
 const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 
+/// Goes with every change of the volume made here.
+const US: GUID = GUID::from_u128(0x6b0f3c1e_52a7_4d0b_9a43_7c1d2e8f5a90);
+static OTHERS: AtomicU32 = AtomicU32::new(0);
+
 #[implement(IAudioEndpointVolumeCallback, IMMNotificationClient)]
 struct Listener(Sender<Cmd>);
 impl IAudioEndpointVolumeCallback_Impl for Listener_Impl {
-    fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+    fn OnNotify(&self, d: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        if unsafe { d.as_ref() }.is_some_and(|d| d.guidEventContext != US) {
+            OTHERS.fetch_add(1, Relaxed);
+        }
         let _ = self.0.send(Cmd::Refresh);
         Ok(())
     }
@@ -207,18 +216,18 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             if let Some((d, v, _)) = &open {
                 match &next {
                     Cmd::Volume(x) => {
-                        let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
-                        let _ = v.SetMute(*x <= 0.001, std::ptr::null());
+                        let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), &US);
+                        let _ = v.SetMute(*x <= 0.001, &US);
                     }
                     Cmd::Step(n) => {
                         let now = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                         let x = ((now * 100.0).round() + *n as f32) / 100.0;
-                        let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
-                        let _ = v.SetMute(x <= 0.001, std::ptr::null());
+                        let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), &US);
+                        let _ = v.SetMute(x <= 0.001, &US);
                     }
                     Cmd::ToggleMute => {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
-                        let _ = v.SetMute(!m, std::ptr::null());
+                        let _ = v.SetMute(!m, &US);
                     }
                     Cmd::Session(exe, x) => {
                         for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
@@ -244,7 +253,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 let _ = v.SetMute(*m, std::ptr::null());
             }
             let mic = mic.and_then(|v| v.GetMute().ok()).map(|m| m.as_bool());
-            let mut now = Sound { mic, device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            let mut now = Sound { mic, others: OTHERS.load(Relaxed), device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());

@@ -1,7 +1,8 @@
 //! Quick settings: separate pieces of glass that hang from the status island. And the icons of the tray.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_glyph, battery_word, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
+use vitral_compose::{Align, TextStyle};
 use vitral_core::date::{clock, minutes, Date};
 use vitral_core::i18n::tr;
 use vitral_core::{rect, Rect};
@@ -130,9 +131,10 @@ pub fn draw(ui: &mut Ui, q: Quick) {
 /// All of them and where each one goes.
 pub fn column(st: &State, ctx: Ctx, from: Rect, open: Option<Bead>) -> Vec<(Bead, Rect)> {
     let sizes = Bead::ALL.map(|b| bead_size(st, ctx, b, open == Some(b)));
-    let (pieces, tools) = sizes.split_at(Bead::PIECES);
+    let (pieces, rest) = sizes.split_at(Bead::PIECES);
+    let (switches, tools) = rest.split_at(Bead::SWITCHES);
     let open = Bead::ALL.iter().position(|b| Some(*b) == open);
-    Bead::ALL.into_iter().zip(crate::layout::column(ctx, from, pieces, tools, open)).collect()
+    Bead::ALL.into_iter().zip(crate::layout::column(ctx, from, pieces, &[switches, tools], open)).collect()
 }
 
 pub fn bead_name(b: Bead) -> &'static str {
@@ -142,6 +144,8 @@ pub fn bead_name(b: Bead) -> &'static str {
         Bead::Net => tr("Connection"),
         Bead::Power => tr("Power"),
         Bead::Quiet => tr("Quiet"),
+        Bead::Saver => tr("Energy saver"),
+        Bead::Night => tr("Night light"),
         Bead::Shot => tr("Screenshot"),
         Bead::Picker => tr("Colour picker"),
         Bead::Access => tr("Accessibility"),
@@ -206,7 +210,7 @@ fn value(st: &State, ctx: Ctx, b: Bead) -> (String, bool) {
         Bead::Net | Bead::Wifi => calm(&st.net.name),
         Bead::Bluetooth => calm(st.net.devices.iter().find(|d| d.connected).map_or("", |d| &d.name)),
         Bead::Power => match &st.battery {
-            Some(b) => (format!("{}%", b.percent), b.percent <= 20 && !b.plugged),
+            Some(b) => (battery_word(b).map_or(format!("{}%", b.percent), |s| format!("{}% · {s}", b.percent)), b.percent <= 20 && !b.plugged),
             None => calm(st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("")),
         },
         Bead::Quiet => match &st.cfg.alerts {
@@ -225,6 +229,8 @@ fn focus(st: &State) -> bool {
 pub fn bead_size(st: &State, ctx: Ctx, b: Bead, open: bool) -> (f32, f32) {
     match b {
         Bead::Shot | Bead::Picker | Bead::Access | Bead::Settings => (TOOL, TOOL),
+        // Two of them are as wide as a piece.
+        Bead::Saver | Bead::Night => ((CLOSED - crate::layout::GAP) / 2.0, head(ctx)),
         _ if open => (OPEN, head(ctx) + length(st, ctx, b).min(most(b)) + PAD),
         _ => (CLOSED, head(ctx)),
     }
@@ -248,6 +254,9 @@ fn glyph(st: &State, b: Bead) -> char {
         Bead::Light => g::SUN,
         Bead::Net | Bead::Wifi => net_glyph(st),
         Bead::Bluetooth => g::BLUETOOTH,
+        Bead::Saver => g::LEAF[st.saver as usize],
+        Bead::Night => g::NIGHT_LIGHT[(st.night == Some(true)) as usize],
+        Bead::Power if st.saver => g::LEAF[0],
         Bead::Power => st.battery.as_ref().map_or(g::SPEED, battery_glyph),
         Bead::Quiet => g::BELL,
         Bead::Shot => g::PICTURE,
@@ -279,6 +288,20 @@ pub fn bead(ui: &mut Ui, b: Bead, open: bool) {
         _ => None,
     };
     let name = bead_name(b);
+    if let Bead::Saver | Bead::Night = b {
+        let (on, act) = if b == Bead::Saver { (st.saver, Act::Saver(!st.saver)) } else { (st.night == Some(true), Act::Night(st.night != Some(true))) };
+        let (whole, col) = (a, if on { c.on_accent } else { c.text });
+        if on {
+            ui.p.fill(whole, whole.h / 2.0, c.accent);
+        }
+        let mut r = a.inset(14.0, 0.0);
+        ui.p.icon(glyph, r.cut_left(20.0), 20.0, col);
+        r.cut_left(9.0);
+        let high = ui.p.height(name, 13.0, 600, r.w);
+        ui.p.text(name, rect(r.x, r.cy() - high / 2.0, r.w, high + 1.0), TextStyle { wrap: true, ..Ui::style(13.0, 600, col, Align::Left) });
+        ui.spot(whole, name, whole.h / 2.0, act).role = Role::Toggle(on);
+        return;
+    }
     if let Some(act) = act {
         ui.p.icon(glyph, a, 17.0, c.text);
         ui.spot(a, name, a.h / 2.0, act).tip = Some(name.into());

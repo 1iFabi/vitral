@@ -1,6 +1,7 @@
 //! Battery, power modes and plans, screen brightness.
+use crate::util::{reg_bytes, reg_set_bytes};
 use crate::Post;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use windows::core::*;
 use windows::Win32::Devices::Display::*;
@@ -8,6 +9,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::IO::DeviceIoControl;
 
@@ -16,7 +18,6 @@ pub struct Battery {
     pub percent: u8,
     pub charging: bool,
     pub plugged: bool,
-    pub saver: bool,
     pub minutes: Option<u32>,
 }
 pub fn battery() -> Option<Battery> {
@@ -27,9 +28,125 @@ pub fn battery() -> Option<Battery> {
         percent: s.BatteryLifePercent,
         charging: s.BatteryFlag & 8 != 0,
         plugged: s.ACLineStatus == 1,
-        saver: s.SystemStatusFlag == 1,
         minutes: (s.BatteryLifeTime != u32::MAX).then_some(s.BatteryLifeTime / 60),
     })
+}
+
+// Energy saver.
+
+/// Tells whether it is on, also while plugged in, where `SYSTEM_POWER_STATUS` always says no. From Windows 11 24H2 on.
+pub const SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
+const UNTOLD: u32 = u32::MAX;
+static SAVER: AtomicU32 = AtomicU32::new(UNTOLD);
+/// We switched it off while Windows had it on by itself.
+static HELD_OFF: AtomicBool = AtomicBool::new(false);
+pub fn saver_told(status: u32) {
+    SAVER.store(status, Ordering::Relaxed);
+}
+pub fn saver() -> bool {
+    match SAVER.load(Ordering::Relaxed) {
+        UNTOLD => {
+            let mut s = SYSTEM_POWER_STATUS::default();
+            unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.SystemStatusFlag == 1
+        }
+        n => n != 0,
+    }
+}
+// What the switch in Windows' own settings says to the system (WNF_PO_ENERGY_SAVER_SETTING). Not documented.
+const SAVER_SETTING: u64 = 0x41c6_013d_a3bc_3075;
+const NEVER: u32 = 0;
+const ALWAYS: u32 = 1;
+/// On by itself when little battery is left.
+const BY_ITSELF: u32 = 2;
+fn say_saver(v: u32) -> bool {
+    type Say = unsafe extern "system" fn(*const u64, *const u32, u32, *const GUID, *const std::ffi::c_void, u32, u32) -> i32;
+    unsafe {
+        let Some(f) = GetModuleHandleW(w!("ntdll.dll")).ok().and_then(|m| GetProcAddress(m, s!("NtUpdateWnfStateData"))) else { return false };
+        let f: Say = std::mem::transmute(f);
+        f(&SAVER_SETTING, &v, 4, std::ptr::null(), std::ptr::null(), 0, 0) >= 0
+    }
+}
+/// `false`: this Windows cannot be told, only its settings can.
+pub fn set_saver(on: bool) -> bool {
+    if SAVER.load(Ordering::Relaxed) == UNTOLD || !say_saver(if on { ALWAYS } else { BY_ITSELF }) {
+        return false;
+    }
+    HELD_OFF.store(false, Ordering::Relaxed);
+    if !on {
+        crate::util::thread("saver", || {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            // So little battery is left that Windows would have it on.
+            if saver() && say_saver(NEVER) {
+                HELD_OFF.store(true, Ordering::Relaxed);
+            }
+        });
+    }
+    true
+}
+/// Plugged in, what was switched off for now is left to Windows again.
+/// shortcut: forgotten if Vitral ends before that, keep it in a file if somebody misses it.
+pub fn saver_let_go(plugged: bool) {
+    if plugged && HELD_OFF.swap(false, Ordering::Relaxed) {
+        say_saver(BY_ITSELF);
+    }
+}
+
+// Night light. Windows has no call for it: this is where its own switch writes.
+const NIGHT: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
+const HEAD: [u8; 4] = [0x43, 0x42, 1, 0];
+/// When it was written, and where what it says begins. `None` for any other shape than the one known.
+fn night_parts(d: &[u8]) -> Option<(u64, usize)> {
+    if !d.starts_with(&HEAD) || d.get(4..10)? != [0x0a, 2, 1, 0, 0x2a, 6] {
+        return None;
+    }
+    let n = d[10..].iter().take(9).position(|b| b & 0x80 == 0)? + 1;
+    let at = d[10..10 + n].iter().rev().fold(0, |v, b| v << 7 | (b & 0x7f) as u64);
+    let (i, long) = (14 + n, *d.get(13 + n)? as usize);
+    (d.get(10 + n..13 + n)? == [0x2a, 0x2b, 0x0e] && long < 0x7e && d.get(i..i + long)?.starts_with(&HEAD)).then_some((at, i))
+}
+fn night_on(d: &[u8]) -> Option<bool> {
+    night_parts(d).map(|(_, i)| d[i + 4..].starts_with(&[0x10, 0]))
+}
+/// The same, switched, and newer than it was.
+fn night_turned(d: &[u8], on: bool, now: u64) -> Option<Vec<u8>> {
+    let (at, i) = night_parts(d)?;
+    let was = night_on(d)?;
+    let mut out = d[..10].to_vec();
+    let mut t = now.max(at + 1);
+    while t > 0x7f {
+        out.push(t as u8 | 0x80);
+        t >>= 7;
+    }
+    out.extend([t as u8, 0x2a, 0x2b, 0x0e, d[i - 1] + 2 * on as u8 - 2 * was as u8]);
+    out.extend(HEAD);
+    if on {
+        out.extend([0x10, 0]);
+    }
+    out.extend(&d[i + 4 + 2 * was as usize..]);
+    Some(out)
+}
+/// `None`: it was never used, or this Windows keeps it in another way.
+pub fn night() -> Option<bool> {
+    night_on(&reg_bytes(HKEY_CURRENT_USER, NIGHT, "Data")?)
+}
+pub fn set_night(on: bool) -> bool {
+    let Some(d) = reg_bytes(HKEY_CURRENT_USER, NIGHT, "Data") else { return false };
+    night_turned(&d, on, crate::util::now() as u64).is_some_and(|d| reg_set_bytes(HKEY_CURRENT_USER, NIGHT, "Data", &d).is_ok())
+}
+#[test]
+fn night_light_is_switched_without_touching_the_rest() {
+    // As Windows 11 26H2 wrote it, switched on.
+    let on = [0x43, 0x42, 1, 0, 0x0a, 2, 1, 0, 0x2a, 6, 0xa3, 0xd4, 0xb6, 0xd9, 6, 0x2a, 0x2b, 0x0e, 0x15, 0x43, 0x42, 1, 0, 0x10, 0, 0xd0, 0x0a, 2, 0xc6, 0x14, 0xb0, 0x9c, 0xa7, 0x95, 0xe3, 0xff, 0xe4, 0xee, 1, 0, 0, 0, 0];
+    let (at, _) = night_parts(&on).unwrap();
+    assert_eq!(night_on(&on), Some(true));
+    let off = night_turned(&on, false, 5).unwrap();
+    assert_eq!((night_on(&off), off.len(), off[18]), (Some(false), on.len() - 2, 0x13));
+    assert_eq!(night_parts(&off).unwrap().0, at + 1, "never older than what is there");
+    let again = night_turned(&off, true, at).unwrap();
+    assert_eq!((night_on(&again), &again[15..]), (Some(true), &on[15..]));
+    assert_eq!(night_turned(&again, true, at).unwrap()[15..], on[15..]);
+    assert_eq!(night_on(&on[..20]), None);
+    assert_eq!(night_on(b"something else entirely, and long enough"), None);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

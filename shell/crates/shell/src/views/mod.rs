@@ -139,7 +139,7 @@ pub fn topics(w: &What) -> u32 {
         What::Bead(Bead::Sound, _) => SOUND | PRIVACY | ICONS | VIEW,
         What::Bead(Bead::Light, _) => SOUND | POWER | VIEW,
         What::Bead(Bead::Net | Bead::Wifi | Bead::Bluetooth, _) => NET | EDIT | VIEW,
-        What::Bead(Bead::Power, _) => POWER | VIEW,
+        What::Bead(Bead::Power | Bead::Saver | Bead::Night, _) => POWER | VIEW,
         What::Bead(Bead::Quiet, _) => TIMER | CLOCK | VIEW,
         What::Bead(..) => 0,
         What::Weather => WEATHER,

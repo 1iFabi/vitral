@@ -438,6 +438,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             })
         }
         "only-sound" => What::Quick(Quick::Only(Bead::Sound)),
+        "bar-plug" | "bar-full" | "bar-saver" | "bar-saver-plug" | "bar-low" | "quick-saver" => {
+            let b = st.battery.as_mut().unwrap();
+            (b.charging, b.plugged) = (name.ends_with("plug"), name.ends_with("plug") || name == "bar-full");
+            b.percent = match name {
+                "bar-full" => 100,
+                "bar-low" => 14,
+                _ => 62,
+            };
+            st.saver = name.contains("saver");
+            st.night = Some(st.saver);
+            if name.starts_with("bar") {
+                return Some(vec![]);
+            }
+            What::Quick(Quick::Main)
+        }
         "only-power" => What::Quick(Quick::Only(Bead::Power)),
         "quick-power" => What::Quick(Quick::Open(Bead::Power)),
         "quick-quiet" => What::Quick(Quick::Open(Bead::Quiet)),
@@ -989,6 +1004,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
+        others: 0,
         volume: 0.62,
         muted: false,
         device: "a".into(),
@@ -1011,7 +1027,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };
     st.wifi_ask = Some("Library".into());
-    st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
+    st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];

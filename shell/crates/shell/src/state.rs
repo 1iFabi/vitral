@@ -111,6 +111,9 @@ pub enum Bead {
     Net,
     Power,
     Quiet,
+    // Switches, side by side.
+    Saver,
+    Night,
     // The small tools: a click does it, there is nothing to open.
     Shot,
     Picker,
@@ -122,9 +125,11 @@ pub enum Bead {
 }
 impl Bead {
     /// Those of the quick settings, in the order they are shown, which never changes.
-    pub const ALL: [Bead; 9] = [Bead::Sound, Bead::Light, Bead::Net, Bead::Power, Bead::Quiet, Bead::Shot, Bead::Picker, Bead::Access, Bead::Settings];
+    pub const ALL: [Bead; 11] = [Bead::Sound, Bead::Light, Bead::Net, Bead::Power, Bead::Quiet, Bead::Saver, Bead::Night, Bead::Shot, Bead::Picker, Bead::Access, Bead::Settings];
     /// How many of them open.
     pub const PIECES: usize = 5;
+    /// And how many are switches.
+    pub const SWITCHES: usize = 2;
 }
 
 /// Something that can be taken off the bar.
@@ -592,6 +597,8 @@ pub enum Act {
     MuteMic(bool),
     MuteApp(String, bool),
     Mode(os::power::Mode),
+    Saver(bool),
+    Night(bool),
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
@@ -865,6 +872,10 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    /// Energy saver, which a PC without a battery has as well.
+    pub saver: bool,
+    /// Night light, as it was when the quick settings were opened.
+    pub night: Option<bool>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
@@ -1073,6 +1084,8 @@ impl State {
             sound: Default::default(),
             net: Default::default(),
             battery: None,
+            saver: false,
+            night: None,
             screens: vec![],
             mode: None,
             plans: vec![],

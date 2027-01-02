@@ -371,6 +371,7 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.heard = store::load(&file("heard.json"));
         st.battery = power::battery();
+        st.saver = power::saver();
         st.claude_ready = crate::install::claude_ready();
         // Proposed to somebody who is new: otherwise it would be gone after the next restart. The installer asks.
         st.autostart = crate::install::autostart() || run.setup && !crate::install::is_there();
@@ -1287,8 +1288,13 @@ impl App {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
+                    // With the keys left to Windows, it also shows the volume itself.
+                    let told = s.others != st.sound.others && (s.volume, s.muted) != (st.sound.volume, st.sound.muted) && keys::VOLUME.load(Relaxed);
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    if told {
+                        self.volume_shown();
+                    }
                 }
             }
             Msg::Net(n) => {
@@ -2209,9 +2215,10 @@ impl App {
     }
 
     fn power(&mut self) {
-        let b = power::battery();
-        if b != self.st.battery {
-            self.st.battery = b;
+        let (b, saver) = (power::battery(), power::saver());
+        power::saver_let_go(b.is_some_and(|b| b.plugged));
+        if (b, saver) != (self.st.battery, self.st.saver) {
+            (self.st.battery, self.st.saver) = (b, saver);
             self.dirty |= topic::POWER;
         }
     }
@@ -2509,6 +2516,7 @@ impl App {
             What::Quick(q) => {
                 self.st.mode = power::mode();
                 self.st.plans = power::plans();
+                self.st.night = power::night();
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
                     Quick::Open(Bead::Net) | Quick::Only(Bead::Wifi | Bead::Bluetooth) => {

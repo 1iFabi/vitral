@@ -125,6 +125,12 @@ pub mod g {
     pub const PLAYER_LYRICS: char = '\u{F001D}';
     pub const PLAYER_VOLUME: char = '\u{F001E}';
     pub const PLAYER_MUTED: char = '\u{F001F}';
+    // Material Symbols again.
+    pub const CHARGES: char = '\u{F0020}';
+    pub const PLUG: char = '\u{F0021}';
+    /// Full for what is on, an outline for what is off.
+    pub const LEAF: [char; 2] = ['\u{F0024}', '\u{F0022}'];
+    pub const NIGHT_LIGHT: [char; 2] = ['\u{F0025}', '\u{F0023}'];
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }

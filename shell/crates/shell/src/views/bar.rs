@@ -372,6 +372,14 @@ pub fn volume_glyph(st: &State) -> char {
         _ => g::VOLUME[3],
     }
 }
+/// What is going on with it, besides how much there is.
+pub fn battery_word(b: &vitral_platform::power::Battery) -> Option<&'static str> {
+    match () {
+        _ if b.charging => Some(tr("Charging")),
+        _ if b.plugged => Some(tr("Plugged in")),
+        _ => None,
+    }
+}
 pub fn battery_glyph(b: &vitral_platform::power::Battery) -> char {
     let i = (b.percent as usize + 5) / 10;
     if b.plugged {
@@ -446,12 +454,30 @@ fn menu(f: &mut Flow, st: &State, second: bool) {
         f.button(20.0, Part::Sound, tr("Sound"), percent(st.sound.volume), quick(Quick::Only(Bead::Sound)), icon(if st.sound.muted { g::VOLUME_OFF } else { g::VOLUME_UP }));
         if let Some(b) = &st.battery {
             let label = b.percent.to_string();
-            let w = f.sh.measure(&label, 12.0, 800, None).0.ceil() + 16.0;
-            let low = b.percent <= 20;
-            f.button(w, Part::Battery, tr("Battery"), percent(b.percent as f32 / 100.0), quick(Quick::Only(Bead::Power)), move |ui, r| {
-                let r = r.center(w, 19.0);
-                ui.p.fill(r, 7.0, if low { c.bad } else { c.accent });
-                ui.center(&label, r, 12.0, 800, c.on_accent);
+            let wide = f.sh.measure(&label, 14.0, 700, None).0.ceil() + 1.0;
+            // Each has its own shape, as not everybody tells the colours apart.
+            let signs: Vec<char> = [(b.charging, g::CHARGES), (b.plugged && !b.charging, g::PLUG), (st.saver, g::LEAF[1])].into_iter().filter(|s| s.0).map(|s| s.1).collect();
+            let col = match () {
+                _ if b.percent <= 20 && !b.plugged => c.bad,
+                _ if st.saver => c.warn,
+                _ if b.plugged => c.good,
+                _ => c.text,
+            };
+            let (level, w) = (b.percent as f32 / 100.0, wide + 32.0 + 16.0 * signs.len() as f32);
+            let words = battery_word(b).into_iter().chain(st.saver.then(|| tr("Energy saver")));
+            let detail = std::iter::once(percent(level)).chain(words.map(String::from)).collect::<Vec<_>>().join(", ");
+            f.button(w, Part::Battery, tr("Battery"), detail, quick(Quick::Only(Bead::Power)), move |ui, mut r| {
+                lit(ui, &label, r.cut_left(wide), 14.0, 700, c.text);
+                r.cut_left(5.0);
+                let cell = r.cut_left(27.0).center(27.0, 14.0);
+                let body = rect(cell.x, cell.y, 24.0, 14.0);
+                ui.p.stroke(body, 4.5, 1.5, col.alpha(0.6));
+                ui.p.fill(rect(body.right() + 1.0, cell.y + 4.5, 2.0, 5.0), 1.0, col.alpha(0.6));
+                let inside = body.inset(3.0, 3.0);
+                ui.p.fill(rect(inside.x, inside.y, (inside.w * level).max(2.0), inside.h), 2.0, col);
+                for s in signs {
+                    ui.p.icon(s, r.cut_left(16.0).offset(1.0, 0.0), 16.0, col);
+                }
             });
         }
         f.button(20.0, Part::Quick, tr("Quick settings"), String::new(), quick(Quick::Main), icon(g::TUNE));
